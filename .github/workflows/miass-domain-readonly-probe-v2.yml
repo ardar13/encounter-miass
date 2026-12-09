@@ -1,0 +1,41 @@
+name: Read-only Miass Encounter engine probe v2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe domain registration without authentication
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://api.en.cx/sites/domain/miass.en.cx"
+          CODE="$(curl -sS -o /tmp/domain-response.json -w '%{http_code}' --max-time 20 "$URL" || true)"
+          echo "HTTP_STATUS=$CODE"
+          if [ -s /tmp/domain-response.json ]; then
+            HTTP_STATUS="$CODE" node -e '
+              const fs=require("fs");
+              const raw=fs.readFileSync("/tmp/domain-response.json","utf8");
+              let data;
+              try { data=JSON.parse(raw); } catch { console.log("ENGINE_CLASS=inconclusive_non_json"); process.exit(0); }
+              const message=String(data.message || data.error || data.code || "");
+              if (process.env.HTTP_STATUS === "200") {
+                console.log("ENGINE_CLASS=new_engine_candidate");
+                console.log("RESPONSE_FIELDS="+Object.keys(data).sort().join(","));
+              } else if (process.env.HTTP_STATUS === "404" && /domain_unregistered/i.test(message)) {
+                console.log("ENGINE_CLASS=legacy_engine_candidate");
+                console.log("ERROR_CODE=domain_unregistered");
+              } else {
+                console.log("ENGINE_CLASS=inconclusive");
+                console.log("RESPONSE_FIELDS="+Object.keys(data).sort().join(","));
+              }
+            '
+          else
+            echo "ENGINE_CLASS=inconclusive_no_body"
+          fi
