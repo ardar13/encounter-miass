@@ -2,6 +2,12 @@ name: Encounter read-only poll (manual)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - integration/encounter-mock-adapter
+    paths:
+      - "integration/encounter-poller/**"
+      - ".github/workflows/encounter-readonly-poll.yml"
 
 permissions:
   contents: read
