@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: encounter-readonly-game-343
+  group: encounter-readonly-game-83309
   cancel-in-progress: false
 
 jobs:
@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 5
     env:
       ENCOUNTER_DOMAIN: miass.en.cx
-      ENCOUNTER_GAME_ID: "343"
+      ENCOUNTER_GAME_ID: "83309"
       ENCOUNTER_ACCOUNTS_JSON: ${{ secrets.ENCOUNTER_ACCOUNTS_JSON }}
       POLL_ONCE: "true"
       STATE_DIR: .encounter-state/state
