@@ -4,15 +4,27 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-function levelMap(snapshot) {
+function levelMap(snapshot, label) {
   const levels = snapshot.Levels ?? [];
-  return new Map(levels.map((level) => [String(level.LevelId), level]));
+  assert(Array.isArray(levels), `${label}.Levels must be an array`);
+  const map = new Map();
+  for (const level of levels) {
+    assert(Number.isInteger(level.LevelId) && level.LevelId > 0, `${label} contains invalid LevelId`);
+    assert(Number.isInteger(level.LevelNumber) && level.LevelNumber > 0, `invalid LevelNumber for ${level.LevelId}`);
+    assert(typeof level.IsPassed === "boolean", `invalid IsPassed for ${level.LevelId}`);
+    assert(typeof level.Dismissed === "boolean" || level.Dismissed === undefined, `invalid Dismissed for ${level.LevelId}`);
+    const id = String(level.LevelId);
+    assert(!map.has(id), `duplicate LevelId in ${label} snapshot`);
+    map.set(id, level);
+  }
+  return map;
 }
 
 /**
  * Converts two read-only Encounter GameModel snapshots into idempotent
- * LevelPassed events. This phase deliberately has no credentials, network
- * calls, Convex writes, or live-game integration.
+ * LevelPassed events. The input follows encx.GameModel / LevelSummary:
+ * GameId, TeamId, Levels[{LevelId, LevelNumber, IsPassed, Dismissed}].
+ * No credentials, network calls, Convex writes, or live-game integration.
  */
 export function diffSnapshots(before, after) {
   for (const field of ["GameId", "TeamId"]) {
@@ -21,23 +33,20 @@ export function diffSnapshots(before, after) {
     assert(before[field] === after[field], `${field} changed between snapshots`);
   }
 
-  const oldLevels = levelMap(before);
-  const newLevels = levelMap(after);
+  const oldLevels = levelMap(before, "before");
+  const newLevels = levelMap(after, "after");
   const events = [];
 
-  assert(oldLevels.size === (before.Levels ?? []).length, "duplicate LevelId in before snapshot");
-  assert(newLevels.size === (after.Levels ?? []).length, "duplicate LevelId in after snapshot");
   for (const levelId of oldLevels.keys()) {
     assert(newLevels.has(levelId), `level ${levelId} disappeared; full resync required`);
+  }
+  for (const levelId of newLevels.keys()) {
+    assert(oldLevels.has(levelId), `new level ${levelId} appeared; full resync required`);
   }
 
   for (const [levelId, current] of newLevels) {
     const prior = oldLevels.get(levelId);
-    assert(prior, `new level ${levelId} appeared; full resync required`);
     if (prior.IsPassed === true || current.IsPassed !== true) continue;
-
-    const levelNumber = Number(current.LevelNumber);
-    assert(Number.isInteger(levelNumber) && levelNumber > 0, `invalid level number for ${levelId}`);
 
     events.push({
       eventType: "EncounterLevelPassed",
@@ -45,7 +54,7 @@ export function diffSnapshots(before, after) {
       gameId: after.GameId,
       teamId: after.TeamId,
       levelId: Number(levelId),
-      levelNumber,
+      levelNumber: current.LevelNumber,
       idempotencyKey: `encounter:${after.GameId}:${after.TeamId}:level:${levelId}:passed`,
       observedAt: new Date().toISOString()
     });
