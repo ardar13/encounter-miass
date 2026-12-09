@@ -25,6 +25,12 @@ export function diffSnapshots(before, after) {
   const newLevels = levelMap(after);
   const events = [];
 
+  assert(oldLevels.size === (before.Levels ?? []).length, "duplicate LevelId in before snapshot");
+  assert(newLevels.size === (after.Levels ?? []).length, "duplicate LevelId in after snapshot");
+  for (const levelId of oldLevels.keys()) {
+    assert(newLevels.has(levelId), `level ${levelId} disappeared; full resync required`);
+  }
+
   for (const [levelId, current] of newLevels) {
     const prior = oldLevels.get(levelId);
     assert(prior, `new level ${levelId} appeared; full resync required`);
