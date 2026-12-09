@@ -283,3 +283,37 @@ https://github.com/ardar13/encounter-miass/tree/integration/encounter-mock-adapt
 3. Сверить реальные mock snapshots с нашим синтетическим контрактом.
 4. Если поля/переходы совпадают, добавить polling/cursor и тесты восстановления после пропущенного опроса.
 5. Затем реализовать идемпотентный приём события в Convex, без начисления итоговых очков за само прохождение.
+
+
+## Дополнение №4: подготовлен автоматический тест на реальном encx-mock — 09.12.2026
+
+### Добавленные файлы
+
+- `integration/encounter-adapter/mockprobe.go` — Go-программа, которая использует официальный публичный API сторонней библиотеки `encx` для подключения к локальному mock-серверу, входит под тестовой парой `adapter-demo/adapter-demo`, читает исходный GameModel, отправляет только синтетический код `CODE-1` в игру mock ID 424242 и сохраняет два снимка JSON.
+- `.github/workflows/encounter-mock-integration.yml` — изолированный GitHub Actions workflow. Он скачивает публичный репозиторий `skrashevich/encx-cli`, запускает тесты mock-сервера, поднимает его на loopback-интерфейсе CI runner, запускает probe, подаёт реальные mock-снимки в Node adapter и затем выполняет unit-тесты.
+- Workflow использует Go 1.27.x, поскольку текущий go.mod внешнего mock-репозитория указывает `go 1.27.0`.
+- Все операции выполняются только с локальной синтетической игрой и тестовой учётной записью. Реальные логины/пароли Encounter и секреты Convex не используются.
+
+### Проверка перед запуском
+
+Изучены реальные типы стороннего клиента:
+- `GameModel.GameId`, `TeamId`, `Levels`, `Level`;
+- `LevelSummary.LevelId`, `LevelNumber`, `IsPassed`;
+- `Level.LevelId`, `Number`, `IsPassed`.
+
+Адаптер читает LevelSummary из полного массива `Levels`, а не только текущий `Level`. Mock probe передаёт `CODE-1` в первый синтетический уровень и ожидает, что в ответе mock сохранит `IsPassed=true` в сводке уровня. Если mock этого не подтвердит, CI должен завершиться ошибкой.
+
+### Запуск
+
+Workflow добавлен в ветку `integration/encounter-mock-adapter`, но его фактический запуск ещё не подтверждён. На момент фиксации GitHub API не показал workflow run для commit `948501bd82306a0e11dfce6ba030be2914c1cfae`. Поскольку workflow_dispatch требует наличия workflow в default branch, если push-trigger в ветке не сработает, потребуется отдельно перенести только этот workflow в default branch либо выполнить безопасный запуск из вкладки Actions после появления workflow там.
+
+### Следующее действие пользователя
+
+Если workflow появится в GitHub Actions, открыть его и нажать **Run workflow** на ветке `integration/encounter-mock-adapter`. Если workflow не отображается, сообщить об этом; не менять настройки проекта и не трогать live game #83309.
+
+### Не считать выполненным
+
+- Реальный прогон mock-probe пока не состоялся.
+- Контракт события пока не подтверждён результатом CI.
+- Convex по-прежнему не подключён к адаптеру.
+- Live game #83309 не затрагивалась.
