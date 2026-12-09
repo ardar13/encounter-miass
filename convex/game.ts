@@ -88,12 +88,15 @@ export const myInventory = query({
 });
 
 export const claimObject = mutation({
-  args: { teamToken: v.string(), objectId: v.id("mapObjects") },
+  args: { teamToken: v.string(), objectId: v.id("mapObjects"), fieldCode: v.string() },
   handler: async (ctx, args) => {
     const team = await requireTeam(ctx, args.teamToken);
     const object = await ctx.db.get(args.objectId);
     if (!object) throw new Error("Объект не найден");
     if (object.status !== "available") throw new Error("Объект уже недоступен");
+    if (!object.fieldCodeHash) throw new Error("Для этой точки ещё не настроен полевой код");
+    const suppliedFieldCode = await digest(args.fieldCode.trim().toUpperCase());
+    if (suppliedFieldCode !== object.fieldCodeHash) throw new Error("Неверный полевой код. Проверьте код на месте.");
     const priorClaim = await ctx.db.query("teamClaims")
       .withIndex("by_team_object", (q) => q.eq("teamId", team._id).eq("objectId", object._id)).unique();
     if (priorClaim) throw new Error("Ваша команда уже забирала эту находку");
