@@ -42,3 +42,11 @@ func TestOutboxDeduplicatesOnRetry(t *testing.T) {
  sc:=bufio.NewScanner(f);count:=0;for sc.Scan(){count++};if err:=sc.Err();err!=nil{t.Fatal(err)}
  if count!=1{t.Fatalf("expected one durable event row, got %d",count)}
 }
+
+func TestParseMultipleAccountsAndRejectUnsafeOrDuplicateAliases(t *testing.T) {
+ raw:=`[{"alias":"team-a","login":"login-a","password":"secret-a","expectedTeamId":77},{"alias":"team-b","login":"login-b","password":"secret-b","expectedTeamId":88}]`
+ accounts,err:=ParseAccounts(raw,"","");if err!=nil{t.Fatal(err)}
+ if len(accounts)!=2||accounts[0].Alias!="team-a"||accounts[1].ExpectedTeamID!=88{t.Fatalf("unexpected accounts: %#v",accounts)}
+ if _,err:=ParseAccounts(`[{"alias":"../escape","login":"x","password":"y"}]`,"","");err==nil{t.Fatal("expected unsafe alias rejection")}
+ if _,err:=ParseAccounts(`[{"alias":"same","login":"x","password":"y"},{"alias":"same","login":"z","password":"w"}]`,"","");err==nil{t.Fatal("expected duplicate alias rejection")}
+}
