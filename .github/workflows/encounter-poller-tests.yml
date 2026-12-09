@@ -4,6 +4,8 @@ on:
     branches: [integration/encounter-mock-adapter]
     paths:
       - 'integration/encounter-poller/**'
+      - 'integration/encounter-author-inspect/**'
+      - '.github/workflows/encounter-author-inspect.yml'
       - '.github/workflows/encounter-poller-tests.yml'
   workflow_dispatch:
 permissions:
@@ -27,3 +29,5 @@ jobs:
         run: go test ./...
       - name: Build poller
         run: go build -o /tmp/encounter-poller .
+      - name: Build author-side read-only inspector
+        run: go build -o /tmp/encounter-author-inspect ../encounter-author-inspect/main.go
