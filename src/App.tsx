@@ -18,6 +18,7 @@ export default function App() {
   const [fieldCode, setFieldCode] = useState("");
   const [claimText, setClaimText] = useState("");
   const [notice, setNotice] = useState("");
+  const [noticeKind, setNoticeKind] = useState<"normal" | "duplicate">("normal");
   const objects = useQuery(api.game.listMapObjects) as any[] | undefined;
   const ranking = useQuery(api.game.leaderboard) as any[] | undefined;
   const inventory = useQuery(api.game.myInventory, token ? { teamToken: token } : "skip") as any[] | undefined;
@@ -47,8 +48,18 @@ export default function App() {
     try {
       const result = await claim({ teamToken: token, objectId: active._id, fieldCode });
       setFieldCode("");
+      setNoticeKind("normal");
       setNotice(`Находка получена. Начислено ${result.points} очков; предметов: ${result.items}.`);
-    } catch (e) { setNotice(errorText(e)); }
+    } catch (e) {
+      const message = errorText(e);
+      if (message.includes("Ваша команда уже забирала эту находку")) {
+        setNoticeKind("duplicate");
+        setNotice("НАХОДКА УЖЕ ПОЛУЧЕНА\nВаша команда уже забрала этот объект. Повторное получение невозможно.");
+      } else {
+        setNoticeKind("normal");
+        setNotice(message);
+      }
+    }
   }
   async function doSubmit() {
     if (!token || claimText.trim().length < 10) return;
@@ -78,7 +89,7 @@ export default function App() {
       {tab==="team"&&<section className="panel content"><div className="eyebrow">УЧАСТИЕ / КОМАНДА</div><h2>{teamName}</h2><p>Ключ команды хранится только на этом устройстве. Не очищайте данные браузера, пока идёт игра.</p><button className="primary" onClick={logout}>Выйти из команды на этом устройстве</button></section>}
       {tab==="admin"&&<AdminPanel onNotice={setNotice}/>}
     </>}
-    {notice&&<div className="notice">{notice}</div>}<footer>ENCOUNTER / BUILD 0.3.0 <span>ДАННЫЕ КАРТЫ И РЕЙТИНГА С СЕРВЕРА</span></footer>
+    {notice&&<div className="notice" role="status" aria-live="polite" style={noticeKind === "duplicate" ? { background:"#3b171b", border:"2px solid #e0525b", color:"#ffb8bd", padding:"18px 20px", borderRadius:"12px", fontWeight:700, whiteSpace:"pre-line", boxShadow:"0 0 0 1px rgba(224,82,91,.18)" } : undefined}>{notice}</div>}<footer>ENCOUNTER / BUILD 0.3.0 <span>ДАННЫЕ КАРТЫ И РЕЙТИНГА С СЕРВЕРА</span></footer>
   </main>;
 }
 function errorText(e: unknown) { return e instanceof Error ? e.message : "Не удалось выполнить действие"; }
