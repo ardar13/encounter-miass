@@ -75,7 +75,13 @@ export const leaderboard = query({
 export const myInventory = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
-    const team = await requireTeam(ctx, args.teamToken);
+    // A disabled team must not crash the whole client; let the admin re-enable it.
+    if (!args.teamToken || args.teamToken.length < 24) return [];
+    const sessionToken = await digest(args.teamToken);
+    const team = await ctx.db.query("teams")
+      .withIndex("by_session_token", (q) => q.eq("sessionToken", sessionToken))
+      .unique();
+    if (!team || !team.active) return [];
     const rows = await ctx.db.query("teamInventory")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
     return await Promise.all(rows.map(async (row) => {
