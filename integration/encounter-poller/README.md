@@ -16,6 +16,7 @@ This worker authenticates each dedicated account and calls only `GetGameModel(ga
   `expectedTeamId` is optional during initial discovery; set it after the actual Encounter TeamId is confirmed. Never commit this JSON or print it in logs.
 - Legacy single-account fallback: `ENCOUNTER_LOGIN` and `ENCOUNTER_PASSWORD`.
 - `POLL_INTERVAL` — optional duration, minimum 15s; default 30s.
+- `POLL_ONCE=true` — perform one read per configured account and exit; used by the manual GitHub workflow.
 - `STATE_DIR` / `OUTBOX_DIR` — optional local directories.
 
 ## Safety and semantics
