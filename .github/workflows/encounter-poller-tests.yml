@@ -1,0 +1,26 @@
+name: Encounter poller tests
+on:
+  push:
+    branches: [integration/encounter-mock-adapter]
+    paths:
+      - 'integration/encounter-poller/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: integration/encounter-poller
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
+          cache-dependency-path: integration/encounter-poller/go.sum
+      - name: Test poller (no Encounter credentials or network calls)
+        run: go test ./...
+      - name: Build poller
+        run: go build -o /tmp/encounter-poller .
