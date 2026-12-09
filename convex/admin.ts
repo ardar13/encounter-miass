@@ -1,6 +1,11 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
+async function digest(value: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 function requireAdmin(secret: string) {
   const expected = process.env.ADMIN_SECRET;
   if (!expected || secret !== expected) throw new Error("Неверный административный ключ");
@@ -41,7 +46,7 @@ export const createObject = mutation({
   args: {
     adminSecret: v.string(), code: v.string(), title: v.string(),
     kind: v.union(v.literal("cache"), v.literal("complex"), v.literal("archive"), v.literal("rare")),
-    x: v.number(), y: v.number(), unique: v.boolean(), points: v.number(),
+    x: v.number(), y: v.number(), unique: v.boolean(), points: v.number(), fieldCode: v.string(),
     status: v.union(v.literal("available"), v.literal("locked")),
   },
   handler: async (ctx, args) => {
@@ -51,10 +56,12 @@ export const createObject = mutation({
     if (!code || code.length > 20 || title.length < 2 || title.length > 100) throw new Error("Проверьте код и название объекта");
     if (args.x < 0 || args.x > 100 || args.y < 0 || args.y > 100) throw new Error("Координаты должны быть от 0 до 100");
     if (args.points < 0 || args.points > 1000) throw new Error("Некорректное количество очков");
+    const fieldCode = args.fieldCode.trim().toUpperCase();
+    if (fieldCode.length < 4 || fieldCode.length > 32) throw new Error("Полевой код должен содержать от 4 до 32 символов");
     const existing = await ctx.db.query("mapObjects").withIndex("by_code", (q) => q.eq("code", code)).unique();
     if (existing) throw new Error("Такой код объекта уже существует");
     return await ctx.db.insert("mapObjects", {
-      code, title, kind: args.kind, x: args.x, y: args.y, unique: args.unique,
+      code, fieldCodeHash: await digest(fieldCode), title, kind: args.kind, x: args.x, y: args.y, unique: args.unique,
       points: args.points, status: args.status, createdAt: Date.now(),
     });
   },
