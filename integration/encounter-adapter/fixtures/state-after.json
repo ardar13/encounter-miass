@@ -1,0 +1,15 @@
+{
+  "GameId": 424242,
+  "GameNumber": 9001,
+  "GameTitle": "Synthetic Encounter Adapter Test",
+  "LevelSequence": 3,
+  "UserId": 7001,
+  "TeamId": 5150,
+  "TeamName": "Тестовая команда",
+  "IsCaptain": true,
+  "Levels": [
+    { "LevelId": 101, "LevelNumber": 1, "LevelName": "Точка 1", "IsPassed": true, "Dismissed": false },
+    { "LevelId": 102, "LevelNumber": 2, "LevelName": "Точка 2", "IsPassed": false, "Dismissed": false },
+    { "LevelId": 103, "LevelNumber": 3, "LevelName": "Точка 3", "IsPassed": false, "Dismissed": false }
+  ]
+}
