@@ -6,6 +6,13 @@ function requireAdmin(secret: string) {
   if (!expected || secret !== expected) throw new Error("Неверный административный ключ");
 }
 
+export const verify = mutation({
+  args: { adminSecret: v.string() },
+  handler: async (_ctx, args) => { requireAdmin(args.adminSecret); return { ok: true }; },
+});
+import { mutation, query } from "./_generated/server";
+import { v } from "convex/values";
+
 export const overview = query({
   args: { adminSecret: v.string() },
   handler: async (ctx, args) => {
