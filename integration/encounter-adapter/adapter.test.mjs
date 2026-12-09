@@ -39,3 +39,13 @@ test("requires a prior snapshot for every level", () => {
   const changed = { ...after, Levels: [...after.Levels, { LevelId: 999, LevelNumber: 4, IsPassed: true }] };
   assert.throws(() => diffSnapshots(before, changed), /full resync required/);
 });
+
+test("rejects a snapshot that silently loses a level", () => {
+  const changed = { ...after, Levels: after.Levels.slice(1) };
+  assert.throws(() => diffSnapshots(before, changed), /disappeared; full resync required/);
+});
+
+test("rejects duplicate level identifiers", () => {
+  const changed = { ...after, Levels: [...after.Levels, after.Levels[0]] };
+  assert.throws(() => diffSnapshots(before, changed), /duplicate LevelId/);
+});
