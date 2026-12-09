@@ -101,6 +101,7 @@ func run(ctx context.Context)error {
  stateDir:=env("STATE_DIR");if stateDir==""{stateDir="./data/state"};outboxDir:=env("OUTBOX_DIR");if outboxDir==""{outboxDir="./data/outbox"}
  workers,err:=NewWorkers(domain,gameID,accounts,stateDir,outboxDir);if err!=nil{return err}
  fmt.Printf("read-only poller initialized: game=%d accounts=%d interval=%s\n",gameID,len(workers),interval)
+ once:=env("POLL_ONCE")=="true"
  for {
   for _,w:=range workers {
    err:=w.Poll(ctx,gameID)
