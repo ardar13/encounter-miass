@@ -17,6 +17,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [lootDescription,setLootDescription] = useState("");
   const [lootCategory,setLootCategory] = useState<"document"|"finance"|"identity"|"key"|"evidence"|"false_lead">("document");
   const [lootWeight,setLootWeight] = useState("1");
+  const verify = useMutation(api.admin.verify);
   const data = useQuery(api.admin.overview, enabled && secret ? {adminSecret:secret} : "skip") as any;
   const create = useMutation(api.admin.createObject);
   const update = useMutation(api.admin.updateObject);
@@ -24,7 +25,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const setStatus = useMutation(api.admin.setGameStatus);
   const setTeam = useMutation(api.admin.setTeamActive);
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
-  if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={()=>setEnabled(true)}>Открыть панель</button></section>;
+  if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={async()=>{try{await verify({adminSecret:secret});setEnabled(true);}catch(e){onNotice(e instanceof Error?e.message:"Ошибка проверки ключа");}}}>Открыть панель</button></section>;
   if (!data) return <section className="panel content"><h2>Загрузка панели…</h2><button onClick={()=>{setEnabled(false);setSecret("");}}>Закрыть</button></section>;
   return <section className="panel content">
     <div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Управление операцией</h2>
