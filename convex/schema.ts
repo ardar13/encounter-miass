@@ -12,6 +12,7 @@ export default defineSchema({
 
   mapObjects: defineTable({
     code: v.string(),
+    fieldCodeHash: v.optional(v.string()),
     title: v.string(),
     kind: v.union(
       v.literal("cache"),
