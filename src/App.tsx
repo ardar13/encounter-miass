@@ -75,7 +75,6 @@ export default function App() {
       {tab==="ranking"&&<section className="panel content"><div className="eyebrow">ОБЩИЙ РЕЙТИНГ</div><h2>Таблица команд</h2>{ranking?.map((t,i)=><div className="rank" key={t._id}><b>{String(i+1).padStart(2,"0")}</b><span>{t.name}</span><strong>{t.score} очков</strong></div>)}</section>}
       {tab==="team"&&<section className="panel content"><div className="eyebrow">УЧАСТИЕ / КОМАНДА</div><h2>{teamName}</h2><p>Ключ команды хранится только на этом устройстве. Не очищайте данные браузера, пока идёт игра.</p><button className="primary" onClick={logout}>Выйти из команды на этом устройстве</button></section>}
       {tab==="admin"&&<AdminPanel onNotice={setNotice}/>}
-      {tab==="admin"&&<AdminPanel onNotice={setNotice}/>}
     </>}
     {notice&&<div className="notice">{notice}</div>}<footer>ENCOUNTER / BUILD 0.3.0 <span>ДАННЫЕ КАРТЫ И РЕЙТИНГА С СЕРВЕРА</span></footer>
   </main>;
