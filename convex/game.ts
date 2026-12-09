@@ -18,6 +18,24 @@ async function requireTeam(ctx: any, token: string) {
   return team;
 }
 
+export const registerTeam = mutation({
+  args: { name: v.string(), accessCode: v.string() },
+  handler: async (ctx, args) => {
+    const expected = process.env.GAME_JOIN_CODE;
+    if (!expected || args.accessCode !== expected) throw new Error("Неверный код доступа к игре");
+    const name = args.name.trim();
+    if (name.length < 2 || name.length > 40) throw new Error("Название команды: от 2 до 40 символов");
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    const teamToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    const sessionToken = await digest(teamToken);
+    const teamId = await ctx.db.insert("teams", {
+      name, sessionToken, score: 0, createdAt: Date.now(), active: true,
+    });
+    return { teamId, teamToken, name };
+  },
+});
+
 export const createTeam = mutation({
   args: { name: v.string(), adminSecret: v.string(), teamToken: v.string() },
   handler: async (ctx, args) => {
@@ -76,6 +94,9 @@ export const claimObject = mutation({
     const object = await ctx.db.get(args.objectId);
     if (!object) throw new Error("Объект не найден");
     if (object.status !== "available") throw new Error("Объект уже недоступен");
+    const priorClaim = await ctx.db.query("teamClaims")
+      .withIndex("by_team_object", (q) => q.eq("teamId", team._id).eq("objectId", object._id)).unique();
+    if (priorClaim) throw new Error("Ваша команда уже забирала эту находку");
 
     const config = await ctx.db.query("gameConfig").first();
     if (config && config.status !== "live") throw new Error("Игра сейчас не активна");
@@ -95,9 +116,11 @@ export const claimObject = mutation({
     if (usedWeight + newWeight > limit) throw new Error("Недостаточно места в инвентаре");
 
     const now = Date.now();
-    await ctx.db.patch(object._id, {
-      status: "taken", claimedBy: team._id, claimedAt: now,
-    });
+    if (object.unique) {
+      await ctx.db.patch(object._id, {
+        status: "taken", claimedBy: team._id, claimedAt: now,
+      });
+    }
     await Promise.all(loot.map((item) => ctx.db.insert("teamInventory", {
       teamId: team._id, lootId: item._id, objectId: object._id, acquiredAt: now,
     })));
