@@ -1,0 +1,9 @@
+{
+  "name": "encounter-event-bridge-test",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "diff": "node adapter.mjs fixtures/state-before.json fixtures/state-after.json"
+  }
+}
