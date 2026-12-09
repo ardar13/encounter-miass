@@ -6,13 +6,14 @@ import { diffSnapshots } from "./adapter.mjs";
 const before = JSON.parse(await readFile(new URL("./fixtures/state-before.json", import.meta.url)));
 const after = JSON.parse(await readFile(new URL("./fixtures/state-after.json", import.meta.url)));
 
-test("emits one event for a newly passed level", () => {
+test("emits one event for a newly passed level using the upstream GameModel shape", () => {
   const events = diffSnapshots(before, after);
   assert.equal(events.length, 1);
   assert.equal(events[0].eventType, "EncounterLevelPassed");
   assert.equal(events[0].gameId, 424242);
   assert.equal(events[0].teamId, 5150);
   assert.equal(events[0].levelId, 101);
+  assert.equal(events[0].levelNumber, 1);
   assert.equal(events[0].idempotencyKey, "encounter:424242:5150:level:101:passed");
 });
 
@@ -23,8 +24,13 @@ test("replaying the same snapshots yields the same idempotency key", () => {
 });
 
 test("does not emit an event for an unchanged or already-passed level", () => {
-  const events = diffSnapshots(after, after);
-  assert.equal(events.length, 0);
+  assert.equal(diffSnapshots(after, after).length, 0);
+});
+
+test("does not treat a dismissed but unpassed level as passed", () => {
+  const prior = { ...before, Levels: before.Levels.map((x) => ({ ...x, Dismissed: false })) };
+  const current = { ...prior, Levels: prior.Levels.map((x) => x.LevelId === 101 ? { ...x, Dismissed: true } : x) };
+  assert.equal(diffSnapshots(prior, current).length, 0);
 });
 
 test("rejects snapshots from different teams", () => {
@@ -45,7 +51,9 @@ test("rejects a snapshot that silently loses a level", () => {
   assert.throws(() => diffSnapshots(before, changed), /disappeared; full resync required/);
 });
 
-test("rejects duplicate level identifiers", () => {
-  const changed = { ...after, Levels: [...after.Levels, after.Levels[0]] };
-  assert.throws(() => diffSnapshots(before, changed), /duplicate LevelId/);
+test("rejects duplicate or malformed level identifiers", () => {
+  const duplicate = { ...after, Levels: [...after.Levels, after.Levels[0]] };
+  assert.throws(() => diffSnapshots(before, duplicate), /duplicate LevelId/);
+  const malformed = { ...after, Levels: after.Levels.map((x) => ({ ...x, IsPassed: "true" })) };
+  assert.throws(() => diffSnapshots(before, malformed), /invalid IsPassed/);
 });
