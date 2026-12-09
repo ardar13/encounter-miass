@@ -71,6 +71,12 @@ jobs:
         working-directory: integration/encounter-adapter
         run: npm test
 
+      - name: Test and build read-only Encounter poller
+        working-directory: integration/encounter-poller
+        run: |
+          go test ./...
+          go build -o /tmp/encounter-poller .
+
       - name: Stop mock server
         if: always()
         run: |
