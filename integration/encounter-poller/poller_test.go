@@ -2,6 +2,8 @@ package main
 
 import (
  "bufio"
+ "errors"
+ "strings"
  "os"
  "path/filepath"
  "testing"
@@ -49,4 +51,16 @@ func TestParseMultipleAccountsAndRejectUnsafeOrDuplicateAliases(t *testing.T) {
  if len(accounts)!=2||accounts[0].Alias!="team-a"||accounts[1].ExpectedTeamID!=88{t.Fatalf("unexpected accounts: %#v",accounts)}
  if _,err:=ParseAccounts(`[{"alias":"../escape","login":"x","password":"y"}]`,"","");err==nil{t.Fatal("expected unsafe alias rejection")}
  if _,err:=ParseAccounts(`[{"alias":"same","login":"x","password":"y"},{"alias":"same","login":"z","password":"w"}]`,"","");err==nil{t.Fatal("expected duplicate alias rejection")}
+}
+
+func TestSafeReadErrorRedactsCredentialsAndBoundsOutput(t *testing.T) {
+ account := AccountConfig{Alias:"team-a", Login:"private-login", Password:"private-password"}
+ err := errors.New("HTTP 403 for private-login with private-password")
+ got := safeReadError(err, account)
+ if strings.Contains(got, account.Login) || strings.Contains(got, account.Password) {
+  t.Fatalf("credentials leaked in diagnostic: %s", got)
+ }
+ if !strings.Contains(got, "[REDACTED]") { t.Fatalf("expected redaction marker: %s", got) }
+ long := safeReadError(errors.New(strings.Repeat("x", 1000)), account)
+ if len(long) > 720 { t.Fatalf("diagnostic was not bounded: %d", len(long)) }
 }
