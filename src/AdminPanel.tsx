@@ -11,6 +11,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [x,setX] = useState("50");
   const [y,setY] = useState("50");
   const [points,setPoints] = useState("5");
+  const [fieldCode,setFieldCode] = useState("");
   const [unique,setUnique] = useState(true);
   const [objectId,setObjectId] = useState("");
   const [lootTitle,setLootTitle] = useState("");
@@ -38,9 +39,10 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       <label>X %<input type="number" value={x} onChange={e=>setX(e.target.value)}/></label>
       <label>Y %<input type="number" value={y} onChange={e=>setY(e.target.value)}/></label>
       <label>Очки<input type="number" value={points} onChange={e=>setPoints(e.target.value)}/></label>
+      <label>Полевой код (наносится на точку)<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)} placeholder="Например, MOSKVA27"/></label>
       <label><input type="checkbox" checked={unique} onChange={e=>setUnique(e.target.checked)}/> Уникальный объект</label>
     </div>
-    <button className="primary" onClick={()=>run(async()=>{await create({adminSecret:secret,code,title,kind,x:Number(x),y:Number(y),points:Number(points),unique,status:"available"});setCode("");setTitle("");},"Объект добавлен")}>Добавить объект</button>
+    <button className="primary" onClick={()=>run(async()=>{if(fieldCode.trim().length<4)throw new Error("Укажите полевой код длиной не менее 4 символов");await create({adminSecret:secret,code,title,kind,x:Number(x),y:Number(y),points:Number(points),unique,fieldCode,status:"available"});setCode("");setTitle("");setFieldCode("");},"Объект добавлен")}>Добавить объект</button>
     <h3>Объекты</h3>
     {data.objects.map((o:any)=><div className="rank" key={o._id}><span><b>{o.code}</b> — {o.title}<br/><small>{o.x}%, {o.y}% · {o.points} очков · {o.loot.length} предметов · {o.status}</small></span><button onClick={()=>run(()=>update({adminSecret:secret,objectId:o._id,status:o.status==="locked"?"available":o.status==="available"?"locked":"available"}),"Статус объекта изменён")}>{o.status==="locked"?"Открыть":o.status==="taken"?"Сбросить":"Закрыть"}</button><button onClick={()=>setObjectId(o._id)}>Добавить предмет</button></div>)}
     {objectId && <div className="panel"><h3>Предмет к объекту</h3><label>Название<input value={lootTitle} onChange={e=>setLootTitle(e.target.value)}/></label><label>Описание<input value={lootDescription} onChange={e=>setLootDescription(e.target.value)}/></label><div className="questions"><label>Категория<select value={lootCategory} onChange={e=>setLootCategory(e.target.value as any)}><option value="document">Документ</option><option value="finance">Финансы</option><option value="identity">Личность</option><option value="key">Ключ</option><option value="evidence">Доказательство</option><option value="false_lead">Ложный след</option></select></label><label>Вес<input type="number" value={lootWeight} onChange={e=>setLootWeight(e.target.value)}/></label></div><button className="primary" onClick={()=>run(async()=>{await addLoot({adminSecret:secret,objectId,title:lootTitle,description:lootDescription,category:lootCategory,weight:Number(lootWeight)});setLootTitle("");setLootDescription("");setObjectId("");},"Предмет добавлен")}>Сохранить предмет</button></div>}
