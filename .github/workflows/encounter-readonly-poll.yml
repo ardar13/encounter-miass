@@ -1,0 +1,75 @@
+name: Encounter read-only poll (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: encounter-readonly-game-343
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ENCOUNTER_DOMAIN: miass.en.cx
+      ENCOUNTER_GAME_ID: "343"
+      ENCOUNTER_ACCOUNTS_JSON: ${{ secrets.ENCOUNTER_ACCOUNTS_JSON }}
+      POLL_ONCE: "true"
+      STATE_DIR: .encounter-state/state
+      OUTBOX_DIR: .encounter-state/outbox
+    steps:
+      - name: Checkout integration branch
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: false
+
+      - name: Restore previous read-only state
+        uses: actions/cache/restore@v4
+        with:
+          path: .encounter-state
+          key: encounter-readonly-game-343-${{ github.run_id }}
+          restore-keys: |
+            encounter-readonly-game-343-
+
+      - name: Resolve Go modules
+        working-directory: integration/encounter-poller
+        run: go mod tidy
+
+      - name: Build poller
+        working-directory: integration/encounter-poller
+        run: go build -o /tmp/encounter-poller .
+
+      - name: Validate required secret
+        shell: bash
+        run: |
+          if [ -z "$ENCOUNTER_ACCOUNTS_JSON" ]; then
+            echo "::error::Repository secret ENCOUNTER_ACCOUNTS_JSON is not configured."
+            exit 1
+          fi
+
+      - name: Read Encounter state once (no game mutations)
+        run: /tmp/encounter-poller
+
+      - name: Save updated read-only state
+        if: always() && success()
+        uses: actions/cache/save@v4
+        with:
+          path: .encounter-state
+          key: encounter-readonly-game-343-${{ github.run_id }}
+
+      - name: Upload local event outbox
+        if: always() && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: encounter-readonly-outbox-${{ github.run_id }}
+          path: .encounter-state/outbox/
+          if-no-files-found: ignore
+          retention-days: 14
