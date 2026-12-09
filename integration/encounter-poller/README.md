@@ -5,7 +5,7 @@ This worker authenticates each dedicated account and calls only `GetGameModel(ga
 ## Environment
 
 - `ENCOUNTER_DOMAIN` — `miass.en.cx`
-- `ENCOUNTER_GAME_ID` — numeric game ID (test target: `343`)
+- `ENCOUNTER_GAME_ID` — numeric game ID (test target: `83309`)
 - `ENCOUNTER_ACCOUNTS_JSON` — preferred secret containing a JSON array:
   ```json
   [
