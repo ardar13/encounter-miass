@@ -10,6 +10,7 @@ import (
  "path/filepath"
  "regexp"
  "sort"
+ "strings"
  "strconv"
  "time"
 
@@ -65,6 +66,20 @@ func appendOutbox(path string,events []Event)error {
 }
 func env(k string)string{return os.Getenv(k)}
 
+// safeReadError keeps the library's useful HTTP/error classification while
+// removing account credentials before anything reaches the Actions log.
+func safeReadError(err error, account AccountConfig) string {
+ if err == nil { return "unknown error" }
+ detail := fmt.Sprintf("%T: %v", err, err)
+ for _, secret := range []string{account.Password, account.Login} {
+  if secret != "" { detail = strings.ReplaceAll(detail, secret, "[REDACTED]") }
+ }
+ detail = strings.ReplaceAll(detail, "\\r", " ")
+ detail = strings.ReplaceAll(detail, "\\n", " ")
+ if len(detail) > 700 { detail = detail[:700] + "...[truncated]" }
+ return detail
+}
+
 func NewWorkers(domain string,gameID int,accounts []AccountConfig,stateDir,outboxDir string)([]*AccountWorker,error) {
  workers:=make([]*AccountWorker,0,len(accounts))
  for _,a:=range accounts {
@@ -80,7 +95,7 @@ func NewWorkers(domain string,gameID int,accounts []AccountConfig,stateDir,outbo
 }
 func (w *AccountWorker) Poll(ctx context.Context,gameID int)error {
  callCtx,cancel:=context.WithTimeout(ctx,20*time.Second);defer cancel()
- model,err:=w.Client.GetGameModel(callCtx,gameID);if err!=nil{return fmt.Errorf("%w: account=%s",ErrTemporaryRead,w.Config.Alias)}
+ model,err:=w.Client.GetGameModel(callCtx,gameID);if err!=nil{return fmt.Errorf("%w: account=%s; cause=%s",ErrTemporaryRead,w.Config.Alias,safeReadError(err,w.Config))}
  current,err:=BuildSnapshot(model);if errors.Is(err,ErrNoLevels){return err};if err!=nil{return err}
  if current.GameID!=gameID{return fmt.Errorf("account %s: requested game %d but Encounter returned %d",w.Config.Alias,gameID,current.GameID)}
  if w.Config.ExpectedTeamID>0&&current.TeamID!=w.Config.ExpectedTeamID{return fmt.Errorf("account %s: expected team %d but Encounter returned %d",w.Config.Alias,w.Config.ExpectedTeamID,current.TeamID)}
