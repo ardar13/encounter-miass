@@ -1,0 +1,77 @@
+name: Encounter mock integration test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - integration/encounter-mock-adapter
+    paths:
+      - "integration/encounter-adapter/**"
+      - ".github/workflows/encounter-mock-integration.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mock-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Checkout public Encounter mock
+        uses: actions/checkout@v4
+        with:
+          repository: skrashevich/encx-cli
+          ref: main
+          path: integration/encx-cli
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+          cache: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run mock server tests
+        working-directory: integration/encx-cli
+        run: |
+          go test ./cmd/encx-mock
+          go vet ./cmd/encx-mock
+
+      - name: Start local synthetic Encounter server
+        working-directory: integration/encx-cli
+        run: |
+          ENCX_MOCK_ADDR=127.0.0.1:18080 go run ./cmd/encx-mock > /tmp/encx-mock.log 2>&1 &
+          echo $! > /tmp/encx-mock.pid
+          for i in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:18080/GameDetails.aspx?gid=424242 >/dev/null; then
+              echo "Mock server is ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/encx-mock.log
+          exit 1
+
+      - name: Capture actual mock snapshots and verify field contract
+        working-directory: integration/encx-cli
+        run: |
+          go run ../encounter-adapter/mockprobe.go /tmp/state-before.json /tmp/state-after.json
+          node ../encounter-adapter/adapter.mjs /tmp/state-before.json /tmp/state-after.json > /tmp/events.json
+          cat /tmp/events.json
+          node -e "const e=require('/tmp/events.json'); if(e.length!==1 || e[0].eventType!=='EncounterLevelPassed' || e[0].teamId!==5150) process.exit(1); console.log('ADAPTER_OK: one idempotent event emitted')"
+
+      - name: Run adapter unit tests
+        working-directory: integration/encounter-adapter
+        run: npm test
+
+      - name: Stop mock server
+        if: always()
+        run: |
+          if [ -f /tmp/encx-mock.pid ]; then kill "$(cat /tmp/encx-mock.pid)" || true; fi
