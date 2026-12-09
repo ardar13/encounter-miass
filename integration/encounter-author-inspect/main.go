@@ -42,7 +42,7 @@ func main(){
  if doc==nil { fatal("read author scenario export",errors.New("empty scenario document"),login,password) }
  if doc.GameID!=0 && doc.GameID!=gameID { fatal("validate scenario identity",fmt.Errorf("scenario game id mismatch: %d",doc.GameID),login,password) }
  sort.Slice(levels,func(i,j int)bool{return levels[i].Number<levels[j].Number})
- report:=Report{GeneratedAt:time.Now().UTC(),Domain:domain,GameID:gameID,Engine:client.Engine().String(),ScenarioTitle:doc.GameTitle,Scenario:doc}
+ report:=Report{GeneratedAt:time.Now().UTC(),Domain:domain,GameID:gameID,Engine:string(client.Engine()),ScenarioTitle:doc.GameTitle,Scenario:doc}
  for _,l:=range levels { report.Levels=append(report.Levels,Level{Number:l.Number,ID:l.ID,Name:l.Name}) }
  if len(report.Levels)==0 { fatal("validate author level list",errors.New("admin API returned no levels"),login,password) }
  if len(doc.Levels)>0 && len(doc.Levels)!=len(levels) { fatal("validate scenario completeness",fmt.Errorf("scenario export has %d levels but admin list has %d; refusing partial snapshot",len(doc.Levels),len(levels)),login,password) }
