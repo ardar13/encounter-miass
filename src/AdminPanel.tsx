@@ -1,0 +1,53 @@
+import { useState } from "react";
+import { anyApi } from "convex/server";
+import { useMutation, useQuery } from "convex/react";
+const api = anyApi;
+export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void }) {
+  const [secret,setSecret] = useState("");
+  const [enabled,setEnabled] = useState(false);
+  const [code,setCode] = useState("");
+  const [title,setTitle] = useState("");
+  const [kind,setKind] = useState<"cache"|"complex"|"archive"|"rare">("cache");
+  const [x,setX] = useState("50");
+  const [y,setY] = useState("50");
+  const [points,setPoints] = useState("5");
+  const [unique,setUnique] = useState(true);
+  const [objectId,setObjectId] = useState("");
+  const [lootTitle,setLootTitle] = useState("");
+  const [lootDescription,setLootDescription] = useState("");
+  const [lootCategory,setLootCategory] = useState<"document"|"finance"|"identity"|"key"|"evidence"|"false_lead">("document");
+  const [lootWeight,setLootWeight] = useState("1");
+  const data = useQuery(api.admin.overview, enabled && secret ? {adminSecret:secret} : "skip") as any;
+  const create = useMutation(api.admin.createObject);
+  const update = useMutation(api.admin.updateObject);
+  const addLoot = useMutation(api.admin.addLoot);
+  const setStatus = useMutation(api.admin.setGameStatus);
+  const setTeam = useMutation(api.admin.setTeamActive);
+  const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
+  if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={()=>setEnabled(true)}>Открыть панель</button></section>;
+  if (!data) return <section className="panel content"><h2>Загрузка панели…</h2><button onClick={()=>{setEnabled(false);setSecret("");}}>Закрыть</button></section>;
+  return <section className="panel content">
+    <div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Управление операцией</h2>
+    <div className="rank"><span>Объекты: <b>{data.objects.length}</b></span><span>Команды: <b>{data.teams.length}</b></span><span>Статус: <b>{data.config?.status || "setup"}</b></span></div>
+    <h3>Создать объект карты</h3>
+    <div className="questions">
+      <label>Код<input value={code} onChange={e=>setCode(e.target.value)} placeholder="M-01"/></label>
+      <label>Название<input value={title} onChange={e=>setTitle(e.target.value)} placeholder="Папка аукциона"/></label>
+      <label>Тип<select value={kind} onChange={e=>setKind(e.target.value as any)}><option value="cache">Тайник</option><option value="complex">Комплексный</option><option value="archive">Архив</option><option value="rare">Редкая улика</option></select></label>
+      <label>X %<input type="number" value={x} onChange={e=>setX(e.target.value)}/></label>
+      <label>Y %<input type="number" value={y} onChange={e=>setY(e.target.value)}/></label>
+      <label>Очки<input type="number" value={points} onChange={e=>setPoints(e.target.value)}/></label>
+      <label><input type="checkbox" checked={unique} onChange={e=>setUnique(e.target.checked)}/> Уникальный объект</label>
+    </div>
+    <button className="primary" onClick={()=>run(async()=>{await create({adminSecret:secret,code,title,kind,x:Number(x),y:Number(y),points:Number(points),unique,status:"available"});setCode("");setTitle("");},"Объект добавлен")}>Добавить объект</button>
+    <h3>Объекты</h3>
+    {data.objects.map((o:any)=><div className="rank" key={o._id}><span><b>{o.code}</b> — {o.title}<br/><small>{o.x}%, {o.y}% · {o.points} очков · {o.loot.length} предметов · {o.status}</small></span><button onClick={()=>run(()=>update({adminSecret:secret,objectId:o._id,status:o.status==="locked"?"available":o.status==="available"?"locked":"available"}),"Статус объекта изменён")}>{o.status==="locked"?"Открыть":o.status==="taken"?"Сбросить":"Закрыть"}</button><button onClick={()=>setObjectId(o._id)}>Добавить предмет</button></div>)}
+    {objectId && <div className="panel"><h3>Предмет к объекту</h3><label>Название<input value={lootTitle} onChange={e=>setLootTitle(e.target.value)}/></label><label>Описание<input value={lootDescription} onChange={e=>setLootDescription(e.target.value)}/></label><div className="questions"><label>Категория<select value={lootCategory} onChange={e=>setLootCategory(e.target.value as any)}><option value="document">Документ</option><option value="finance">Финансы</option><option value="identity">Личность</option><option value="key">Ключ</option><option value="evidence">Доказательство</option><option value="false_lead">Ложный след</option></select></label><label>Вес<input type="number" value={lootWeight} onChange={e=>setLootWeight(e.target.value)}/></label></div><button className="primary" onClick={()=>run(async()=>{await addLoot({adminSecret:secret,objectId,title:lootTitle,description:lootDescription,category:lootCategory,weight:Number(lootWeight)});setLootTitle("");setLootDescription("");setObjectId("");},"Предмет добавлен")}>Сохранить предмет</button></div>}
+    <h3>Команды</h3>{data.teams.map((t:any)=><div className="rank" key={t._id}><span>{t.name} · {t.score} очков</span><button onClick={()=>run(()=>setTeam({adminSecret:secret,teamId:t._id,active:!t.active}),"Статус команды изменён")}>{t.active?"Отключить":"Включить"}</button></div>)}
+    <h3>Состояние игры</h3>
+    <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
+    <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
+    <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
+    <button onClick={()=>{setEnabled(false);setSecret("");}}>Закрыть панель</button>
+  </section>;
+}
