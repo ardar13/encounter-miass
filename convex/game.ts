@@ -1,1 +1,138 @@
-import {mutation,query} from "./_generated/server";import {v} from "convex/values";export const listMapObjects=query({args:{},handler:async(ctx)=>await ctx.db.query("mapObjects").collect()});export const leaderboard=query({args:{},handler:async(ctx)=>(await ctx.db.query("teams").collect()).filter(t=>t.active).sort((a,b)=>b.score-a.score)});export const joinTeam=mutation({args:{name:v.string(),joinCodeHash:v.string()},handler:async(ctx,args)=>{const name=args.name.trim();if(name.length<2||name.length>40)throw new Error("Название команды: от 2 до 40 символов");const all=await ctx.db.query("teams").collect();if(all.some(t=>t.joinCodeHash===args.joinCodeHash))throw new Error("Код уже использован");return await ctx.db.insert("teams",{name,joinCodeHash:args.joinCodeHash,score:0,createdAt:Date.now(),active:true})}});export const claimObject=mutation({args:{teamId:v.id("teams"),objectId:v.id("mapObjects")},handler:async(ctx,args)=>{const team=await ctx.db.get(args.teamId);if(!team||!team.active)throw new Error("Команда не найдена");const object=await ctx.db.get(args.objectId);if(!object)throw new Error("Объект не найден");if(object.status!=="available")throw new Error("Объект уже недоступен");const now=Date.now();await ctx.db.patch(args.objectId,{status:"taken",claimedBy:args.teamId,claimedAt:now});await ctx.db.patch(args.teamId,{score:team.score+object.points});await ctx.db.insert("actionLog",{teamId:args.teamId,objectId:args.objectId,action:"claim_object",detail:`${team.name} захватила ${object.code}`,createdAt:now});return {ok:true,points:object.points}}});
+import { mutation, query } from "./_generated/server";
+import { v } from "convex/values";
+
+async function digest(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function requireTeam(ctx: any, token: string) {
+  if (!token || token.length < 24) throw new Error("Неверный ключ команды");
+  const sessionToken = await digest(token);
+  const team = await ctx.db
+    .query("teams")
+    .withIndex("by_session_token", (q: any) => q.eq("sessionToken", sessionToken))
+    .unique();
+  if (!team || !team.active) throw new Error("Команда не найдена или отключена");
+  return team;
+}
+
+export const createTeam = mutation({
+  args: { name: v.string(), adminSecret: v.string(), teamToken: v.string() },
+  handler: async (ctx, args) => {
+    const expected = process.env.ADMIN_SECRET;
+    if (!expected || args.adminSecret !== expected) throw new Error("Нет прав администратора");
+    const name = args.name.trim();
+    if (name.length < 2 || name.length > 40) throw new Error("Название команды: от 2 до 40 символов");
+    if (args.teamToken.length < 24) throw new Error("Ключ команды слишком короткий");
+    const sessionToken = await digest(args.teamToken);
+    const duplicate = await ctx.db.query("teams")
+      .withIndex("by_session_token", (q) => q.eq("sessionToken", sessionToken)).unique();
+    if (duplicate) throw new Error("Этот ключ команды уже зарегистрирован");
+    return await ctx.db.insert("teams", {
+      name, sessionToken, score: 0, createdAt: Date.now(), active: true,
+    });
+  },
+});
+
+export const listMapObjects = query({
+  args: {},
+  handler: async (ctx) => {
+    const objects = await ctx.db.query("mapObjects").collect();
+    return objects.map(({ _id, code, kind, x, y, status, unique, points }) => ({
+      _id, code, kind, x, y, status, unique, points,
+    }));
+  },
+});
+
+export const leaderboard = query({
+  args: {},
+  handler: async (ctx) => (await ctx.db.query("teams").collect())
+    .filter((team) => team.active)
+    .sort((a, b) => b.score - a.score)
+    .map(({ _id, name, score }) => ({ _id, name, score })),
+});
+
+export const myInventory = query({
+  args: { teamToken: v.string() },
+  handler: async (ctx, args) => {
+    const team = await requireTeam(ctx, args.teamToken);
+    const rows = await ctx.db.query("teamInventory")
+      .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
+    return await Promise.all(rows.map(async (row) => {
+      const item = await ctx.db.get(row.lootId);
+      if (!item) return null;
+      return { id: row._id, title: item.title, category: item.category,
+        weight: item.weight, description: item.description, acquiredAt: row.acquiredAt };
+    })).then((items) => items.filter(Boolean));
+  },
+});
+
+export const claimObject = mutation({
+  args: { teamToken: v.string(), objectId: v.id("mapObjects") },
+  handler: async (ctx, args) => {
+    const team = await requireTeam(ctx, args.teamToken);
+    const object = await ctx.db.get(args.objectId);
+    if (!object) throw new Error("Объект не найден");
+    if (object.status !== "available") throw new Error("Объект уже недоступен");
+
+    const config = await ctx.db.query("gameConfig").first();
+    if (config && config.status !== "live") throw new Error("Игра сейчас не активна");
+
+    const inventory = await ctx.db.query("teamInventory")
+      .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
+    const links = await ctx.db.query("objectLoot")
+      .withIndex("by_object", (q) => q.eq("objectId", object._id)).collect();
+    const items = await Promise.all(links.map((link) => ctx.db.get(link.lootId)));
+    const loot = items.filter((item) => item !== null);
+    const usedWeight = await Promise.all(inventory.map(async (row) => {
+      const item = await ctx.db.get(row.lootId);
+      return item?.weight ?? 0;
+    })).then((weights) => weights.reduce((sum, weight) => sum + weight, 0));
+    const newWeight = loot.reduce((sum, item) => sum + item.weight, 0);
+    const limit = config?.inventoryLimit ?? 12;
+    if (usedWeight + newWeight > limit) throw new Error("Недостаточно места в инвентаре");
+
+    const now = Date.now();
+    await ctx.db.patch(object._id, {
+      status: "taken", claimedBy: team._id, claimedAt: now,
+    });
+    await Promise.all(loot.map((item) => ctx.db.insert("teamInventory", {
+      teamId: team._id, lootId: item._id, objectId: object._id, acquiredAt: now,
+    })));
+    await ctx.db.patch(team._id, { score: team.score + object.points });
+    await ctx.db.insert("teamClaims", {
+      teamId: team._id, objectId: object._id, claimedAt: now, pointsAwarded: object.points,
+    });
+    await ctx.db.insert("actionLog", {
+      teamId: team._id, objectId: object._id, action: "claim_object",
+      detail: `${team.name} захватила ${object.code}`, createdAt: now,
+    });
+    return { ok: true, points: object.points, items: loot.length };
+  },
+});
+
+export const submitEvidence = mutation({
+  args: { teamToken: v.string(), claim: v.string(), evidenceLootIds: v.array(v.id("lootItems")) },
+  handler: async (ctx, args) => {
+    const team = await requireTeam(ctx, args.teamToken);
+    const claim = args.claim.trim();
+    if (claim.length < 10 || claim.length > 2000) throw new Error("Версия должна содержать от 10 до 2000 символов");
+    const owned = await ctx.db.query("teamInventory")
+      .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
+    const ownedIds = new Set(owned.map((row) => row.lootId));
+    if (args.evidenceLootIds.some((id) => !ownedIds.has(id))) {
+      throw new Error("В досье можно приложить только собственные находки");
+    }
+    const now = Date.now();
+    await ctx.db.insert("teamEvidence", {
+      teamId: team._id, claim, evidenceLootIds: args.evidenceLootIds, submittedAt: now,
+    });
+    await ctx.db.insert("actionLog", {
+      teamId: team._id, action: "submit_evidence",
+      detail: "Команда отправила версию расследования", createdAt: now,
+    });
+    return { ok: true };
+  },
+});
