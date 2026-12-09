@@ -2,6 +2,11 @@ name: Read-only Miass Encounter engine probe v2
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - integration/encounter-mock-adapter
+    paths:
+      - .github/workflows/miass-domain-readonly-probe-v2.yml
 
 permissions:
   contents: read
