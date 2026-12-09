@@ -55,11 +55,20 @@ export const createTeam = mutation({
 });
 
 export const listMapObjects = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { teamToken: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    let currentTeamId: any = null;
+    if (args.teamToken && args.teamToken.length >= 24) {
+      const sessionToken = await digest(args.teamToken);
+      const currentTeam = await ctx.db.query("teams")
+        .withIndex("by_session_token", (q) => q.eq("sessionToken", sessionToken))
+        .unique();
+      if (currentTeam?.active) currentTeamId = currentTeam._id;
+    }
     const objects = await ctx.db.query("mapObjects").collect();
-    return objects.map(({ _id, code, kind, x, y, status, unique, points }) => ({
+    return objects.map(({ _id, code, kind, x, y, status, unique, points, claimedBy }) => ({
       _id, code, kind, x, y, status, unique, points,
+      claimedByYou: Boolean(currentTeamId && claimedBy && claimedBy === currentTeamId),
     }));
   },
 });
