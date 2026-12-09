@@ -28,8 +28,10 @@ jobs:
         run: |
           test -n "$ENCOUNTER_AUTHOR_LOGIN" || (echo "Missing ENCOUNTER_AUTHOR_LOGIN secret" && exit 2)
           test -n "$ENCOUNTER_AUTHOR_PASSWORD" || (echo "Missing ENCOUNTER_AUTHOR_PASSWORD secret" && exit 2)
-          go mod tidy
-          go run ../encounter-author-inspect/main.go
+          # Keep the declared dependency: tidy would drop it because the inspector
+          # source is intentionally outside this module directory.
+          go mod download github.com/skrashevich/encx-cli
+          go run -mod=mod ../encounter-author-inspect/main.go
       - name: Upload private scenario snapshot
         if: success()
         uses: actions/upload-artifact@v4
