@@ -1,4 +1,82 @@
-import {useMemo,useState} from "react";
-type Tab="map"|"inventory"|"dossier"|"ranking"|"team";type Obj={id:string;code:string;x:number;y:number;kind:string;title:string;status:"available"|"locked"|"taken";points:number;unique:boolean};
-const seed:Obj[]=[{id:"1",code:"M-01",x:17,y:23,kind:"Архив",title:"Папка аукциона",status:"available",points:25,unique:true},{id:"2",code:"M-02",x:42,y:17,kind:"Тайник",title:"Квитанция о задатке",status:"available",points:5,unique:false},{id:"3",code:"M-03",x:72,y:32,kind:"Редкая улика",title:"Печать нотариуса",status:"locked",points:40,unique:true},{id:"4",code:"M-04",x:29,y:66,kind:"Свидетель",title:"Показания курьера",status:"available",points:15,unique:false},{id:"5",code:"M-05",x:78,y:72,kind:"Тайник",title:"Письмо продавца",status:"taken",points:5,unique:true},{id:"6",code:"M-06",x:55,y:51,kind:"Архив",title:"Реестр участников",status:"available",points:25,unique:true},{id:"7",code:"M-07",x:12,y:83,kind:"Свидетель",title:"Запись из гостиницы",status:"available",points:15,unique:false},{id:"8",code:"M-08",x:88,y:15,kind:"Комплексный объект",title:"Сейф посредника",status:"locked",points:15,unique:true}];
-export default function App(){const [tab,setTab]=useState<Tab>("map"),[objects,setObjects]=useState(seed),[selected,setSelected]=useState<string|null>(null),[team,setTeam]=useState("Команда № 01"),[found,setFound]=useState<string[]>([]),[answers,setAnswers]=useState(["","","",""]),[notice,setNotice]=useState("Демонстрационный режим: сервер ещё не подключён.");const active=objects.find(o=>o.id===selected),score=useMemo(()=>found.reduce((s,id)=>s+(objects.find(o=>o.id===id)?.points||0),0),[found,objects]);function claim(o:Obj){if(o.status!=="available")return;setObjects(p=>p.map(x=>x.id===o.id?{...x,status:"taken"}:x));setFound(p=>[...p,o.id]);setNotice("Находка отмечена локально. В реальной игре захват будет подтверждать сервер.");}return <main className="shell"><header><div className="eyebrow">ENCOUNTER • ОПЕРАЦИЯ «МОСКВА»</div><h1>Двенадцать стульев</h1><p>Общий игровой мир. Одна улика — одна команда.</p><span className="pill">● ТЕСТОВЫЙ РЕЖИМ</span></header><section className="brief"><b>ОПЕРАЦИЯ ОТКРЫТА</b><span>Найдено: {found.length} · Очки: {score}</span></section><nav>{([["map","Карта"],["inventory","Инвентарь"],["dossier","Досье"],["ranking","Рейтинг"],["team","Команда"]] as [Tab,string][]).map(([id,label])=><button className={tab===id?"active":""} key={id} onClick={()=>setTab(id)}>{label}</button>)}</nav>{tab==="map"&&<section className="layout"><div className="panel"><div className="eyebrow">СЕКТОР 01 / МИАСС · {objects.length} ОБЪЕКТОВ</div><div className="map"><span className="district d1">СТАРЫЙ ГОРОД</span><span className="district d2">ЦЕНТР</span><span className="district d3">МАШГОРОДОК</span><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 42L24 34L38 43L59 36L80 48L100 42M18 0L28 25L23 48L38 72L34 100M62 0L58 25L69 52L64 75L82 100M0 82L25 70L48 78L72 66L100 79"/></svg>{objects.map((o,i)=><button key={o.id} className={`marker ${o.status} ${selected===o.id?"selected":""}`} style={{left:o.x+"%",top:o.y+"%"}} onClick={()=>setSelected(o.id)}>{i+1}</button>)}</div><div className="legend">🟡 Доступно　⚪ Изъято　🟠 Закрыто</div></div><aside className="panel side"><div className="eyebrow">ОБЪЕКТ РАЗВЕДКИ</div>{active?<><small>{active.kind} · {active.code}</small><h2>{active.title}</h2><p>{active.status==="available"?"Объект доступен для исследования. В реальной игре потребуется полевое подтверждение.":active.status==="taken"?"Объект уже изъят.":"Доступ закрыт. Нужна предварительная зацепка."}</p><div className="meta">{active.points} очков · {active.unique?"Уникальный":"Общий"}</div><button className="primary" disabled={active.status!=="available"} onClick={()=>claim(active)}>Отметить находку (демо)</button></>:<div className="empty"><h2>Выберите метку</h2><p>Нажмите на объект на карте.</p></div>}<div className="team"><small>ВАША КОМАНДА</small><b>{team}</b><span>{found.length} находок · {score} очков</span></div></aside></section>}{tab==="inventory"&&<section className="panel content"><div className="eyebrow">ИНВЕНТАРЬ / 12 СЛОТОВ</div><h2>Изъятые материалы</h2><div className="slots">{Array.from({length:12},(_,i)=><div key={i}>{found[i]?objects.find(o=>o.id===found[i])?.title:"Пусто"}</div>)}</div></section>}{tab==="dossier"&&<section className="panel content"><div className="eyebrow">СЛЕДСТВЕННОЕ ДОСЬЕ</div><h2>Кто провернул махинацию?</h2><p>Установите четыре обстоятельства расследования.</p><div className="questions">{["Организатор схемы","Подставной покупатель","Куда ушли деньги","Законный наследник"].map((q,i)=><label key={q}>{q}<input value={answers[i]} onChange={e=>setAnswers(a=>a.map((v,j)=>j===i?e.target.value:v))} placeholder="Ваша версия"/></label>)}</div><button className="primary" onClick={()=>setNotice("Версия сохранена только в текущем демо-сеансе.")}>Сохранить версию (демо)</button></section>}{tab==="ranking"&&<section className="panel content"><div className="eyebrow">ОБЩИЙ РЕЙТИНГ</div><h2>Таблица команд</h2><div className="rank"><b>01</b><span>{team}</span><strong>{score} очков</strong></div><p>Другие команды появятся после регистрации на сервере.</p></section>}{tab==="team"&&<section className="panel content"><div className="eyebrow">УЧАСТИЕ / КОМАНДА</div><h2>Настройки команды</h2><label>Название команды<input value={team} onChange={e=>setTeam(e.target.value)}/></label><p>Сейчас название хранится только в текущем сеансе браузера.</p></section>}<div className="notice">{notice}</div><footer>ENCOUNTER / BUILD 0.2.0 <span>ДЕМО-ДАННЫЕ · НЕ ДЛЯ РЕАЛЬНОЙ ИГРЫ</span></footer></main>}
+import { useMemo, useState } from "react";
+import { anyApi } from "convex/server";
+import { useMutation, useQuery } from "convex/react";
+
+type Tab = "map" | "inventory" | "dossier" | "ranking" | "team";
+const api = anyApi;
+const TOKEN_KEY = "encounter_team_token";
+const NAME_KEY = "encounter_team_name";
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>("map");
+  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || "");
+  const [teamName, setTeamName] = useState(() => localStorage.getItem(NAME_KEY) || "");
+  const [registerName, setRegisterName] = useState("");
+  const [accessCode, setAccessCode] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [claimText, setClaimText] = useState("");
+  const [notice, setNotice] = useState("");
+  const objects = useQuery(api.game.listMapObjects) as any[] | undefined;
+  const ranking = useQuery(api.game.leaderboard) as any[] | undefined;
+  const inventory = useQuery(api.game.myInventory, token ? { teamToken: token } : "skip") as any[] | undefined;
+  const register = useMutation(api.game.registerTeam);
+  const claim = useMutation(api.game.claimObject);
+  const submit = useMutation(api.game.submitEvidence);
+
+  const active = objects?.find((o) => o._id === selected);
+  const score = ranking?.find((t) => t.name === teamName)?.score ?? 0;
+  const weight = useMemo(() => (inventory || []).reduce((n, item) => n + item.weight, 0), [inventory]);
+
+  async function doRegister() {
+    try {
+      const result = await register({ name: registerName, accessCode });
+      localStorage.setItem(TOKEN_KEY, result.teamToken);
+      localStorage.setItem(NAME_KEY, result.name);
+      setToken(result.teamToken);
+      setTeamName(result.name);
+      setRegisterName("");
+      setAccessCode("");
+      setNotice("Команда зарегистрирована. Ключ сохранён на этом устройстве.");
+      setTab("map");
+    } catch (e) { setNotice(errorText(e)); }
+  }
+  async function doClaim() {
+    if (!active || !token) return;
+    try {
+      const result = await claim({ teamToken: token, objectId: active._id });
+      setNotice(`Находка получена. Начислено ${result.points} очков; предметов: ${result.items}.`);
+    } catch (e) { setNotice(errorText(e)); }
+  }
+  async function doSubmit() {
+    if (!token || claimText.trim().length < 10) return;
+    try {
+      await submit({ teamToken: token, claim: claimText, evidenceLootIds: (inventory || []).map((x) => x.id) });
+      setNotice("Версия расследования отправлена на сервер.");
+    } catch (e) { setNotice(errorText(e)); }
+  }
+  function logout() {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(NAME_KEY);
+    setToken("");
+    setTeamName("");
+    setNotice("Ключ команды удалён с этого устройства.");
+  }
+
+  return <main className="shell">
+    <header><div className="eyebrow">ENCOUNTER • ОПЕРАЦИЯ «МОСКВА»</div><h1>Двенадцать стульев</h1><p>Общий игровой мир. Уникальную улику забирает только одна команда.</p><span className="pill">● СЕРВЕРНОЕ ПОДКЛЮЧЕНИЕ</span></header>
+    <section className="brief"><b>{teamName || "КОМАНДА НЕ АВТОРИЗОВАНА"}</b><span>Предметов: {inventory?.length ?? "—"} · Вес: {weight}/12 · Очки: {score}</span></section>
+    <nav>{([["map","Карта"],["inventory","Инвентарь"],["dossier","Досье"],["ranking","Рейтинг"],["team","Команда"]] as [Tab,string][]).map(([id,label])=><button className={tab===id?"active":""} key={id} onClick={()=>setTab(id)}>{label}</button>)}</nav>
+    {!token ? <section className="panel content"><div className="eyebrow">ДОСТУП К ОПЕРАЦИИ</div><h2>Регистрация команды</h2><p>Введите название команды и код доступа, выданный организатором.</p><div className="questions"><label>Название команды<input value={registerName} onChange={e=>setRegisterName(e.target.value)} placeholder="Например, Остап Бендер"/></label><label>Код доступа<input value={accessCode} onChange={e=>setAccessCode(e.target.value)} type="password" placeholder="Код игры"/></label></div><button className="primary" disabled={registerName.trim().length<2||!accessCode} onClick={doRegister}>Зарегистрировать команду</button></section> :
+    <>
+      {tab==="map"&&<section className="layout"><div className="panel"><div className="eyebrow">ОБЩАЯ КАРТА / {objects?.length ?? "…"} ОБЪЕКТОВ</div><div className="map"><span className="district d1">СТАРЫЙ ГОРОД</span><span className="district d2">ЦЕНТР</span><span className="district d3">МАШГОРОДОК</span><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 42L24 34L38 43L59 36L80 48L100 42M18 0L28 25L23 48L38 72L34 100M62 0L58 25L69 52L64 75L82 100M0 82L25 70L48 78L72 66L100 79"/></svg>{objects?.map((o,i)=><button key={o._id} className={`marker ${o.status} ${selected===o._id?"selected":""}`} style={{left:o.x+"%",top:o.y+"%"}} onClick={()=>setSelected(o._id)}>{i+1}</button>)}</div><div className="legend">🟡 Доступно　⚪ Изъято　🟠 Закрыто</div>{!objects?.length&&<p>На карте пока нет размещённых объектов. Их добавит организатор.</p>}</div><aside className="panel side"><div className="eyebrow">ОБЪЕКТ РАЗВЕДКИ</div>{active?<><small>{kindName(active.kind)} · {active.code}</small><h2>{active.status==="taken"?"Объект изъят":active.unique?"Уникальная находка":"Общая находка"}</h2><p>{active.status==="available"?"Объект доступен. Для получения выполните полевое задание и введите код в точке.":active.status==="taken"?"Эта уникальная находка уже получена другой командой.":"Доступ закрыт. Нужна предварительная зацепка."}</p><div className="meta">{active.points} очков · {active.unique?"Только одной команде":"Доступна каждой команде один раз"}</div><button className="primary" disabled={active.status!=="available"} onClick={doClaim}>Получить находку</button></>:<div className="empty"><h2>Выберите метку</h2><p>Нажмите на объект на карте.</p></div>}<div className="team"><small>ВАША КОМАНДА</small><b>{teamName}</b><span>{inventory?.length ?? 0} предметов · {score} очков</span></div></aside></section>}
+      {tab==="inventory"&&<section className="panel content"><div className="eyebrow">ИНВЕНТАРЬ / 12 ЕДИНИЦ ВЕСА</div><h2>Изъятые материалы</h2><p>Занято: {weight} / 12</p>{inventory?.length?inventory.map((item)=><div className="rank" key={item.id}><b>{item.weight}</b><span><strong>{item.title}</strong><br/><small>{categoryName(item.category)} · {item.description}</small></span></div>):<p>Пока нет полученных предметов.</p>}</section>}
+      {tab==="dossier"&&<section className="panel content"><div className="eyebrow">СЛЕДСТВЕННОЕ ДОСЬЕ</div><h2>Кто провернул махинацию?</h2><p>Изложите версию расследования. К отправке будут приложены ваши найденные улики.</p><textarea value={claimText} onChange={e=>setClaimText(e.target.value)} placeholder="Организатор, подставной покупатель, движение денег, законный наследник…" rows={7}/><button className="primary" disabled={claimText.trim().length<10} onClick={doSubmit}>Отправить версию</button></section>}
+      {tab==="ranking"&&<section className="panel content"><div className="eyebrow">ОБЩИЙ РЕЙТИНГ</div><h2>Таблица команд</h2>{ranking?.map((t,i)=><div className="rank" key={t._id}><b>{String(i+1).padStart(2,"0")}</b><span>{t.name}</span><strong>{t.score} очков</strong></div>)}</section>}
+      {tab==="team"&&<section className="panel content"><div className="eyebrow">УЧАСТИЕ / КОМАНДА</div><h2>{teamName}</h2><p>Ключ команды хранится только на этом устройстве. Не очищайте данные браузера, пока идёт игра.</p><button className="primary" onClick={logout}>Выйти из команды на этом устройстве</button></section>}
+    </>}
+    {notice&&<div className="notice">{notice}</div>}<footer>ENCOUNTER / BUILD 0.3.0 <span>ДАННЫЕ КАРТЫ И РЕЙТИНГА С СЕРВЕРА</span></footer>
+  </main>;
+}
+function errorText(e: unknown) { return e instanceof Error ? e.message : "Не удалось выполнить действие"; }
+function kindName(kind: string) { return ({cache:"Тайник",complex:"Комплексный объект",archive:"Архив",rare:"Редкая улика"} as Record<string,string>)[kind] || kind; }
+function categoryName(kind: string) { return ({document:"Документ",finance:"Финансы",identity:"Личность",key:"Ключ",evidence:"Доказательство",false_lead:"Ложный след"} as Record<string,string>)[kind] || kind; }
