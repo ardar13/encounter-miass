@@ -120,7 +120,7 @@ func run(ctx context.Context)error {
  for {
   for _,w:=range workers {
    err:=w.Poll(ctx,gameID)
-   if err!=nil {if errors.Is(err,ErrNoLevels){fmt.Printf("account=%s: levels not exposed yet; waiting\n",w.Config.Alias)}else if errors.Is(err,ErrTemporaryRead){fmt.Printf("temporary read error; retry scheduled for account=%s\n",w.Config.Alias)}else{return err}}
+   if err!=nil {if errors.Is(err,ErrNoLevels){fmt.Printf("account=%s: levels not exposed yet; waiting\n",w.Config.Alias)}else if errors.Is(err,ErrTemporaryRead){fmt.Printf("temporary read error; retry scheduled; %v\n",err)}else{return err}}
   }
   if once{return nil}
   timer:=time.NewTimer(interval);select{case<-ctx.Done():timer.Stop();return nil;case<-timer.C:}
