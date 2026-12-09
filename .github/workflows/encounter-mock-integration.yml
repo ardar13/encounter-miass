@@ -71,6 +71,10 @@ jobs:
         working-directory: integration/encounter-adapter
         run: npm test
 
+      - name: Resolve poller module checksums
+        working-directory: integration/encounter-poller
+        run: go mod tidy
+
       - name: Test and build read-only Encounter poller
         working-directory: integration/encounter-poller
         run: |
