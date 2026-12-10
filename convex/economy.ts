@@ -211,7 +211,21 @@ export const respondToTradeOffer = mutation({
     }
     for (const item of resourceEscrow) {
       await tradeChange(ctx, team._id, item.resourceCode as string, item.amount as number, now);
+      await ctx.db.insert("economyLedger", {
+        kind: "transfer", resourceCode: item.resourceCode as string, amount: item.amount as number,
+        fromTeamId: offer.fromTeamId, toTeamId: team._id, actor: team.name,
+        reason: "Принятая торговая сделка: передача из резерва",
+        idempotencyKey: `${offer._id}:offered:${item.resourceCode}`, createdAt: now,
+      });
       await ctx.db.delete(item._id);
+    }
+    for (const line of offer.requestedResources) {
+      await ctx.db.insert("economyLedger", {
+        kind: "transfer", resourceCode: line.resourceCode, amount: line.amount,
+        fromTeamId: team._id, toTeamId: offer.fromTeamId, actor: team.name,
+        reason: "Принятая торговая сделка: встречная передача",
+        idempotencyKey: `${offer._id}:requested:${line.resourceCode}`, createdAt: now,
+      });
     }
     await ctx.db.patch(offer._id, { status: "accepted", completedAt: now });
     await ctx.db.insert("actionLog", { teamId: team._id, action: "trade_offer_accepted",
