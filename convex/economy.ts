@@ -106,6 +106,22 @@ async function assertTradeable(ctx: any, code: string) {
   if (!resource || !resource.active || !resource.transferable) throw new Error(`Ресурс ${code} нельзя использовать в торговле`);
 }
 
+
+async function releaseTradeEscrow(ctx: any, offer: any, escrow: any[], now: number, reason: string) {
+  for (const item of escrow) {
+    if (item.assetType !== "resource" || !item.resourceCode || item.amount === undefined) {
+      throw new Error("Резерв сделки повреждён; обратитесь к организатору");
+    }
+    await tradeChange(ctx, offer.fromTeamId, item.resourceCode, item.amount, now);
+    await ctx.db.insert("economyLedger", {
+      kind: "trade_release", resourceCode: item.resourceCode, amount: item.amount,
+      toTeamId: offer.fromTeamId, actor: "system", reason,
+      idempotencyKey: `${offer._id}:release:${item.resourceCode}`, createdAt: now,
+    });
+    await ctx.db.delete(item._id);
+  }
+}
+
 function validateResourceEscrow(offer: any, escrow: any[]) {
   if (escrow.length !== offer.offeredResources.length) {
     throw new Error("Резерв сделки повреждён; обратитесь к организатору");
@@ -169,6 +185,12 @@ export const createTradeOffer = mutation({
     for (const line of offered) await ctx.db.insert("tradeEscrow", {
       offerId, teamId: sender._id, assetType: "resource", resourceCode: line.resourceCode, amount: line.amount, createdAt: now,
     });
+    for (const line of offered) await ctx.db.insert("economyLedger", {
+      kind: "trade_reserve", resourceCode: line.resourceCode, amount: line.amount,
+      fromTeamId: sender._id, actor: sender.name,
+      reason: "Резервирование ресурса для торгового предложения",
+      idempotencyKey: `${offerId}:reserve:${line.resourceCode}`, createdAt: now,
+    });
     // The scheduled internal mutation releases escrow even if neither team opens the offer.
     await ctx.scheduler.runAt(args.expiresAt, internal.economy.expireTradeOffer, { offerId });
     await ctx.db.insert("actionLog", { teamId: sender._id, action: "trade_offer_created",
@@ -204,13 +226,9 @@ export const respondToTradeOffer = mutation({
     const now = Date.now();
     const escrow = validateResourceEscrow(offer, await ctx.db.query("tradeEscrow")
       .withIndex("by_offer", (q) => q.eq("offerId", offer._id)).collect());
-    const releaseEscrow = async () => {
-      for (const item of escrow) {
-        if (item.assetType === "resource" && item.resourceCode && item.amount !== undefined)
-          await tradeChange(ctx, offer.fromTeamId, item.resourceCode, item.amount, now);
-        await ctx.db.delete(item._id);
-      }
-    };
+    const releaseEscrow = async () => releaseTradeEscrow(
+      ctx, offer, escrow, now, "Возврат резерва отклонённой или истёкшей сделки",
+    );
     if (offer.expiresAt <= now) {
       await releaseEscrow();
       await ctx.db.patch(offer._id, { status: "expired", completedAt: now });
@@ -274,12 +292,7 @@ export const expireTradeOffer = internalMutation({
     }
     const escrow = validateResourceEscrow(offer, await ctx.db.query("tradeEscrow")
       .withIndex("by_offer", (q) => q.eq("offerId", offer._id)).collect());
-    for (const item of escrow) {
-      if (item.assetType === "resource" && item.resourceCode && item.amount !== undefined) {
-        await tradeChange(ctx, offer.fromTeamId, item.resourceCode, item.amount, now);
-      }
-      await ctx.db.delete(item._id);
-    }
+    await releaseTradeEscrow(ctx, offer, escrow, now, "Возврат резерва по истечении срока сделки");
     await ctx.db.patch(offer._id, { status: "expired", completedAt: now });
     await ctx.db.insert("actionLog", {
       teamId: offer.fromTeamId,
@@ -301,11 +314,7 @@ export const cancelTradeOffer = mutation({
     const now = Date.now();
     const escrow = validateResourceEscrow(offer, await ctx.db.query("tradeEscrow")
       .withIndex("by_offer", (q) => q.eq("offerId", offer._id)).collect());
-    for (const item of escrow) {
-      if (item.assetType === "resource" && item.resourceCode && item.amount !== undefined)
-        await tradeChange(ctx, team._id, item.resourceCode, item.amount, now);
-      await ctx.db.delete(item._id);
-    }
+    await releaseTradeEscrow(ctx, offer, escrow, now, "Возврат резерва по отмене сделки");
     const status = offer.expiresAt <= now ? "expired" as const : "cancelled" as const;
     await ctx.db.patch(offer._id, { status, completedAt: now });
     return { ok: true, duplicate: false, status };
