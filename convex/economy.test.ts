@@ -51,6 +51,18 @@ async function balance(t: any, teamId: any) {
 }
 
 describe("economy trade offers", () => {
+  it("fails closed when the game configuration is missing or ambiguous", async () => {
+    const { t, senderToken, recipientId } = await setup();
+    await t.run(async (ctx) => {
+      const configs = await ctx.db.query("gameConfig").collect();
+      for (const config of configs) await ctx.db.delete(config._id);
+    });
+    await expect(t.mutation(api.economy.transferResource, {
+      teamToken: senderToken, recipientTeamId: recipientId, resourceCode: "CAPITAL",
+      amount: 5, idempotencyKey: "transfer-no-game-config-01",
+    })).rejects.toThrow("Игровая конфигурация не настроена однозначно");
+  });
+
   it("blocks new operations before start and after the configured end time", async () => {
     const { t, senderToken, recipientId, senderId } = await setup();
     const gameId = await t.run(async (ctx) => {
