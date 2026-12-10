@@ -18,7 +18,7 @@ async function requireAdmin(ctx: any, token: string) {
 }
 
 export const login = mutation({
-  args: { adminToken: v.string() },
+  args: { adminSecret: v.string() },
   handler: async (ctx, args) => {
     const expected = process.env.ADMIN_SECRET;
     if (!expected || args.adminSecret !== expected) throw new Error("Неверный административный ключ");
