@@ -4,6 +4,7 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
+const ADMIN_TOKEN = "auction-admin-session-token-00000000000000000000000000000000";
 
 async function tokenHash(token:string) {
   const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token));
@@ -16,6 +17,7 @@ async function setup() {
   const bidderToken="auction-bidder-token-00000002";
   const otherToken="auction-other-token-000000003";
   const ids=await t.run(async(ctx)=>{
+    await ctx.db.insert("adminSessions",{tokenHash:await tokenHash(ADMIN_TOKEN),createdAt:now,expiresAt:now+60*60_000,lastUsedAt:now});
     const sellerId=await ctx.db.insert("teams",{name:"Продавец",sessionToken:await tokenHash(sellerToken),score:0,createdAt:now,active:true});
     const bidderId=await ctx.db.insert("teams",{name:"Покупатель",sessionToken:await tokenHash(bidderToken),score:0,createdAt:now,active:true});
     const otherId=await ctx.db.insert("teams",{name:"Перебивающий",sessionToken:await tokenHash(otherToken),score:0,createdAt:now,active:true});
@@ -27,7 +29,7 @@ async function setup() {
     await ctx.db.insert("gameConfig",{title:"Тест",status:"live",startsAt:now-1000,endsAt:now+60*60_000,inventoryLimit:12});
     return {sellerId,bidderId,otherId};
   });
-  return {t,sellerToken,bidderToken,otherToken,...ids};
+  return {t,sellerToken,bidderToken,otherToken,adminToken:ADMIN_TOKEN,...ids};
 }
 
 async function amount(t:any,teamId:any,code="CAPITAL") {
@@ -258,8 +260,7 @@ describe("resource auctions",()=>{
   });
 
   it("allows an admin to cancel an auction with bids and refunds the leading reserve",async()=>{
-    process.env.ADMIN_SECRET="test-admin-secret";
-    const {t,sellerToken,bidderToken,otherToken,sellerId,bidderId,otherId}=await setup();
+    const {t,sellerToken,bidderToken,otherToken,adminToken,sellerId,bidderId,otherId}=await setup();
     const auction=await create(t,sellerToken);
     await t.mutation(api.economy.placeAuctionBid,{
       teamToken:bidderToken,auctionId:auction.auctionId,amount:15,idempotencyKey:"auction-admin-cancel-001",
@@ -268,17 +269,17 @@ describe("resource auctions",()=>{
       teamToken:otherToken,auctionId:auction.auctionId,amount:20,idempotencyKey:"auction-admin-cancel-002",
     });
     await expect(t.mutation(api.economy.adminCancelAuction,{
-      adminSecret:"not-the-secret",auctionId:auction.auctionId,
-    })).rejects.toThrow("Неверный административный ключ");
+      adminToken:"invalid-admin-token-00000000000000000000000000000000",auctionId:auction.auctionId,
+    })).rejects.toThrow("Административная сессия недействительна");
     const result=await t.mutation(api.economy.adminCancelAuction,{
-      adminSecret:"test-admin-secret",auctionId:auction.auctionId,
+      adminToken,auctionId:auction.auctionId,
     });
     expect(result).toMatchObject({ok:true,duplicate:false,status:"cancelled",refundedBids:1});
     expect(await amount(t,sellerId)).toBe(100);
     expect(await amount(t,bidderId)).toBe(100);
     expect(await amount(t,otherId)).toBe(100);
     const retry=await t.withIdentity({subject:"admin"}).mutation(api.economy.adminCancelAuction,{
-      adminSecret:"test-admin-secret",auctionId:auction.auctionId,
+      adminToken,auctionId:auction.auctionId,
     });
     expect(retry.duplicate).toBe(true);
     const state=await t.run(async(ctx)=>({
