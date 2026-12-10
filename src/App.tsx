@@ -7,6 +7,7 @@ type Tab = "map" | "inventory" | "economy" | "dossier" | "ranking" | "team" | "a
 const api = anyApi;
 const TOKEN_KEY = "encounter_team_token";
 const NAME_KEY = "encounter_team_name";
+const PENDING_REGISTRATION_KEY = "encounter_pending_registration";
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("map");
@@ -46,14 +47,32 @@ export default function App() {
 
   async function doRegister() {
     try {
-      const result = await register({ name: registerName, accessCode });
+      const name = registerName.trim();
+      if (name.length < 2 || name.length > 40) throw new Error("Название команды: от 2 до 40 символов");
+      const pendingRaw = localStorage.getItem(PENDING_REGISTRATION_KEY);
+      let pending: { name: string; token: string } | null = pendingRaw ? JSON.parse(pendingRaw) : null;
+      if (pending && pending.name !== name) {
+        throw new Error("На этом устройстве уже начата регистрация команды «" + pending.name + "». Повторите её с первоначальным названием, чтобы не создать дубликат.");
+      }
+      if (!pending) {
+        const bytes = new Uint8Array(32);
+        crypto.getRandomValues(bytes);
+        const teamToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+        pending = { name, token: teamToken };
+        // Persist before the network call so a retry after a timeout uses the same identity.
+        localStorage.setItem(PENDING_REGISTRATION_KEY, JSON.stringify(pending));
+      }
+      const result = await register({ name, accessCode, teamToken: pending.token });
       localStorage.setItem(TOKEN_KEY, result.teamToken);
       localStorage.setItem(NAME_KEY, result.name);
+      localStorage.removeItem(PENDING_REGISTRATION_KEY);
       setToken(result.teamToken);
       setTeamName(result.name);
       setRegisterName("");
       setAccessCode("");
-      setNotice("Команда зарегистрирована. Ключ сохранён на этом устройстве.");
+      setNotice(result.duplicate
+        ? "Регистрация подтверждена повторным запросом. Дубликат команды не создан."
+        : "Команда зарегистрирована. Ключ сохранён на этом устройстве.");
       setTab("map");
     } catch (e) { setNotice(errorText(e)); }
   }
