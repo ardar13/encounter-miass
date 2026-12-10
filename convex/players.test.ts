@@ -128,4 +128,59 @@ describe("individual player identity", () => {
     expect(await t.run(async (ctx) => ctx.db.query("playerLocations").collect())).toHaveLength(0);
   });
 
+
+  it("shares one explicit current location during a live game and allows deletion", async () => {
+    const { t, teamToken, teamId } = await setup();
+    const playerToken = "4".repeat(64);
+    await t.mutation(api.players.registerPlayer, { teamToken, displayName: "GPS", playerToken });
+    await t.run(async (ctx) => ctx.db.insert("gameConfig", {
+      title: "Тест", status: "live", startsAt: Date.now() - 60_000,
+      endsAt: Date.now() + 60_000, inventoryLimit: 10,
+    }));
+    await t.mutation(api.players.shareMyLocation, {
+      playerToken, latitude: 55.05, longitude: 60.1, accuracy: 15, measuredAt: Date.now(),
+    });
+    expect(await t.query(api.players.myLocationStatus, { playerToken })).toMatchObject({ sharing: true, accuracy: 15 });
+    expect(await t.run(async (ctx) => ctx.db.query("playerLocations").collect())).toHaveLength(1);
+    await t.mutation(api.players.shareMyLocation, {
+      playerToken, latitude: 55.06, longitude: 60.11, accuracy: 12, measuredAt: Date.now(),
+    });
+    const rows = await t.run(async (ctx) => ctx.db.query("playerLocations").collect());
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ teamId, latitude: 55.06, longitude: 60.11 });
+    await t.mutation(api.players.stopSharingLocation, { playerToken });
+    expect(await t.query(api.players.myLocationStatus, { playerToken })).toEqual({ sharing: false });
+    expect(await t.run(async (ctx) => ctx.db.query("playerLocations").collect())).toHaveLength(0);
+  });
+
+  it("rejects location without a player session or outside the live game window", async () => {
+    const { t, teamToken } = await setup();
+    await expect(t.mutation(api.players.shareMyLocation, {
+      playerToken: "5".repeat(64), latitude: 55, longitude: 60, accuracy: 10, measuredAt: Date.now(),
+    })).rejects.toThrow("не найдена или отозвана");
+    const playerToken = "6".repeat(64);
+    await t.mutation(api.players.registerPlayer, { teamToken, displayName: "Игрок GPS", playerToken });
+    await t.run(async (ctx) => ctx.db.insert("gameConfig", {
+      title: "Тест", status: "setup", startsAt: Date.now(), endsAt: Date.now() + 60_000, inventoryLimit: 10,
+    }));
+    await expect(t.mutation(api.players.shareMyLocation, {
+      playerToken, latitude: 55, longitude: 60, accuracy: 10, measuredAt: Date.now(),
+    })).rejects.toThrow("только во время активной игры");
+  });
+
+  it("validates coordinate bounds and accuracy", async () => {
+    const { t, teamToken } = await setup();
+    const playerToken = "7".repeat(64);
+    await t.mutation(api.players.registerPlayer, { teamToken, displayName: "Проверка GPS", playerToken });
+    await t.run(async (ctx) => ctx.db.insert("gameConfig", {
+      title: "Тест", status: "live", startsAt: Date.now() - 60_000,
+      endsAt: Date.now() + 60_000, inventoryLimit: 10,
+    }));
+    const base = { playerToken, longitude: 60, accuracy: 10, measuredAt: Date.now() };
+    await expect(t.mutation(api.players.shareMyLocation, { ...base, latitude: 91 }))
+      .rejects.toThrow("Некорректная широта");
+    await expect(t.mutation(api.players.shareMyLocation, { ...base, latitude: 55, accuracy: 1001 }))
+      .rejects.toThrow("Недопустимая точность GPS");
+  });
+
 });
