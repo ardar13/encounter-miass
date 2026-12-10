@@ -124,6 +124,49 @@ describe("resource auctions",()=>{
     expect(await amount(t,bidderId)).toBe(100);
   });
 
+
+  it("extends the closing time for late bids, with a strict five-extension cap",async()=>{
+    const {t,sellerToken,bidderToken,otherToken}=await setup();
+    const auction=await create(t,sellerToken,Date.now()+20_000);
+    const first=await t.mutation(api.economy.placeAuctionBid,{
+      teamToken:bidderToken,auctionId:auction.auctionId,amount:10,idempotencyKey:"auction-late-bid-001",
+    });
+    expect(first.extended).toBe(true);
+    let current=await t.run(async(ctx)=>ctx.db.get(auction.auctionId));
+    expect(current?.extensionCount).toBe(1);
+    expect((current?.endsAt??0)-Date.now()).toBeGreaterThan(55_000);
+    for(let i=0;i<5;i++){
+      await t.run(async(ctx)=>{
+        const row=await ctx.db.get(auction.auctionId);
+        if(!row) throw new Error("missing auction");
+        await ctx.db.patch(row._id,{endsAt:Date.now()+20_000});
+      });
+      const result=await t.mutation(api.economy.placeAuctionBid,{
+        teamToken:i%2===0?otherToken:bidderToken,auctionId:auction.auctionId,
+        amount:15+i*5,idempotencyKey:`auction-late-bid-cap-${i}`,
+      });
+      if(i<4) expect(result.extended).toBe(true);
+      else expect(result.extended).toBe(false);
+    }
+    current=await t.run(async(ctx)=>ctx.db.get(auction.auctionId));
+    expect(current?.extensionCount).toBe(5);
+  });
+
+  it("returns an idempotent bid result after the auction has closed",async()=>{
+    const {t,sellerToken,bidderToken}=await setup();
+    const auction=await create(t,sellerToken);
+    const args={teamToken:bidderToken,auctionId:auction.auctionId,amount:10,idempotencyKey:"auction-closed-retry-001"};
+    const first=await t.mutation(api.economy.placeAuctionBid,args);
+    await t.run(async(ctx)=>{
+      const row=await ctx.db.get(auction.auctionId);
+      if(!row) throw new Error("missing auction");
+      await ctx.db.patch(row._id,{endsAt:Date.now()-1});
+    });
+    await t.mutation(internal.economy.closeAuction,{auctionId:auction.auctionId});
+    const retry=await t.mutation(api.economy.placeAuctionBid,args);
+    expect(retry).toMatchObject({ok:true,duplicate:true,bidId:first.bidId});
+  });
+
   it("does not create duplicate listings for an identical retry",async()=>{
     const {t,sellerToken,sellerId}=await setup();
     const fixedEnd=Date.now()+60_000;
