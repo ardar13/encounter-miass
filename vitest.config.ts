@@ -5,5 +5,6 @@ export default defineConfig({
     include: ["convex/**/*.test.ts", "src/**/*.test.ts"],
     environment: "node",
     testTimeout: 15_000,
+    hookTimeout: 15_000,
   },
 });
