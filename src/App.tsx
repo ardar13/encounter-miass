@@ -9,25 +9,62 @@ const TOKEN_KEY = "encounter_team_token";
 const NAME_KEY = "encounter_team_name";
 const PENDING_REGISTRATION_KEY = "encounter_pending_registration";
 
-function getPendingOperation(scope: string, fingerprint: string) {
+async function fingerprintDigest(value: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+type PendingOperation = { fingerprintHash: string; key: string; createdAt: number };
+type PendingOperationStore = { version: 2; operations: Record<string, PendingOperation> };
+
+async function getPendingOperation(scope: string, fingerprint: string): Promise<PendingOperation> {
   const storageKey = `encounter_pending_operation_${scope}`;
+  const fingerprintHash = await fingerprintDigest(fingerprint);
+  let store: PendingOperationStore = { version: 2, operations: {} };
   try {
     const saved = localStorage.getItem(storageKey);
     if (saved) {
-      const parsed = JSON.parse(saved) as { fingerprint: string; key: string; createdAt: number };
-      if (parsed.fingerprint === fingerprint && typeof parsed.key === "string" && parsed.key.length >= 8) return parsed;
+      const parsed = JSON.parse(saved) as any;
+      if (parsed?.version === 2 && parsed.operations && typeof parsed.operations === "object") {
+        store = parsed as PendingOperationStore;
+      } else if (typeof parsed?.fingerprint === "string" && typeof parsed?.key === "string") {
+        // Migrate the former single-operation format without retaining its raw fingerprint.
+        const legacyHash = await fingerprintDigest(parsed.fingerprint);
+        if (parsed.key.length >= 8 && Number.isFinite(parsed.createdAt)) {
+          store.operations[legacyHash] = { fingerprintHash: legacyHash, key: parsed.key, createdAt: parsed.createdAt };
+        }
+      }
     }
-  } catch { /* Replace malformed local state with a fresh operation identity. */ }
-  const operation = { fingerprint, key: crypto.randomUUID(), createdAt: Date.now() };
-  localStorage.setItem(storageKey, JSON.stringify(operation));
+  } catch {
+    // Malformed local state is discarded; a new idempotency key is created.
+    store = { version: 2, operations: {} };
+  }
+  const existing = store.operations[fingerprintHash];
+  if (existing && typeof existing.key === "string" && existing.key.length >= 8) {
+    localStorage.setItem(storageKey, JSON.stringify(store));
+    return existing;
+  }
+  const operation = { fingerprintHash, key: crypto.randomUUID(), createdAt: Date.now() };
+  store.operations[fingerprintHash] = operation;
+  localStorage.setItem(storageKey, JSON.stringify(store));
   return operation;
 }
+
 function clearPendingOperation(scope: string, key: string) {
   const storageKey = `encounter_pending_operation_${scope}`;
   try {
     const saved = localStorage.getItem(storageKey);
-    if (saved && (JSON.parse(saved) as { key?: string }).key === key) localStorage.removeItem(storageKey);
-  } catch { localStorage.removeItem(storageKey); }
+    if (!saved) return;
+    const parsed = JSON.parse(saved) as PendingOperationStore;
+    if (parsed.version !== 2 || !parsed.operations || typeof parsed.operations !== "object") return;
+    for (const [fingerprintHash, operation] of Object.entries(parsed.operations)) {
+      if (operation.key === key) delete parsed.operations[fingerprintHash];
+    }
+    if (Object.keys(parsed.operations).length === 0) localStorage.removeItem(storageKey);
+    else localStorage.setItem(storageKey, JSON.stringify(parsed));
+  } catch {
+    // Do not erase unrelated pending operations because one entry was malformed.
+  }
 }
 
 export default function App() {
@@ -205,7 +242,7 @@ export default function App() {
       const offeredResources = [{ resourceCode: economy?.tradeableResources?.some((r:any)=>r.code===offerResource) ? offerResource : economy?.tradeableResources?.[0]?.code, amount: Number(offerAmount) }];
       const requestedResources = [{ resourceCode: economy?.tradeableResources?.some((r:any)=>r.code===requestResource) ? requestResource : economy?.tradeableResources?.[0]?.code, amount: Number(requestAmount) }];
       const fingerprint = JSON.stringify({recipientTeamId,offeredResources,requestedResources});
-      const pending = getPendingOperation("trade",fingerprint);
+      const pending = await getPendingOperation("trade",fingerprint);
       const result = await createTradeOffer({
         teamToken: token, recipientTeamId, offeredResources, requestedResources,
         expiresAt: pending.createdAt + 15 * 60_000,
@@ -219,7 +256,7 @@ export default function App() {
     if (!token) return;
     try {
       const amountIn = Number(exchangeAmount);
-      const pending = getPendingOperation("bank_exchange",JSON.stringify({rateVersion,amountIn}));
+      const pending = await getPendingOperation("bank_exchange",JSON.stringify({rateVersion,amountIn}));
       const result = await exchangeBank({
         teamToken: token, rateVersion, amountIn,
         idempotencyKey: pending.key,
@@ -264,7 +301,7 @@ export default function App() {
     if(!Number.isSafeInteger(amount)||amount<=0) { setNotice("Введите целую положительную ставку."); return; }
     if(!window.confirm(`Подтвердить ставку ${amount} ${auction.bidResourceCode}?`)) return;
     try {
-      const pending=getPendingOperation("auction_bid",JSON.stringify({auctionId:auction.id,amount}));
+      const pending=await getPendingOperation("auction_bid",JSON.stringify({auctionId:auction.id,amount}));
       const result=await placeAuctionBid({teamToken:token,auctionId:auction.id,amount,idempotencyKey:pending.key});
       clearPendingOperation("auction_bid",pending.key);
       setNotice(result.duplicate?"Ставка уже обработана.":"Ставка принята, сумма зарезервирована.");
@@ -275,7 +312,7 @@ export default function App() {
     if (!token || !item?.id) return;
     if (!window.confirm(`Купить «${item.title}» за ${item.price.amount} ${item.price.name}? Вы получите ${item.reward.amount} ${item.reward.name}.`)) return;
     try {
-      const pending=getPendingOperation("store_purchase",JSON.stringify({catalogItemId:item.id}));
+      const pending=await getPendingOperation("store_purchase",JSON.stringify({catalogItemId:item.id}));
       const result = await purchaseStoreItem({
         teamToken: token, catalogItemId: item.id, idempotencyKey: pending.key,
       });
@@ -288,7 +325,7 @@ export default function App() {
     try {
       const evidenceLootIds = (inventory || []).map((x) => x.id);
       const fingerprint = JSON.stringify({claim:claimText.trim(),evidenceLootIds});
-      const pending = getPendingOperation("evidence_submit",fingerprint);
+      const pending = await getPendingOperation("evidence_submit",fingerprint);
       const result = await submit({ teamToken: token, claim: claimText, evidenceLootIds, idempotencyKey: pending.key });
       clearPendingOperation("evidence_submit",pending.key);
       setNotice(result.duplicate ? "Эта версия уже была принята ранее." : "Версия расследования отправлена на сервер.");
