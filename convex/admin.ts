@@ -366,3 +366,79 @@ export const settlementOverview = query({
   },
 });
 
+
+
+// Bank rates are versioned; only a new version may change the course.
+export const createBankRate = mutation({
+  args: {
+    adminSecret: v.string(),
+    version: v.number(),
+    fromResource: v.string(),
+    toResource: v.string(),
+    rateNumerator: v.number(),
+    rateDenominator: v.number(),
+    effectiveFrom: v.number(),
+  },
+  handler: async (ctx, args) => {
+    requireAdmin(args.adminSecret);
+    if (!Number.isSafeInteger(args.version) || args.version <= 0) throw new Error("Версия курса должна быть положительным целым числом");
+    if (!Number.isSafeInteger(args.rateNumerator) || args.rateNumerator <= 0 ||
+        !Number.isSafeInteger(args.rateDenominator) || args.rateDenominator <= 0) {
+      throw new Error("Числитель и знаменатель курса должны быть положительными целыми числами");
+    }
+    if (!Number.isSafeInteger(args.effectiveFrom) || args.effectiveFrom < Date.now()) {
+      throw new Error("Дата начала действия курса должна быть в будущем");
+    }
+    const fromCode = args.fromResource.trim().toUpperCase();
+    const toCode = args.toResource.trim().toUpperCase();
+    if (fromCode === toCode) throw new Error("Нельзя обменивать ресурс на самого себя");
+    const duplicate = await ctx.db.query("bankRates")
+      .withIndex("by_version", (q) => q.eq("version", args.version)).unique();
+    if (duplicate) throw new Error("Такая версия курса уже существует");
+    const [from, to] = await Promise.all([
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", fromCode)).unique(),
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", toCode)).unique(),
+    ]);
+    if (!from || !from.active || from.role !== "primary" || !from.bankable ||
+        !to || !to.active || to.role !== "special") {
+      throw new Error("Банк первой версии допускает только основной ресурс → специальный ресурс");
+    }
+    const activeRates = (await ctx.db.query("bankRates").collect()).filter((rate) => rate.active);
+    if (activeRates.some((rate) => rate.fromResource === fromCode && rate.toResource === toCode)) {
+      throw new Error("Для этой пары уже есть активный курс; сначала завершите его отдельной операцией");
+    }
+    const now = Date.now();
+    const rateId = await ctx.db.insert("bankRates", {
+      version: args.version, fromResource: fromCode, toResource: toCode,
+      rateNumerator: args.rateNumerator, rateDenominator: args.rateDenominator,
+      feeBasisPoints: 0, effectiveFrom: args.effectiveFrom, active: true,
+    });
+    await ctx.db.insert("actionLog", {
+      action: "bank_rate_created",
+      detail: `Создан курс банка v${args.version}: ${fromCode} → ${toCode}, ${args.rateNumerator}/${args.rateDenominator}, без комиссии`,
+      createdAt: now,
+    });
+    return { ok: true, rateId, version: args.version };
+  },
+});
+
+export const closeBankRate = mutation({
+  args: { adminSecret: v.string(), version: v.number(), effectiveTo: v.number() },
+  handler: async (ctx, args) => {
+    requireAdmin(args.adminSecret);
+    if (!Number.isSafeInteger(args.effectiveTo) || args.effectiveTo <= Date.now()) {
+      throw new Error("Дата завершения курса должна быть в будущем");
+    }
+    const rate = await ctx.db.query("bankRates")
+      .withIndex("by_version", (q) => q.eq("version", args.version)).unique();
+    if (!rate || !rate.active) throw new Error("Активный курс не найден");
+    if (args.effectiveTo <= rate.effectiveFrom) throw new Error("Дата завершения должна быть позже начала курса");
+    await ctx.db.patch(rate._id, { active: false, effectiveTo: args.effectiveTo });
+    await ctx.db.insert("actionLog", {
+      action: "bank_rate_closed",
+      detail: `Курс банка v${args.version} закрыт с ${new Date(args.effectiveTo).toISOString()}`,
+      createdAt: Date.now(),
+    });
+    return { ok: true };
+  },
+});
