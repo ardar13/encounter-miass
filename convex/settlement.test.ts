@@ -6,7 +6,7 @@ import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
 const ADMIN_SECRET = "settlement-test-admin-secret";
 
-async function setup(status: "setup" | "live" | "finished" = "finished") {
+async function setup(status: "setup" | "live" | "finished" = "setup") {
   process.env.ADMIN_SECRET = ADMIN_SECRET;
   const t = convexTest(schema, modules);
   const now = Date.now();
@@ -55,6 +55,14 @@ async function prepareRule(t: any) {
   });
 }
 
+async function setGameStatus(t: any, status: "live" | "finished") {
+  await t.run(async (ctx) => {
+    const game = await ctx.db.query("gameConfig").first();
+    if (!game) throw new Error("Missing test game");
+    await ctx.db.patch(game._id, { status });
+  });
+}
+
 describe("final settlement", () => {
   beforeEach(() => {
     process.env.ADMIN_SECRET = ADMIN_SECRET;
@@ -63,6 +71,7 @@ describe("final settlement", () => {
   it("calculates only the remaining primary resource and includes disabled teams", async () => {
     const { t, activeTeam, disabledTeam } = await setup();
     await prepareRule(t);
+    await setGameStatus(t, "finished");
     const result = await t.mutation(api.admin.runSettlement, {
       adminSecret: ADMIN_SECRET, rulesVersion: 1,
     });
@@ -79,6 +88,7 @@ describe("final settlement", () => {
   it("returns the immutable snapshot on repeat and ignores later balance changes", async () => {
     const { t, activeTeam } = await setup();
     await prepareRule(t);
+    await setGameStatus(t, "finished");
     const first = await t.mutation(api.admin.runSettlement, {
       adminSecret: ADMIN_SECRET, rulesVersion: 1,
     });
@@ -99,8 +109,9 @@ describe("final settlement", () => {
   });
 
   it("refuses to settle before the game is finished", async () => {
-    const { t } = await setup("live");
+    const { t } = await setup();
     await prepareRule(t);
+    await setGameStatus(t, "live");
     await expect(t.mutation(api.admin.runSettlement, {
       adminSecret: ADMIN_SECRET, rulesVersion: 1,
     })).rejects.toThrow("только после завершения игры");
@@ -124,6 +135,7 @@ describe("final settlement", () => {
   it("rejects malformed or negative primary balances without writing partial results", async () => {
     const { t, activeTeam } = await setup();
     await prepareRule(t);
+    await setGameStatus(t, "finished");
     await t.run(async (ctx) => {
       const row = await ctx.db.query("teamBalances")
         .withIndex("by_team_resource", (q) => q.eq("teamId", activeTeam).eq("resourceCode", "CAPITAL"))
