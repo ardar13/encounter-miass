@@ -141,6 +141,27 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
         {data.teams.map((team:any)=><option key={team._id} value={team._id}>{team.name}</option>)}
       </select>
     </label>
+    {!activityLog ? null : (() => {
+      const events = activityLog.filter((event:any)=>activityTeamFilter==="all" || event.teamId===activityTeamFilter);
+      const fieldCount = events.filter((event:any)=>event.eventType==="field").length;
+      const economyCount = events.filter((event:any)=>event.eventType==="economy").length;
+      const byTeam = new Map<string,{name:string,count:number}>();
+      for (const event of events) {
+        if (!event.teamId) continue;
+        const current = byTeam.get(event.teamId) ?? {name:event.teamName || "Команда",count:0};
+        current.count += 1;
+        byTeam.set(event.teamId,current);
+      }
+      const busiest = [...byTeam.values()].sort((a,b)=>b.count-a.count)[0];
+      return <>
+        <div className="rank">
+          <span>Событий в выборке (макс. 100)</span><b>{events.length}</b>
+          <span>Полевые действия</span><b>{fieldCount}</b>
+          <span>Экономические операции</span><b>{economyCount}</b>
+        </div>
+        {busiest && <p><small>Больше всего записей в этой выборке: {busiest.name} — {busiest.count}. Это число записанных событий, а не оценка качества игры или фактической активности вне приложения.</small></p>}
+      </>;
+    })()}
     {!activityLog ? <p>Загрузка журнала…</p> : activityLog.filter((event:any)=>activityTeamFilter==="all" || event.teamId===activityTeamFilter).length===0 ? <p>Записанных событий нет.</p> :
       activityLog.filter((event:any)=>activityTeamFilter==="all" || event.teamId===activityTeamFilter).map((event:any)=><div className="rank" key={event.id}>
         <span><b>{event.teamName || "Система"}</b>{event.objectCode ? " · "+event.objectCode : ""}<br/><small>{event.action} · {event.detail}</small></span>
