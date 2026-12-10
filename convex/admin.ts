@@ -509,6 +509,9 @@ export const setInitialBalance = mutation({
     ]);
     if (!team || !team.active || !resource || !resource.active) throw new Error("Команда или ресурс не найдены/отключены");
     const prior = await ctx.db.query("economyLedger").withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    const tradeCollision = await ctx.db.query("tradeOffers")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    if (tradeCollision) throw new Error("Ключ идемпотентности уже использован для другой операции");
     if (prior) {
       if (prior.kind !== "admin_adjustment" || prior.toTeamId !== team._id ||
           prior.resourceCode !== code || prior.amount !== args.amount) {
