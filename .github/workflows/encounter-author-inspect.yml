@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/economy-foundation
+      - encounter-sync-foundation
 
 permissions:
   contents: read
