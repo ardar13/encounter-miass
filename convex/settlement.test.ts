@@ -188,6 +188,38 @@ describe("final settlement", () => {
     expect(rows.find((row) => row.teamId === activeTeam)?.totalScore).toBe(125);
   });
 
+  it("refuses settlement while auction or trade escrow is still open", async () => {
+    const { t, activeTeam, disabledTeam } = await setup();
+    await prepareRule(t);
+    await setGameStatus(t, "finished");
+    const now = Date.now();
+    const auctionId = await t.run(async (ctx) => ctx.db.insert("auctions", {
+      sellerTeamId: activeTeam, lotResourceCode: "CAPITAL", lotAmount: 10,
+      bidResourceCode: "CAPITAL", startingBid: 5, minIncrement: 1,
+      status: "open", endsAt: now + 60_000, extensionCount: 0,
+      idempotencyKey: "settlement-open-auction-01", createdAt: now,
+    }));
+    await expect(t.mutation(api.admin.runSettlement, {
+      adminToken: ADMIN_TOKEN, rulesVersion: 1,
+    })).rejects.toThrow("закройте все открытые аукционы");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(auctionId, { status: "cancelled", closedAt: Date.now() });
+      await ctx.db.insert("tradeOffers", {
+        fromTeamId: activeTeam, toTeamId: disabledTeam,
+        offeredResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+        requestedResources: [{ resourceCode: "CAPITAL", amount: 5 }],
+        offeredLootIds: [], requestedLootIds: [], status: "pending",
+        expiresAt: Date.now() + 60_000, idempotencyKey: "settlement-pending-trade-01",
+        createdAt: Date.now(),
+      });
+    });
+    await expect(t.mutation(api.admin.runSettlement, {
+      adminToken: ADMIN_TOKEN, rulesVersion: 1,
+    })).rejects.toThrow("завершите или отмените торговые предложения");
+    const rows = await t.run(async (ctx) => ctx.db.query("settlementResults").collect());
+    expect(rows).toHaveLength(0);
+  });
+
   it("refuses to settle before the game is finished", async () => {
     const { t } = await setup();
     await prepareRule(t);
