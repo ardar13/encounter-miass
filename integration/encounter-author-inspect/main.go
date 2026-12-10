@@ -18,6 +18,7 @@ type TaskEntry struct { ID int `json:"id"`; Data *encx.AdminTask `json:"data,omi
 type HintEntry struct { ID int `json:"id"`; Data *encx.AdminHint `json:"data,omitempty"`; Error string `json:"error,omitempty"` }
 type BonusEntry struct { ID int `json:"id"`; Data *encx.AdminBonus `json:"data,omitempty"`; Error string `json:"error,omitempty"` }
 type MessageEntry struct { ID int `json:"id"`; Data *encx.AdminGameMessage `json:"data,omitempty"`; Error string `json:"error,omitempty"` }
+type EncounterTeam struct { TeamID int `json:"teamId"`; Name string `json:"name"`; Status int `json:"status"`; Participants int `json:"participants"` }
 
 type LevelAudit struct {
  Number int `json:"number"`
@@ -44,6 +45,8 @@ type Report struct {
  Complete bool `json:"complete"`
  Scenario any `json:"scenario"`
  LevelAudits []LevelAudit `json:"levelAudits"`
+ EncounterTeams []EncounterTeam `json:"encounterTeams"`
+ RosterError string `json:"rosterError,omitempty"`
  AssetEnumeration string `json:"assetEnumeration"`
  InspectionSummary string `json:"inspectionSummary"`
 }
@@ -96,7 +99,26 @@ func main() {
  if doc==nil { fatal("read author scenario export",errors.New("empty scenario document"),login,password) }
  if doc.GameID!=0&&doc.GameID!=gameID { fatal("validate scenario identity",fmt.Errorf("scenario game id mismatch: %d",doc.GameID),login,password) }
  sort.Slice(levels,func(i,j int)bool{return levels[i].Number<levels[j].Number})
- report:=Report{GeneratedAt:time.Now().UTC(),Domain:domain,GameID:gameID,Engine:string(client.Engine()),ScenarioTitle:doc.GameTitle,Scenario:doc,AssetEnumeration:"not_supported_by_current_read_methods",ExpectedLevels:len(levels)}
+ // Read the organizer roster once. It contains Encounter team IDs used for
+ // an explicit one-to-one mapping in the companion application.
+ participants, rosterErr := client.AdminGetPlayers(ctx, gameID)
+ if rosterErr != nil {
+  report.RosterError = rosterErr.Error()
+ } else {
+  byTeam := map[int]*EncounterTeam{}
+  for _, p := range participants {
+   if p.TeamID <= 0 { continue }
+   row := byTeam[p.TeamID]
+   if row == nil { row = &EncounterTeam{TeamID:p.TeamID,Name:p.Name,Status:p.Status}; byTeam[p.TeamID]=row }
+   row.Participants++
+  }
+  teamIDs := make([]int,0,len(byTeam))
+  for id := range byTeam { teamIDs=append(teamIDs,id) }
+  sort.Ints(teamIDs)
+  for _,id := range teamIDs { report.EncounterTeams=append(report.EncounterTeams,*byTeam[id]) }
+ }
+
+ report:=Report{GeneratedAt:time.Now().UTC(),Domain:domain,GameID:gameID,Engine:string(client.Engine()),ScenarioTitle:doc.GameTitle,Scenario:doc,EncounterTeams:[]EncounterTeam{},AssetEnumeration:"not_supported_by_current_read_methods",ExpectedLevels:len(levels)}
  for _,l:=range levels { report.Levels=append(report.Levels,Level{Number:l.Number,ID:l.ID,Name:l.Name}) }
  if len(report.Levels)==0 { fatal("validate author level list",errors.New("admin API returned no levels"),login,password) }
  if len(doc.Levels)>0&&len(doc.Levels)!=len(levels) { fatal("validate scenario completeness",fmt.Errorf("scenario export has %d levels but admin list has %d; refusing mismatched snapshot",len(doc.Levels),len(levels)),login,password) }
