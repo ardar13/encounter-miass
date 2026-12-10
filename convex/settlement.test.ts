@@ -63,6 +63,40 @@ async function setGameStatus(t: any, status: "live" | "finished") {
   });
 }
 
+describe("admin economy setup", () => {
+  it("creates a special resource and assigns an initial balance only once during setup", async () => {
+    const { t, activeTeam } = await setup("setup");
+    const resource = await t.mutation(api.admin.createResource, {
+      adminSecret: ADMIN_SECRET, code: "BONUS", name: "Бонус", unit: "ед.",
+      role: "special", transferable: false, bankable: false, convertible: false,
+    });
+    expect(resource.ok).toBe(true);
+    const args = {
+      adminSecret: ADMIN_SECRET, teamId: activeTeam, resourceCode: "BONUS",
+      amount: 25, idempotencyKey: "initial-balance-test-01",
+    };
+    const first = await t.mutation(api.admin.setInitialBalance, args);
+    expect(first).toMatchObject({ ok: true, duplicate: false });
+    const retry = await t.mutation(api.admin.setInitialBalance, args);
+    expect(retry).toMatchObject({ ok: true, duplicate: true });
+    const row = await t.run(async (ctx) => ctx.db.query("teamBalances")
+      .withIndex("by_team_resource", (q) => q.eq("teamId", activeTeam).eq("resourceCode", "BONUS")).unique());
+    expect(row?.amount).toBe(25);
+  });
+
+  it("does not allow resource or starting-balance setup after game launch", async () => {
+    const { t, activeTeam } = await setup("live");
+    await expect(t.mutation(api.admin.createResource, {
+      adminSecret: ADMIN_SECRET, code: "LATE", name: "Поздний", unit: "ед.",
+      role: "special", transferable: false, bankable: false, convertible: false,
+    })).rejects.toThrow("только до старта");
+    await expect(t.mutation(api.admin.setInitialBalance, {
+      adminSecret: ADMIN_SECRET, teamId: activeTeam, resourceCode: "CAPITAL",
+      amount: 10, idempotencyKey: "initial-balance-test-02",
+    })).rejects.toThrow("только до старта");
+  });
+});
+
 describe("final settlement", () => {
   beforeEach(() => {
     process.env.ADMIN_SECRET = ADMIN_SECRET;
