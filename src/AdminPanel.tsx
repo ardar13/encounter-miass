@@ -5,7 +5,7 @@ const api = anyApi;
 export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void }) {
   const [secret,setSecret] = useState("");
   const [token,setToken] = useState("");
-  const [enabled,setEnabled] = useState(false);
+  const [enabled,setEnabled] = useState(false);\n  const [activityTeamFilter,setActivityTeamFilter] = useState("all");
   const [code,setCode] = useState("");
   const [title,setTitle] = useState("");
   const [kind,setKind] = useState<"cache"|"complex"|"archive"|"rare">("cache");
@@ -67,7 +67,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const createStoreItem = useMutation(api.admin.createStoreItem);
   const setStoreItemActive = useMutation(api.admin.setStoreItemActive);
   const auctionOverview = useQuery(api.admin.auctionOverview, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
-  const liveDispatch = useQuery(api.admin.liveDispatch, enabled && token ? {adminToken:token} : "skip") as any;
+  const liveDispatch = useQuery(api.admin.liveDispatch, enabled && token ? {adminToken:token} : "skip") as any;\n  const activityLog = useQuery(api.admin.activityLog, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
   const adminCancelAuction = useMutation(api.economy.adminCancelAuction);
 
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
@@ -107,6 +107,20 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
         <a href={`https://www.openstreetmap.org/?mlat=${player.latitude}&mlon=${player.longitude}#map=17/${player.latitude}/${player.longitude}`} target="_blank" rel="noreferrer">Открыть карту</a>
       </div>)}
     </>}
+
+    <h3>Журнал действий</h3>
+    <p>Последние 100 записанных событий. Журнал показывает только действия, которые приложение действительно сохранило; отсутствие события не означает, что действие не происходило.</p>
+    <label>Фильтр по команде
+      <select value={activityTeamFilter} onChange={e=>setActivityTeamFilter(e.target.value)}>
+        <option value="all">Все команды и системные события</option>
+        {data.teams.map((team:any)=><option key={team._id} value={team._id}>{team.name}</option>)}
+      </select>
+    </label>
+    {!activityLog ? <p>Загрузка журнала…</p> : activityLog.filter((event:any)=>activityTeamFilter==="all" || event.teamId===activityTeamFilter).length===0 ? <p>Записанных событий нет.</p> :
+      activityLog.filter((event:any)=>activityTeamFilter==="all" || event.teamId===activityTeamFilter).map((event:any)=><div className="rank" key={event.id}>
+        <span><b>{event.teamName || "Система"}</b>{event.objectCode ? " · "+event.objectCode : ""}<br/><small>{event.detail}</small></span>
+        <small>{new Date(event.createdAt).toLocaleString()}</small>
+      </div>)}
 
     <h3>Активные аукционы</h3>
     <p>Принудительная отмена возвращает лот продавцу и все действующие резервы ставок участникам. Перебитые ставки уже возвращены ранее.</p>
