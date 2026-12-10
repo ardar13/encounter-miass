@@ -106,6 +106,28 @@ async function assertTradeable(ctx: any, code: string) {
   if (!resource || !resource.active || !resource.transferable) throw new Error(`Ресурс ${code} нельзя использовать в торговле`);
 }
 
+function validateResourceEscrow(offer: any, escrow: any[]) {
+  if (escrow.length !== offer.offeredResources.length) {
+    throw new Error("Резерв сделки повреждён; обратитесь к организатору");
+  }
+  const byCode = new Map<string, any>();
+  for (const item of escrow) {
+    if (item.assetType !== "resource" || item.teamId !== offer.fromTeamId ||
+        !item.resourceCode || !Number.isSafeInteger(item.amount) || item.amount <= 0 ||
+        byCode.has(item.resourceCode)) {
+      throw new Error("Резерв сделки повреждён; обратитесь к организатору");
+    }
+    byCode.set(item.resourceCode, item);
+  }
+  for (const line of offer.offeredResources) {
+    const item = byCode.get(line.resourceCode);
+    if (!item || item.amount !== line.amount) {
+      throw new Error("Резерв сделки повреждён; обратитесь к организатору");
+    }
+  }
+  return escrow;
+}
+
 export const createTradeOffer = mutation({
   args: {
     teamToken: v.string(), recipientTeamId: v.id("teams"),
@@ -180,7 +202,8 @@ export const respondToTradeOffer = mutation({
       throw new Error("Предложение уже обработано");
     }
     const now = Date.now();
-    const escrow = await ctx.db.query("tradeEscrow").withIndex("by_offer", (q) => q.eq("offerId", offer._id)).collect();
+    const escrow = validateResourceEscrow(offer, await ctx.db.query("tradeEscrow")
+      .withIndex("by_offer", (q) => q.eq("offerId", offer._id)).collect());
     const releaseEscrow = async () => {
       for (const item of escrow) {
         if (item.assetType === "resource" && item.resourceCode && item.amount !== undefined)
@@ -205,8 +228,7 @@ export const respondToTradeOffer = mutation({
       validStoredBalance(balance.amount, "получателя");
       if (balance.amount < line.amount) throw new Error(`Недостаточно ресурса ${line.resourceCode}`);
     }
-    const resourceEscrow = escrow.filter((item) => item.assetType === "resource" && item.resourceCode && item.amount !== undefined);
-    if (resourceEscrow.length !== offer.offeredResources.length) throw new Error("Резерв сделки повреждён; обратитесь к организатору");
+    const resourceEscrow = escrow;
     // All changes occur in this mutation: the requested side and escrow are exchanged together.
     for (const line of offer.requestedResources) {
       await tradeChange(ctx, team._id, line.resourceCode, -line.amount, now);
@@ -250,8 +272,8 @@ export const expireTradeOffer = internalMutation({
       await ctx.scheduler.runAt(offer.expiresAt, internal.economy.expireTradeOffer, { offerId: offer._id });
       return { ok: true, rescheduled: true };
     }
-    const escrow = await ctx.db.query("tradeEscrow")
-      .withIndex("by_offer", (q) => q.eq("offerId", offer._id)).collect();
+    const escrow = validateResourceEscrow(offer, await ctx.db.query("tradeEscrow")
+      .withIndex("by_offer", (q) => q.eq("offerId", offer._id)).collect());
     for (const item of escrow) {
       if (item.assetType === "resource" && item.resourceCode && item.amount !== undefined) {
         await tradeChange(ctx, offer.fromTeamId, item.resourceCode, item.amount, now);
@@ -277,7 +299,8 @@ export const cancelTradeOffer = mutation({
     if (!offer || offer.fromTeamId !== team._id) throw new Error("Предложение не найдено");
     if (offer.status !== "pending") return { ok: true, duplicate: true, status: offer.status };
     const now = Date.now();
-    const escrow = await ctx.db.query("tradeEscrow").withIndex("by_offer", (q) => q.eq("offerId", offer._id)).collect();
+    const escrow = validateResourceEscrow(offer, await ctx.db.query("tradeEscrow")
+      .withIndex("by_offer", (q) => q.eq("offerId", offer._id)).collect());
     for (const item of escrow) {
       if (item.assetType === "resource" && item.resourceCode && item.amount !== undefined)
         await tradeChange(ctx, team._id, item.resourceCode, item.amount, now);
