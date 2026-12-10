@@ -125,7 +125,7 @@ export default function App() {
         <div className="eyebrow">ЭКОНОМИКА / БАЛАНСЫ И ОПЕРАЦИИ</div><h2>Ресурсы команды</h2>
         {!economy?<p>Загрузка балансов…</p>:economy.resources.map((r:any)=><div className="rank" key={r.code}><span><b>{r.name}</b><br/><small>{r.code} · {r.unit}</small></span><strong>{r.amount}</strong></div>)}
         <h3>История операций</h3>
-        {economy?.ledger?.length?economy.ledger.map((row:any)=><div className="rank" key={row.id}><span>{row.direction==="in"?"Получено":"Списано"} · {row.reason}<br/><small>{row.resourceCode} · {new Date(row.createdAt).toLocaleString()}</small></span><b>{row.direction==="in"?"+":"−"}{row.amount}</b></div>):<p>Операций пока нет.</p>}
+        {economy?.ledger?.length?economy.ledger.map((row:any)=><div className="rank" key={row.id}><span>{row.direction==="reserve"?"Зарезервировано":row.direction==="release"?"Возвращено из резерва":row.direction==="in"?"Получено":"Списано"} · {row.reason}<br/><small>{row.resourceCode} · {new Date(row.createdAt).toLocaleString()}</small></span><b>{row.direction==="in"?"+":row.direction==="out"?"−":""}{row.amount}</b></div>):<p>Операций пока нет.</p>}
         <h3>Банк: обмен основного ресурса на «Влияние»</h3>
         <p>Обратного обмена нет. Комиссия первой версии — 0. Курс фиксируется организатором и имеет номер версии.</p>
         {bank?.rates?.length?bank.rates.map((rate:any)=><div className="rank" key={rate.version}>
