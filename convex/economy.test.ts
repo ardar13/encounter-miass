@@ -750,6 +750,28 @@ describe("store purchases", () => {
     expect(state.purchases).toHaveLength(0);
   });
 
+  it("rejects a corrupted catalog that charges and rewards the same resource", async () => {
+    const { t, senderToken, senderId } = await setup();
+    const itemId = await addStoreFixture(t, senderId);
+    await t.run(async (ctx) => {
+      const item = await ctx.db.get(itemId);
+      if (!item) throw new Error("missing item");
+      await ctx.db.patch(item._id, { rewardResourceCode: "CAPITAL" });
+    });
+    await expect(t.mutation(api.economy.purchaseStoreItem, {
+      teamToken: senderToken, catalogItemId: itemId, idempotencyKey: "store-purchase-same-resource-01",
+    })).rejects.toThrow("Данные товара повреждены");
+    const state = await t.run(async (ctx) => ({
+      balance: await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", senderId).eq("resourceCode", "CAPITAL")).unique(),
+      item: await ctx.db.get(itemId),
+      purchases: await ctx.db.query("storePurchases").collect(),
+    }));
+    expect(state.balance?.amount).toBe(100);
+    expect(state.item?.stockSold).toBe(0);
+    expect(state.purchases).toHaveLength(0);
+  });
+
   it("allows only one team to buy the final unit during concurrent requests", async () => {
     const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
     const itemId = await addStoreFixture(t, senderId);
