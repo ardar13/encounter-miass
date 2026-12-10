@@ -99,6 +99,8 @@ func main() {
  if doc==nil { fatal("read author scenario export",errors.New("empty scenario document"),login,password) }
  if doc.GameID!=0&&doc.GameID!=gameID { fatal("validate scenario identity",fmt.Errorf("scenario game id mismatch: %d",doc.GameID),login,password) }
  sort.Slice(levels,func(i,j int)bool{return levels[i].Number<levels[j].Number})
+
+ report:=Report{GeneratedAt:time.Now().UTC(),Domain:domain,GameID:gameID,Engine:string(client.Engine()),ScenarioTitle:doc.GameTitle,Scenario:doc,EncounterTeams:[]EncounterTeam{},AssetEnumeration:"not_supported_by_current_read_methods",ExpectedLevels:len(levels)}
  // Read the organizer roster once. It contains Encounter team IDs used for
  // an explicit one-to-one mapping in the companion application.
  participants, rosterErr := client.AdminGetPlayers(ctx, gameID)
@@ -118,7 +120,7 @@ func main() {
   for _,id := range teamIDs { report.EncounterTeams=append(report.EncounterTeams,*byTeam[id]) }
  }
 
- report:=Report{GeneratedAt:time.Now().UTC(),Domain:domain,GameID:gameID,Engine:string(client.Engine()),ScenarioTitle:doc.GameTitle,Scenario:doc,EncounterTeams:[]EncounterTeam{},AssetEnumeration:"not_supported_by_current_read_methods",ExpectedLevels:len(levels)}
+
  for _,l:=range levels { report.Levels=append(report.Levels,Level{Number:l.Number,ID:l.ID,Name:l.Name}) }
  if len(report.Levels)==0 { fatal("validate author level list",errors.New("admin API returned no levels"),login,password) }
  if len(doc.Levels)>0&&len(doc.Levels)!=len(levels) { fatal("validate scenario completeness",fmt.Errorf("scenario export has %d levels but admin list has %d; refusing mismatched snapshot",len(doc.Levels),len(levels)),login,password) }
