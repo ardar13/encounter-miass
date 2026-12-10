@@ -16,6 +16,10 @@ async function setup() {
   const recipientToken = "recipient-test-token-0000000002";
   const now = Date.now();
   const ids = await t.run(async (ctx) => {
+    await ctx.db.insert("gameConfig", {
+      title: "Тест экономики", status: "live", startsAt: now - 60_000,
+      endsAt: now + 60 * 60_000, inventoryLimit: 12,
+    });
     const senderId = await ctx.db.insert("teams", {
       name: "Отправитель", sessionToken: await tokenHash(senderToken), score: 0, createdAt: now, active: true,
     });
@@ -47,6 +51,27 @@ async function balance(t: any, teamId: any) {
 }
 
 describe("economy trade offers", () => {
+  it("blocks resource operations when the game is not live", async () => {
+    const { t, senderToken, recipientId } = await setup();
+    await t.run(async (ctx) => {
+      const game = await ctx.db.query("gameConfig").first();
+      if (!game) throw new Error("missing game");
+      await ctx.db.patch(game._id, { status: "finished" });
+    });
+    await expect(t.mutation(api.economy.transferResource, {
+      teamToken: senderToken, recipientTeamId: recipientId, resourceCode: "CAPITAL",
+      amount: 5, idempotencyKey: "transfer-after-game-01",
+    })).rejects.toThrow("только во время игры");
+    await expect(t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 5 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 5 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: "trade-after-game-01",
+    })).rejects.toThrow("только во время игры");
+    expect(await balance(t, (await setup()).senderId)).toBe(100);
+  });
+
+
   it("reserves offered resources and exchanges both sides exactly once", async () => {
     const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
     const created = await t.mutation(api.economy.createTradeOffer, {
