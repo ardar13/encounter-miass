@@ -97,7 +97,7 @@ describe("resource auctions",()=>{
     expect(await amount(t,otherId)).toBe(80);
     expect(await amount(t,bidderId)).toBe(100);
     const reservedTotal=await t.run(async(ctx)=>{
-      const rows=await ctx.db.query("ledger").collect();
+      const rows=await ctx.db.query("economyLedger").collect();
       return rows.filter((row)=>row.kind==="trade_reserve"&&row.reason==="Резервирование ставки на аукционе").reduce((sum,row)=>sum+row.amount,0);
     });
     expect(reservedTotal).toBe(20);
