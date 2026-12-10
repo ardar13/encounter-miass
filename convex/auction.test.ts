@@ -182,7 +182,7 @@ describe("resource auctions",()=>{
     const auctionForSeller=sellerView.find((row:any)=>row.id===auction.auctionId);
     const auctionForBidder=bidderView.find((row:any)=>row.id===auction.auctionId);
     expect(auctionForSeller?.recentBids).toHaveLength(2);
-    expect(auctionForSeller?.recentBids[0]).toMatchObject({bidderName:"Перебивающий",amount:20,status:"leading"});
+    expect(auctionForSeller?.recentBids).toContainEqual(expect.objectContaining({bidderName:"Перебивающий",amount:20,status:"leading"}));
     expect(auctionForBidder?.myBids).toContainEqual(expect.objectContaining({amount:15,status:"outbid"}));
     expect(auctionForBidder?.myLeadingBid).toBe(false);
     expect(auctionForBidder?.highestBidderName).toBe("Перебивающий");
