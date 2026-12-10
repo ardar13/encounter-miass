@@ -1,0 +1,234 @@
+import { describe, expect, it } from "vitest";
+import { convexTest } from "convex-test";
+import { api } from "./_generated/api";
+import schema from "./schema";
+
+const modules = import.meta.glob("./**/*.ts");
+const secret = "test-admin-secret-that-is-long-enough";
+
+async function hash(value: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+describe("organizer sessions", () => {
+  it("rejects an incorrect secret and issues only a hashed session token on login", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      await expect(t.mutation(api.admin.login, { adminSecret: "wrong-secret" }))
+        .rejects.toThrow("Неверный административный ключ");
+      const result = await t.mutation(api.admin.login, { adminSecret: secret });
+      expect(result.ok).toBe(true);
+      expect(result.token).toMatch(/^[a-f0-9]{64}$/);
+      const stored = await t.run((ctx) => ctx.db.query("adminSessions").collect());
+      expect(stored).toHaveLength(1);
+      expect(stored[0].tokenHash).toBe(await hash(result.token));
+      expect(stored[0].tokenHash).not.toBe(result.token);
+      expect(stored[0].expiresAt - stored[0].createdAt).toBe(8 * 60 * 60_000);
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
+  it("removes expired session records when a new organizer logs in", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      await t.run(async (ctx) => {
+        const now = Date.now();
+        await ctx.db.insert("adminSessions", {
+          tokenHash: "expired-session-hash", createdAt: now - 20_000, expiresAt: now - 1, lastUsedAt: now - 20_000,
+        });
+        await ctx.db.insert("adminSessions", {
+          tokenHash: "active-session-hash", createdAt: now, expiresAt: now + 60_000, lastUsedAt: now,
+        });
+      });
+      await t.mutation(api.admin.login, { adminSecret: secret });
+      const sessions = await t.run((ctx) => ctx.db.query("adminSessions").collect());
+      expect(sessions.map((session) => session.tokenHash)).toContain("active-session-hash");
+      expect(sessions.map((session) => session.tokenHash)).not.toContain("expired-session-hash");
+      expect(sessions).toHaveLength(2);
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
+  it("rejects expired sessions and revokes a session on logout", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      const login = await t.mutation(api.admin.login, { adminSecret: secret });
+      await t.run(async (ctx) => {
+        const session = await ctx.db.query("adminSessions").first();
+        if (!session) throw new Error("session missing");
+        await ctx.db.patch(session._id, { expiresAt: Date.now() - 1 });
+      });
+      await expect(t.query(api.admin.overview, { adminToken: login.token }))
+        .rejects.toThrow("Административная сессия истекла или отозвана");
+
+      const second = await t.mutation(api.admin.login, { adminSecret: secret });
+      await t.mutation(api.admin.logout, { adminToken: second.token });
+      await expect(t.query(api.admin.overview, { adminToken: second.token }))
+        .rejects.toThrow("Административная сессия истекла или отозвана");
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
+  it("exposes voluntarily shared latest coordinates only to a valid organizer during a live game", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      const adminLogin = await t.mutation(api.admin.login, { adminSecret: secret });
+      const { teamId, playerId, playerToken } = await t.run(async (ctx) => {
+        const teamId = await ctx.db.insert("teams", {
+          name: "Команда GPS", score: 0, active: true, createdAt: Date.now(), sessionToken: "team-session",
+        });
+        const playerId = await ctx.db.insert("players", {
+          teamId, displayName: "Игрок 1", normalizedName: "игрок 1", createdAt: Date.now(), active: true,
+        });
+        const playerToken = "9".repeat(64);
+        await ctx.db.insert("playerSessions", {
+          playerId, tokenHash: await hash(playerToken), createdAt: Date.now(), lastUsedAt: Date.now(),
+        });
+        await ctx.db.insert("playerLocations", {
+          playerId, teamId, latitude: 55.05, longitude: 60.1, accuracy: 12,
+          measuredAt: Date.now(), receivedAt: Date.now(), consentAt: Date.now(),
+        });
+        await ctx.db.insert("gameConfig", {
+          title: "Ночная игра", status: "live", startsAt: Date.now() - 60_000,
+          endsAt: Date.now() + 60_000, inventoryLimit: 10,
+        });
+        return { teamId, playerId, playerToken };
+      });
+      const result = await t.query(api.admin.liveDispatch, { adminToken: adminLogin.token });
+      expect(result.active).toBe(true);
+      expect(result.players).toHaveLength(1);
+      expect(result.players[0]).toMatchObject({
+        playerId, teamId, playerName: "Игрок 1", teamName: "Команда GPS",
+        latitude: 55.05, longitude: 60.1, accuracy: 12, signalStatus: "fresh",
+      });
+      expect(result.teams).toHaveLength(1);
+      expect(result.teams[0]).toMatchObject({
+        teamId, teamName: "Команда GPS", activePlayerCount: 1,
+        sharingPlayerCount: 1, signalStatus: "fresh",
+      });
+      await expect(t.query(api.admin.liveDispatch, { adminToken: "x".repeat(64) }))
+        .rejects.toThrow("Административная сессия истекла или отозвана");
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
+  it("does not expose dispatch coordinates outside the active game window", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      const login = await t.mutation(api.admin.login, { adminSecret: secret });
+      await t.run(async (ctx) => {
+        await ctx.db.insert("gameConfig", {
+          title: "Подготовка", status: "setup", startsAt: Date.now() + 60_000,
+          endsAt: Date.now() + 120_000, inventoryLimit: 10,
+        });
+      });
+      expect(await t.query(api.admin.liveDispatch, { adminToken: login.token }))
+        .toMatchObject({ active: false, players: [] });
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
+
+  it("hides stale points and clears all shared coordinates when the organizer finishes the game", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      const login = await t.mutation(api.admin.login, { adminSecret: secret });
+      await t.run(async (ctx) => {
+        const teamId = await ctx.db.insert("teams", {
+          name: "GPS", score: 0, active: true, createdAt: Date.now(), sessionToken: "team-gps",
+        });
+        const playerId = await ctx.db.insert("players", {
+          teamId, displayName: "Старый сигнал", normalizedName: "старый сигнал",
+          createdAt: Date.now(), active: true,
+        });
+        await ctx.db.insert("gameConfig", {
+          title: "Тест GPS", status: "live", startsAt: Date.now() - 60_000,
+          endsAt: Date.now() + 60_000, inventoryLimit: 10,
+        });
+        await ctx.db.insert("playerLocations", {
+          playerId, teamId, latitude: 55, longitude: 60, accuracy: 10,
+          measuredAt: Date.now() - 11 * 60_000, receivedAt: Date.now() - 11 * 60_000,
+          consentAt: Date.now() - 11 * 60_000,
+        });
+      });
+      const dispatch = await t.query(api.admin.liveDispatch, { adminToken: login.token });
+      expect(dispatch.active).toBe(true);
+      expect(dispatch.players).toHaveLength(0);
+      await t.mutation(api.admin.setGameStatus, {
+        adminToken: login.token, title: "Тест GPS", status: "finished",
+        startsAt: Date.now() - 60_000, endsAt: Date.now() + 60_000, inventoryLimit: 10,
+      });
+      expect(await t.run(async (ctx) => ctx.db.query("playerLocations").collect())).toHaveLength(0);
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
+
+  it("returns the latest persisted action events only to an authenticated organizer", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      const login = await t.mutation(api.admin.login, { adminSecret: secret });
+      const { teamId, objectId } = await t.run(async (ctx) => {
+        const teamId = await ctx.db.insert("teams", {
+          name: "Команда журнала", score: 0, active: true, createdAt: Date.now(), sessionToken: "audit-team",
+        });
+        const objectId = await ctx.db.insert("mapObjects", {
+          code: "M-17", title: "Точка", kind: "cache", x: 10, y: 20,
+          status: "taken", unique: true, points: 5, createdAt: Date.now(),
+        });
+        await ctx.db.insert("actionLog", {
+          teamId, objectId, action: "claim_object", detail: "Команда захватила M-17", createdAt: Date.now() - 1,
+        });
+        await ctx.db.insert("economyLedger", {
+          kind: "transfer", resourceCode: "CAPITAL", amount: 7,
+          fromTeamId: teamId, actor: "team", reason: "Тестовый перевод",
+          idempotencyKey: "audit-ledger-event", createdAt: Date.now(),
+        });
+        return { teamId, objectId };
+      });
+      const events = await t.query(api.admin.activityLog, { adminToken: login.token });
+      expect(events).toHaveLength(2);
+      expect(events.find((event:any) => event.eventType === "field")).toMatchObject({
+        teamId, teamName: "Команда журнала", objectCode: "M-17",
+        action: "claim_object", detail: "Команда захватила M-17",
+      });
+      expect(events.find((event:any) => event.eventType === "economy")).toMatchObject({
+        teamId, teamName: "Команда журнала", action: "economy:transfer",
+        detail: expect.stringContaining("7 CAPITAL"),
+      });
+      await expect(t.query(api.admin.activityLog, { adminToken: "x".repeat(64) }))
+        .rejects.toThrow("Административная сессия истекла или отозвана");
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
+});

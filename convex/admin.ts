@@ -6,22 +6,53 @@ async function digest(value: string): Promise<string> {
   return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function requireAdmin(secret: string) {
-  const expected = process.env.ADMIN_SECRET;
-  if (!expected || secret !== expected) throw new Error("Неверный административный ключ");
+async function requireAdmin(ctx: any, token: string) {
+  if (!token || token.length < 32) throw new Error("Административная сессия недействительна");
+  const tokenHash = await digest(token);
+  const session = await ctx.db.query("adminSessions")
+    .withIndex("by_token_hash", (q: any) => q.eq("tokenHash", tokenHash))
+    .unique();
+  if (!session || session.revokedAt !== undefined || session.expiresAt <= Date.now()) {
+    throw new Error("Административная сессия истекла или отозвана");
+  }
 }
 
-export const verify = mutation({
+export const login = mutation({
   args: { adminSecret: v.string() },
-  handler: async (_ctx, args) => { requireAdmin(args.adminSecret); return { ok: true }; },
+  handler: async (ctx, args) => {
+    const expected = process.env.ADMIN_SECRET;
+    if (!expected || args.adminSecret !== expected) throw new Error("Неверный административный ключ");
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const token = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    const now = Date.now();
+    const expiredSessions = await ctx.db.query("adminSessions")
+      .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
+      .collect();
+    for (const session of expiredSessions) await ctx.db.delete(session._id);
+    await ctx.db.insert("adminSessions", {
+      tokenHash: await digest(token), createdAt: now, expiresAt: now + 8 * 60 * 60_000, lastUsedAt: now,
+    });
+    return { ok: true, token, expiresAt: now + 8 * 60 * 60_000 };
+  },
+});
+
+export const logout = mutation({
+  args: { adminToken: v.string() },
+  handler: async (ctx, args) => {
+    const tokenHash = await digest(args.adminToken);
+    const session = await ctx.db.query("adminSessions")
+      .withIndex("by_token_hash", (q) => q.eq("tokenHash", tokenHash)).unique();
+    if (session && session.revokedAt === undefined) await ctx.db.patch(session._id, { revokedAt: Date.now() });
+    return { ok: true };
+  },
 });
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
 export const overview = query({
-  args: { adminSecret: v.string() },
+  args: { adminToken: v.string() },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const objects = await ctx.db.query("mapObjects").collect();
     const teams = await ctx.db.query("teams").collect();
     const config = await ctx.db.query("gameConfig").first();
@@ -42,15 +73,38 @@ export const overview = query({
   },
 });
 
+
+export const auctionOverview = query({
+  args: { adminToken: v.string() },
+  handler: async (ctx,args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const auctions = await ctx.db.query("auctions").collect();
+    const open = auctions.filter((auction)=>auction.status==="open").sort((a,b)=>a.endsAt-b.endsAt);
+    return await Promise.all(open.map(async(auction)=>{
+      const [seller,bidder,bids] = await Promise.all([
+        ctx.db.get(auction.sellerTeamId),
+        auction.highestBidderId ? ctx.db.get(auction.highestBidderId) : null,
+        ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction._id)).collect(),
+      ]);
+      return {
+        id:auction._id, sellerName:seller?.name??"Команда",
+        lotResourceCode:auction.lotResourceCode, lotAmount:auction.lotAmount,
+        bidResourceCode:auction.bidResourceCode, highestBidAmount:auction.highestBidAmount??null,
+        highestBidderName:bidder?.name??null, bidCount:bids.length, endsAt:auction.endsAt,
+      };
+    }));
+  },
+});
+
 export const createObject = mutation({
   args: {
-    adminSecret: v.string(), code: v.string(), title: v.string(),
+    adminToken: v.string(), code: v.string(), title: v.string(),
     kind: v.union(v.literal("cache"), v.literal("complex"), v.literal("archive"), v.literal("rare")),
     x: v.number(), y: v.number(), unique: v.boolean(), points: v.number(), fieldCode: v.string(),
     status: v.union(v.literal("available"), v.literal("locked")),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const code = args.code.trim().toUpperCase();
     const title = args.title.trim();
     if (!code || code.length > 20 || title.length < 2 || title.length > 100) throw new Error("Проверьте код и название объекта");
@@ -69,14 +123,14 @@ export const createObject = mutation({
 
 export const updateObject = mutation({
   args: {
-    adminSecret: v.string(), objectId: v.id("mapObjects"),
+    adminToken: v.string(), objectId: v.id("mapObjects"),
     title: v.optional(v.string()), x: v.optional(v.number()), y: v.optional(v.number()),
     unique: v.optional(v.boolean()), points: v.optional(v.number()),
     status: v.optional(v.union(v.literal("available"), v.literal("locked"), v.literal("taken"))),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
-    const { adminSecret, objectId, ...patch } = args;
+    await requireAdmin(ctx, args.adminToken);
+    const { adminToken, objectId, ...patch } = args;
     const object = await ctx.db.get(objectId);
     if (!object) throw new Error("Объект не найден");
     if (patch.x !== undefined && (patch.x < 0 || patch.x > 100)) throw new Error("X должен быть от 0 до 100");
@@ -89,18 +143,21 @@ export const updateObject = mutation({
 
 export const addLoot = mutation({
   args: {
-    adminSecret: v.string(), objectId: v.id("mapObjects"), title: v.string(),
+    adminToken: v.string(), objectId: v.id("mapObjects"), title: v.string(),
     category: v.union(v.literal("document"), v.literal("finance"), v.literal("identity"), v.literal("key"), v.literal("evidence"), v.literal("false_lead")),
     weight: v.number(), description: v.string(),
+    documentContent: v.optional(v.string()), requiredBonusKeyCode: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const object = await ctx.db.get(args.objectId);
     if (!object) throw new Error("Объект не найден");
     if (args.title.trim().length < 2 || args.weight < 1 || args.weight > 12) throw new Error("Проверьте название и вес предмета");
     const lootId = await ctx.db.insert("lootItems", {
       title: args.title.trim(), category: args.category, weight: args.weight,
       description: args.description.trim().slice(0, 500),
+      documentContent: args.documentContent?.trim().slice(0, 10000),
+      requiredBonusKeyCode: args.requiredBonusKeyCode?.trim().toUpperCase(),
     });
     await ctx.db.insert("objectLoot", { objectId: args.objectId, lootId });
     return { lootId };
@@ -109,29 +166,618 @@ export const addLoot = mutation({
 
 export const setGameStatus = mutation({
   args: {
-    adminSecret: v.string(),
+    adminToken: v.string(),
     title: v.string(),
     status: v.union(v.literal("setup"), v.literal("live"), v.literal("finished")),
     startsAt: v.number(), endsAt: v.number(), inventoryLimit: v.number(),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     if (args.endsAt <= args.startsAt || args.inventoryLimit < 1 || args.inventoryLimit > 100) throw new Error("Проверьте даты и лимит инвентаря");
     const current = await ctx.db.query("gameConfig").first();
     const value = { title: args.title.trim(), status: args.status, startsAt: args.startsAt, endsAt: args.endsAt, inventoryLimit: args.inventoryLimit };
-    if (current) await ctx.db.patch(current._id, value);
-    else await ctx.db.insert("gameConfig", value);
+    if (current) {
+      const allowed: Record<string, string[]> = {
+        setup: ["setup", "live"],
+        live: ["live", "finished"],
+        finished: ["finished"],
+      };
+      if (!allowed[current.status]?.includes(args.status)) {
+        throw new Error("Недопустимый переход статуса игры: разрешён только setup → live → finished");
+      }
+      const settled = await ctx.db.query("settlementResults").collect();
+      if (settled.some((row) => row.gameConfigId === current._id) &&
+          (value.title !== current.title ||
+           value.status !== current.status ||
+           value.startsAt !== current.startsAt ||
+           value.endsAt !== current.endsAt ||
+           value.inventoryLimit !== current.inventoryLimit)) {
+        throw new Error("Игровая сессия с зафиксированными итогами неизменяема");
+      }
+      if (current.status === "live" && args.status === "finished") {
+        const sharedLocations = await ctx.db.query("playerLocations").collect();
+        for (const location of sharedLocations) await ctx.db.delete(location._id);
+      }
+      await ctx.db.patch(current._id, value);
+    } else {
+      if (args.status !== "setup") throw new Error("Новая игровая сессия должна начинаться со статуса setup");
+      await ctx.db.insert("gameConfig", value);
+    }
     return { ok: true };
   },
 });
 
 export const setTeamActive = mutation({
-  args: { adminSecret: v.string(), teamId: v.id("teams"), active: v.boolean() },
+  args: { adminToken: v.string(), teamId: v.id("teams"), active: v.boolean() },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const team = await ctx.db.get(args.teamId);
     if (!team) throw new Error("Команда не найдена");
     await ctx.db.patch(args.teamId, { active: args.active });
     return { ok: true };
+  },
+});
+
+// Settlement rules are versioned and immutable after locking.
+export const createSettlementRule = mutation({
+  args: {
+    adminToken: v.string(),
+    version: v.number(),
+    primaryResourceCode: v.string(),
+  },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    if (!Number.isSafeInteger(args.version) || args.version <= 0) {
+      throw new Error("Версия правил должна быть положительным целым числом");
+    }
+    const games = await ctx.db.query("gameConfig").collect();
+    if (games.length !== 1 || games[0].status !== "setup") {
+      throw new Error("Правила итогового расчёта можно создавать только при одной игре в статусе setup");
+    }
+    const code = args.primaryResourceCode.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{2,24}$/.test(code)) throw new Error("Некорректный код основного ресурса");
+    const existing = await ctx.db.query("settlementRules")
+      .withIndex("by_version", (q) => q.eq("version", args.version)).unique();
+    if (existing) throw new Error("Такая версия правил уже существует");
+    const resource = await ctx.db.query("resourceTypes")
+      .withIndex("by_code", (q) => q.eq("code", code)).unique();
+    if (!resource || !resource.active || resource.role !== "primary") {
+      throw new Error("Выбранный ресурс не отмечен как активный основной ресурс");
+    }
+    const primaryResources = (await ctx.db.query("resourceTypes").collect())
+      .filter((item) => item.active && item.role === "primary");
+    if (primaryResources.length !== 1 || primaryResources[0].code !== code) {
+      throw new Error("В системе должен быть ровно один активный основной ресурс");
+    }
+    const now = Date.now();
+    const ruleId = await ctx.db.insert("settlementRules", {
+      version: args.version,
+      status: "draft",
+      primaryResourceCode: code,
+      resourceValues: [{ resourceCode: code, numerator: 1, denominator: 1 }],
+      effectiveAt: now,
+      createdAt: now,
+    });
+    await ctx.db.insert("actionLog", {
+      action: "settlement_rule_created",
+      detail: `Создан черновик правил итогового расчёта v${args.version}, ресурс ${code}, коэффициент 1:1`,
+      createdAt: now,
+    });
+    return { ok: true, ruleId, version: args.version, status: "draft" as const };
+  },
+});
+
+export const lockSettlementRule = mutation({
+  args: { adminToken: v.string(), version: v.number() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const rule = await ctx.db.query("settlementRules")
+      .withIndex("by_version", (q) => q.eq("version", args.version)).unique();
+    if (!rule) throw new Error("Правило расчёта не найдено");
+    if (rule.status === "locked") return { ok: true, duplicate: true, status: "locked" as const };
+    if (rule.status !== "draft") throw new Error("Заблокировать можно только черновик правил");
+    const games = await ctx.db.query("gameConfig").collect();
+    if (games.length !== 1 || games[0].status !== "setup") {
+      throw new Error("Правила итогового расчёта нужно заблокировать до начала игры");
+    }
+    if (!rule.primaryResourceCode || rule.resourceValues.length !== 1) {
+      throw new Error("Правило должно содержать ровно один явно выбранный основной ресурс");
+    }
+    const value = rule.resourceValues[0];
+    if (value.resourceCode !== rule.primaryResourceCode || value.numerator !== 1 || value.denominator !== 1) {
+      throw new Error("Для первой версии разрешён только основной ресурс с коэффициентом 1:1");
+    }
+    const resource = await ctx.db.query("resourceTypes")
+      .withIndex("by_code", (q) => q.eq("code", rule.primaryResourceCode)).unique();
+    if (!resource || !resource.active || resource.role !== "primary") {
+      throw new Error("Основной ресурс отсутствует, отключён или имеет неверную роль");
+    }
+    const primaryResources = (await ctx.db.query("resourceTypes").collect())
+      .filter((item) => item.active && item.role === "primary");
+    if (primaryResources.length !== 1 || primaryResources[0].code !== rule.primaryResourceCode) {
+      throw new Error("В системе должен быть ровно один активный основной ресурс");
+    }
+    await ctx.db.patch(rule._id, { status: "locked" });
+    await ctx.db.insert("actionLog", {
+      action: "settlement_rule_locked",
+      detail: `Правила итогового расчёта v${args.version} заблокированы; ресурс ${rule.primaryResourceCode}, коэффициент 1:1`,
+      createdAt: Date.now(),
+    });
+    return { ok: true, duplicate: false, status: "locked" as const };
+  },
+});
+
+export const runSettlement = mutation({
+  args: { adminToken: v.string(), rulesVersion: v.number() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const configs = await ctx.db.query("gameConfig").collect();
+    if (configs.length !== 1) throw new Error("Для расчёта должна существовать ровно одна игровая сессия");
+    const game = configs[0];
+    if (game.status !== "finished") throw new Error("Итоговый расчёт разрешён только после завершения игры");
+
+    const rule = await ctx.db.query("settlementRules")
+      .withIndex("by_version", (q) => q.eq("version", args.rulesVersion)).unique();
+    if (!rule || rule.status !== "locked") throw new Error("Для расчёта нужны существующие заблокированные правила");
+    if (!rule.primaryResourceCode || rule.resourceValues.length !== 1) {
+      throw new Error("Правило расчёта не содержит ровно один основной ресурс");
+    }
+    const value = rule.resourceValues[0];
+    if (value.resourceCode !== rule.primaryResourceCode || value.numerator !== 1 || value.denominator !== 1) {
+      throw new Error("Недопустимая конфигурация правила: разрешён только расчёт 1:1");
+    }
+    const resource = await ctx.db.query("resourceTypes")
+      .withIndex("by_code", (q) => q.eq("code", rule.primaryResourceCode)).unique();
+    if (!resource || !resource.active || resource.role !== "primary") {
+      throw new Error("Основной ресурс правила отсутствует, отключён или имеет неверную роль");
+    }
+
+    const teams = await ctx.db.query("teams").collect();
+    const existing = await ctx.db.query("settlementResults")
+      .withIndex("by_game_version_team", (q) => q.eq("gameConfigId", game._id).eq("rulesVersion", args.rulesVersion))
+      .collect();
+    if (existing.length > 0) {
+      if (existing.length !== teams.length) {
+        throw new Error("Обнаружен неполный ранее созданный расчёт; требуется аудит, повторная запись запрещена");
+      }
+      const existingTeamIds = new Set(existing.map((row) => row.teamId));
+      if (teams.some((team) => !existingTeamIds.has(team._id))) {
+        throw new Error("Состав команд изменился после фиксации итогов; повторный расчёт запрещён");
+      }
+      return {
+        ok: true, duplicate: true, rulesVersion: args.rulesVersion,
+        gameConfigId: game._id, teamCount: existing.length,
+        totalScore: existing.reduce((sum, row) => sum + row.totalScore, 0),
+        settledAt: Math.max(...existing.map((row) => row.settledAt)),
+      };
+    }
+
+    const [openAuctions, pendingTrades] = await Promise.all([
+      ctx.db.query("auctions").withIndex("by_status_end", (q) => q.eq("status", "open")).collect(),
+      ctx.db.query("tradeOffers").withIndex("by_status", (q) => q.eq("status", "pending")).collect(),
+    ]);
+    if (openAuctions.length > 0 || pendingTrades.length > 0) {
+      throw new Error("Итоговый расчёт невозможен: сначала закройте все открытые аукционы и завершите или отмените торговые предложения");
+    }
+
+    const now = Date.now();
+    const results: Array<{ teamId: typeof teams[number]["_id"]; totalScore: number; balance: number }> = [];
+    for (const team of teams) {
+      const balance = await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", team._id).eq("resourceCode", rule.primaryResourceCode!))
+        .unique();
+      const amount = balance?.amount ?? 0;
+      if (!Number.isSafeInteger(amount) || amount < 0) {
+        throw new Error(`Некорректный остаток основного ресурса у команды «${team.name}»`);
+      }
+      // The approved first-version formula is exactly 1:1, with no rounding or bonuses.
+      results.push({ teamId: team._id, totalScore: amount, balance: amount });
+    }
+
+    for (const result of results) {
+      await ctx.db.insert("settlementResults", {
+        teamId: result.teamId,
+        gameConfigId: game._id,
+        rulesVersion: args.rulesVersion,
+        totalScore: result.totalScore,
+        breakdown: [{
+          label: `Остаток основного ресурса ${rule.primaryResourceCode}`,
+          quantity: result.balance,
+          points: result.totalScore,
+        }],
+        settledAt: now,
+      });
+    }
+    await ctx.db.insert("actionLog", {
+      action: "settlement_completed",
+      detail: `Зафиксированы итоги игры «${game.title}»: версия правил v${args.rulesVersion}; команд ${results.length}; сумма результата ${results.reduce((sum, row) => sum + row.totalScore, 0)}`,
+      createdAt: now,
+    });
+    return {
+      ok: true, duplicate: false, rulesVersion: args.rulesVersion,
+      gameConfigId: game._id, teamCount: results.length,
+      totalScore: results.reduce((sum, row) => sum + row.totalScore, 0),
+      settledAt: now,
+    };
+  },
+});
+
+export const settlementOverview = query({
+  args: { adminToken: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const games = await ctx.db.query("gameConfig").collect();
+    const allResources = await ctx.db.query("resourceTypes").collect();
+    const resources = allResources.filter((resource) => resource.active && resource.role === "primary")
+      .map((resource) => ({ code: resource.code, name: resource.name }));
+    const specialResources = allResources.filter((resource) => resource.active && resource.role === "special")
+      .map((resource) => ({ code: resource.code, name: resource.name }));
+    const bankRates = await ctx.db.query("bankRates").collect();
+    const rules = await ctx.db.query("settlementRules").collect();
+    const results = await ctx.db.query("settlementResults").collect();
+    const gameId = games.length === 1 ? games[0]._id : null;
+    const gameResults = gameId
+      ? results.filter((result) => result.gameConfigId === gameId)
+      : [];
+    return {
+      game: games.length === 1 ? { id: games[0]._id, title: games[0].title, status: games[0].status } : null,
+      gameCount: games.length,
+      teams: (await ctx.db.query("teams").collect()).map(({ _id, name, active }) => ({ id: _id, name, active })),
+      resources,
+      specialResources,
+      bankRates: bankRates.sort((a, b) => b.version - a.version),
+      rules: rules.sort((a, b) => b.version - a.version),
+      results: (await Promise.all(gameResults.map(async (result) => ({
+        teamId: result.teamId,
+        teamName: (await ctx.db.get(result.teamId))?.name ?? "Команда удалена",
+        totalScore: result.totalScore,
+        rulesVersion: result.rulesVersion,
+        settledAt: result.settledAt,
+      })))).sort((a, b) => b.totalScore - a.totalScore),
+    };
+  },
+});
+
+
+
+// Bank rates are versioned; only a new version may change the course.
+export const createBankRate = mutation({
+  args: {
+    adminToken: v.string(),
+    version: v.number(),
+    fromResource: v.string(),
+    toResource: v.string(),
+    rateNumerator: v.number(),
+    rateDenominator: v.number(),
+    effectiveFrom: v.number(),
+  },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    if (!Number.isSafeInteger(args.version) || args.version <= 0) throw new Error("Версия курса должна быть положительным целым числом");
+    if (!Number.isSafeInteger(args.rateNumerator) || args.rateNumerator <= 0 ||
+        !Number.isSafeInteger(args.rateDenominator) || args.rateDenominator <= 0) {
+      throw new Error("Числитель и знаменатель курса должны быть положительными целыми числами");
+    }
+    if (!Number.isSafeInteger(args.effectiveFrom) || args.effectiveFrom < Date.now()) {
+      throw new Error("Дата начала действия курса должна быть в будущем");
+    }
+    const fromCode = args.fromResource.trim().toUpperCase();
+    const toCode = args.toResource.trim().toUpperCase();
+    if (fromCode === toCode) throw new Error("Нельзя обменивать ресурс на самого себя");
+    const duplicate = await ctx.db.query("bankRates")
+      .withIndex("by_version", (q) => q.eq("version", args.version)).unique();
+    if (duplicate) throw new Error("Такая версия курса уже существует");
+    const [from, to] = await Promise.all([
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", fromCode)).unique(),
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", toCode)).unique(),
+    ]);
+    if (!from || !from.active || from.role !== "primary" || !from.bankable ||
+        !to || !to.active || to.role !== "special") {
+      throw new Error("Банк первой версии допускает только основной ресурс → специальный ресурс");
+    }
+    const activePrimaryResources = (await ctx.db.query("resourceTypes").collect())
+      .filter((resource) => resource.active && resource.role === "primary");
+    if (activePrimaryResources.length !== 1 || activePrimaryResources[0].code !== fromCode) {
+      throw new Error("В системе должен быть ровно один активный основной ресурс, выбранный для банка");
+    }
+    const activeRates = (await ctx.db.query("bankRates").collect()).filter((rate) => rate.active);
+    if (activeRates.some((rate) => rate.fromResource === fromCode && rate.toResource === toCode &&
+        (rate.effectiveTo === undefined || rate.effectiveTo > args.effectiveFrom))) {
+      throw new Error("Для этой пары уже есть активный курс; сначала завершите его отдельной операцией");
+    }
+    const now = Date.now();
+    const rateId = await ctx.db.insert("bankRates", {
+      version: args.version, fromResource: fromCode, toResource: toCode,
+      rateNumerator: args.rateNumerator, rateDenominator: args.rateDenominator,
+      feeBasisPoints: 0, effectiveFrom: args.effectiveFrom, active: true,
+    });
+    await ctx.db.insert("actionLog", {
+      action: "bank_rate_created",
+      detail: `Создан курс банка v${args.version}: ${fromCode} → ${toCode}, ${args.rateNumerator}/${args.rateDenominator}, без комиссии`,
+      createdAt: now,
+    });
+    return { ok: true, rateId, version: args.version };
+  },
+});
+
+export const closeBankRate = mutation({
+  args: { adminToken: v.string(), version: v.number(), effectiveTo: v.number() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    if (!Number.isSafeInteger(args.effectiveTo) || args.effectiveTo <= Date.now()) {
+      throw new Error("Дата завершения курса должна быть в будущем");
+    }
+    const rate = await ctx.db.query("bankRates")
+      .withIndex("by_version", (q) => q.eq("version", args.version)).unique();
+    if (!rate || !rate.active) throw new Error("Активный курс не найден");
+    if (args.effectiveTo <= rate.effectiveFrom) throw new Error("Дата завершения должна быть позже начала курса");
+    // Keep the version active in storage; effectiveTo controls the exact cutoff without rewriting history.
+    await ctx.db.patch(rate._id, { effectiveTo: args.effectiveTo });
+    await ctx.db.insert("actionLog", {
+      action: "bank_rate_closed",
+      detail: `Курс банка v${args.version} закрыт с ${new Date(args.effectiveTo).toISOString()}`,
+      createdAt: Date.now(),
+    });
+    return { ok: true };
+  },
+});
+
+
+export const createResource = mutation({
+  args: {
+    adminToken: v.string(), code: v.string(), name: v.string(), unit: v.string(),
+    role: v.union(v.literal("primary"), v.literal("special")),
+    transferable: v.boolean(), bankable: v.boolean(), convertible: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const game = await ctx.db.query("gameConfig").first();
+    if (!game || game.status !== "setup") throw new Error("Создавать ресурсы можно только до старта игры");
+    const code = args.code.trim().toUpperCase(), name = args.name.trim(), unit = args.unit.trim();
+    if (!/^[A-Z0-9_-]{2,24}$/.test(code) || name.length < 2 || unit.length < 1) {
+      throw new Error("Проверьте код, название и единицу ресурса");
+    }
+    const duplicate = await ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", code)).unique();
+    if (duplicate) throw new Error("Ресурс с таким кодом уже существует");
+    if (args.role === "primary") {
+      const currentPrimary = (await ctx.db.query("resourceTypes").collect())
+        .some((resource) => resource.active && resource.role === "primary");
+      if (currentPrimary) throw new Error("Основной ресурс уже существует; в системе должен быть один");
+      if (!args.bankable) throw new Error("Основной ресурс должен быть доступен для банка");
+    }
+    const resourceId = await ctx.db.insert("resourceTypes", {
+      code, name, unit, role: args.role, transferable: args.transferable,
+      bankable: args.bankable, convertible: args.convertible, active: true,
+    });
+    await ctx.db.insert("actionLog", {
+      action: "resource_created", detail: `Создан ресурс ${code} с ролью ${args.role}`, createdAt: Date.now(),
+    });
+    return { ok: true, resourceId };
+  },
+});
+
+export const setInitialBalance = mutation({
+  args: {
+    adminToken: v.string(), teamId: v.id("teams"), resourceCode: v.string(),
+    amount: v.number(), idempotencyKey: v.string(),
+  },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const game = await ctx.db.query("gameConfig").first();
+    if (!game || game.status !== "setup") throw new Error("Стартовые балансы можно задавать только до старта игры");
+    if (!Number.isSafeInteger(args.amount) || args.amount < 0) throw new Error("Стартовый баланс должен быть целым неотрицательным числом");
+    const key = args.idempotencyKey.trim();
+    if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ операции");
+    const code = args.resourceCode.trim().toUpperCase();
+    const [team, resource] = await Promise.all([
+      ctx.db.get(args.teamId),
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", code)).unique(),
+    ]);
+    if (!team || !team.active || !resource || !resource.active) throw new Error("Команда или ресурс не найдены/отключены");
+    const prior = await ctx.db.query("economyLedger").withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    const tradeCollision = await ctx.db.query("tradeOffers")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    if (tradeCollision) throw new Error("Ключ идемпотентности уже использован для другой операции");
+    if (prior) {
+      if (prior.kind !== "admin_adjustment" || prior.toTeamId !== team._id ||
+          prior.resourceCode !== code || prior.amount !== args.amount) {
+        throw new Error("Ключ идемпотентности уже использован для другой операции");
+      }
+      return { ok: true, duplicate: true };
+    }
+    const balance = await ctx.db.query("teamBalances")
+      .withIndex("by_team_resource", (q) => q.eq("teamId", team._id).eq("resourceCode", code)).unique();
+    if (balance) throw new Error("Стартовый баланс уже задан; перезапись запрещена");
+    const now = Date.now();
+    await ctx.db.insert("teamBalances", { teamId: team._id, resourceCode: code, amount: args.amount, updatedAt: now });
+    await ctx.db.insert("economyLedger", {
+      kind: "admin_adjustment", resourceCode: code, amount: args.amount,
+      toTeamId: team._id, actor: "admin", reason: "Начальный баланс до старта игры",
+      idempotencyKey: key, createdAt: now,
+    });
+    await ctx.db.insert("actionLog", {
+      teamId: team._id, action: "initial_balance_set",
+      detail: `Установлен стартовый баланс ${args.amount} ${code}`, createdAt: now,
+    });
+    return { ok: true, duplicate: false };
+  },
+});
+
+export const createStoreItem = mutation({
+  args: {
+    adminToken: v.string(), code: v.string(), title: v.string(), description: v.string(),
+    priceResourceCode: v.string(), priceAmount: v.number(),
+    rewardResourceCode: v.string(), rewardAmount: v.number(),
+    stockLimit: v.optional(v.number()), perTeamLimit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const game = await ctx.db.query("gameConfig").first();
+    if (!game || game.status !== "setup") throw new Error("Каталог можно менять только до старта игры");
+    const code = args.code.trim().toUpperCase();
+    const title = args.title.trim(), description = args.description.trim();
+    const priceResourceCode = args.priceResourceCode.trim().toUpperCase();
+    const rewardResourceCode = args.rewardResourceCode.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{2,24}$/.test(code) || title.length < 2 || title.length > 80 ||
+        description.length > 500 || priceResourceCode === rewardResourceCode) {
+      throw new Error("Проверьте код, название, описание и ресурсы товара");
+    }
+    if (!Number.isSafeInteger(args.priceAmount) || args.priceAmount <= 0 ||
+        !Number.isSafeInteger(args.rewardAmount) || args.rewardAmount <= 0) {
+      throw new Error("Цена и награда должны быть положительными целыми числами");
+    }
+    if (args.stockLimit !== undefined && (!Number.isSafeInteger(args.stockLimit) || args.stockLimit <= 0)) {
+      throw new Error("Ограничение запаса должно быть положительным целым числом");
+    }
+    if (args.perTeamLimit !== undefined && (!Number.isSafeInteger(args.perTeamLimit) || args.perTeamLimit <= 0)) {
+      throw new Error("Лимит на команду должен быть положительным целым числом");
+    }
+    if (await ctx.db.query("storeCatalog").withIndex("by_code", (q) => q.eq("code", code)).unique()) {
+      throw new Error("Товар с таким кодом уже существует");
+    }
+    const [price, reward] = await Promise.all([
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", priceResourceCode)).unique(),
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", rewardResourceCode)).unique(),
+    ]);
+    if (!price?.active || !reward?.active) throw new Error("Укажите два существующих активных ресурса");
+    return await ctx.db.insert("storeCatalog", {
+      code, title, description, priceResourceCode, priceAmount: args.priceAmount,
+      rewardResourceCode, rewardAmount: args.rewardAmount,
+      stockLimit: args.stockLimit, perTeamLimit: args.perTeamLimit,
+      stockSold: 0, active: true, createdAt: Date.now(),
+    });
+  },
+});
+
+
+export const storeCatalogOverview = query({
+  args: { adminToken: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const items = await ctx.db.query("storeCatalog").collect();
+    return await Promise.all(items.sort((a,b)=>a.title.localeCompare(b.title)).map(async (item) => {
+      const [price, reward] = await Promise.all([
+        ctx.db.query("resourceTypes").withIndex("by_code", (q)=>q.eq("code",item.priceResourceCode)).unique(),
+        ctx.db.query("resourceTypes").withIndex("by_code", (q)=>q.eq("code",item.rewardResourceCode)).unique(),
+      ]);
+      return {
+        ...item, remaining: item.stockLimit === undefined ? null : Math.max(0,item.stockLimit-item.stockSold),
+        priceResourceName: price?.name ?? item.priceResourceCode,
+        rewardResourceName: reward?.name ?? item.rewardResourceCode,
+      };
+    }));
+  },
+});
+
+export const setStoreItemActive = mutation({
+  args: { adminToken: v.string(), itemId: v.id("storeCatalog"), active: v.boolean() },
+  handler: async (ctx,args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const game = await ctx.db.query("gameConfig").first();
+    if (!game || game.status !== "setup") throw new Error("Каталог можно менять только до старта игры");
+    const item = await ctx.db.get(args.itemId);
+    if (!item) throw new Error("Товар не найден");
+    await ctx.db.patch(item._id,{active:args.active});
+    await ctx.db.insert("actionLog",{
+      action:"store_item_status",detail:`Товар ${item.code}: ${args.active?"в продаже":"снят с продажи"}`,createdAt:Date.now(),
+    });
+    return {ok:true};
+  },
+});
+
+
+
+/** Organizer-only live dispatch feed. Returns only the latest voluntarily shared points. */
+export const liveDispatch = query({
+  args: { adminToken: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const config = await ctx.db.query("gameConfig").first();
+    const now = Date.now();
+    if (!config || config.status !== "live" || now < config.startsAt || now > config.endsAt) {
+      return { active: false, gameTitle: config?.title ?? null, players: [] };
+    }
+    // A manually shared point is considered current for ten minutes only.
+    const [locations, teams, allPlayers] = await Promise.all([
+      ctx.db.query("playerLocations").collect(),
+      ctx.db.query("teams").collect(),
+      ctx.db.query("players").collect(),
+    ]);
+    const activeTeams = teams.filter((team) => team.active);
+    const activePlayers = allPlayers.filter((player) => player.active && activeTeams.some((team) => team._id === player.teamId));
+    const currentLocations = locations.filter((location) => location.receivedAt >= now - 10 * 60_000);
+    const players = await Promise.all(currentLocations.map(async (location) => {
+      const [player, team] = await Promise.all([ctx.db.get(location.playerId), ctx.db.get(location.teamId)]);
+      if (!player?.active || !team?.active) return null;
+      return {
+        playerId: player._id, playerName: player.displayName, teamId: team._id, teamName: team.name,
+        latitude: location.latitude, longitude: location.longitude, accuracy: location.accuracy,
+        measuredAt: location.measuredAt, receivedAt: location.receivedAt,
+        signalStatus: location.receivedAt >= now - 2 * 60_000 ? "fresh" as const : "aging" as const,
+      };
+    }));
+    const visiblePlayers = players.filter((player): player is NonNullable<typeof player> => player !== null)
+      .sort((a, b) => a.teamName.localeCompare(b.teamName) || a.playerName.localeCompare(b.playerName));
+    const teamSummary = activeTeams.map((team) => {
+      const teamPlayers = activePlayers.filter((player) => player.teamId === team._id);
+      const points = visiblePlayers.filter((player) => player.teamId === team._id);
+      const lastReceivedAt = points.reduce<number | null>((latest, point) =>
+        latest === null || point.receivedAt > latest ? point.receivedAt : latest, null);
+      return {
+        teamId: team._id, teamName: team.name, activePlayerCount: teamPlayers.length,
+        sharingPlayerCount: points.length, lastReceivedAt,
+        signalStatus: points.length === 0 ? "none" as const :
+          points.some((point) => point.signalStatus === "fresh") ? "fresh" as const : "aging" as const,
+      };
+    }).sort((a, b) => a.teamName.localeCompare(b.teamName));
+    return { active: true, gameTitle: config.title, players: visiblePlayers, teams: teamSummary };
+  },
+});
+
+
+// Organizer-only audit feed. It reports persisted actions, not inferred activity.
+export const activityLog = query({
+  args: { adminToken: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const [fieldRows, economyRows] = await Promise.all([
+      ctx.db.query("actionLog").withIndex("by_created").order("desc").take(100),
+      ctx.db.query("economyLedger").withIndex("by_created").order("desc").take(100),
+    ]);
+    const fieldEvents = await Promise.all(fieldRows.map(async (row) => {
+      const [team, object] = await Promise.all([
+        row.teamId ? ctx.db.get(row.teamId) : null,
+        row.objectId ? ctx.db.get(row.objectId) : null,
+      ]);
+      return {
+        id: `field:${row._id}`, action: row.action, detail: row.detail,
+        createdAt: row.createdAt, teamId: row.teamId ?? null,
+        teamName: team?.name ?? null, objectCode: object?.code ?? null,
+        eventType: "field" as const,
+      };
+    }));
+    const economyEvents = await Promise.all(economyRows.map(async (row) => {
+      const [fromTeam, toTeam] = await Promise.all([
+        row.fromTeamId ? ctx.db.get(row.fromTeamId) : null,
+        row.toTeamId ? ctx.db.get(row.toTeamId) : null,
+      ]);
+      const team = fromTeam ?? toTeam;
+      const direction = fromTeam && toTeam
+        ? `${fromTeam.name} → ${toTeam.name}`
+        : team?.name ?? row.actor;
+      return {
+        id: `economy:${row._id}`,
+        action: `economy:${row.kind}`,
+        detail: `${direction}: ${row.amount} ${row.resourceCode}. ${row.reason}`,
+        createdAt: row.createdAt,
+        teamId: team?._id ?? null,
+        teamName: team?.name ?? null,
+        objectCode: null,
+        eventType: "economy" as const,
+      };
+    }));
+    return [...fieldEvents, ...economyEvents]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 100);
   },
 });

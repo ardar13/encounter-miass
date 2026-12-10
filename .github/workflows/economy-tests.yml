@@ -1,0 +1,37 @@
+name: Economy tests
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - feature/economy-foundation
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Update npm
+        run: npm install --global npm@latest
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Generate Convex types with an isolated anonymous local deployment
+        run: npx convex dev --once --typecheck disable
+        env:
+          CONVEX_AGENT_MODE: anonymous
+      - name: Enforce dependency security audit
+        run: npm audit --audit-level=low
+      - name: Run tests
+        run: npm test
+      - name: Build application
+        run: npm run build

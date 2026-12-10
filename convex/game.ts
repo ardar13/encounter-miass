@@ -19,20 +19,26 @@ async function requireTeam(ctx: any, token: string) {
 }
 
 export const registerTeam = mutation({
-  args: { name: v.string(), accessCode: v.string() },
+  args: { name: v.string(), accessCode: v.string(), teamToken: v.string() },
   handler: async (ctx, args) => {
     const expected = process.env.GAME_JOIN_CODE;
     if (!expected || args.accessCode !== expected) throw new Error("Неверный код доступа к игре");
     const name = args.name.trim();
     if (name.length < 2 || name.length > 40) throw new Error("Название команды: от 2 до 40 символов");
-    const bytes = new Uint8Array(32);
-    crypto.getRandomValues(bytes);
-    const teamToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-    const sessionToken = await digest(teamToken);
+    // The client persists this random token before sending the mutation.
+    // Repeating the same request after a lost response returns the same team.
+    if (!/^[a-f0-9]{64}$/i.test(args.teamToken)) throw new Error("Некорректный ключ регистрации команды");
+    const sessionToken = await digest(args.teamToken);
+    const existing = await ctx.db.query("teams")
+      .withIndex("by_session_token", (q) => q.eq("sessionToken", sessionToken)).unique();
+    if (existing) {
+      if (existing.name !== name) throw new Error("Этот ключ уже связан с другой командой. Повторите регистрацию с первоначальным названием.");
+      return { teamId: existing._id, teamToken: args.teamToken, name: existing.name, duplicate: true };
+    }
     const teamId = await ctx.db.insert("teams", {
       name, sessionToken, score: 0, createdAt: Date.now(), active: true,
     });
-    return { teamId, teamToken, name };
+    return { teamId, teamToken: args.teamToken, name, duplicate: false };
   },
 });
 
@@ -55,30 +61,32 @@ export const createTeam = mutation({
 });
 
 export const listMapObjects = query({
-  args: { teamToken: v.optional(v.string()) },
+  args: { teamToken: v.string() },
   handler: async (ctx, args) => {
-    let currentTeamId: any = null;
-    if (args.teamToken && args.teamToken.length >= 24) {
-      const sessionToken = await digest(args.teamToken);
-      const currentTeam = await ctx.db.query("teams")
-        .withIndex("by_session_token", (q) => q.eq("sessionToken", sessionToken))
-        .unique();
-      if (currentTeam?.active) currentTeamId = currentTeam._id;
-    }
+    const team = await requireTeam(ctx, args.teamToken);
+    const game = await ctx.db.query("gameConfig").first();
+    // Do not expose the field map before the game is live or after it ends.
+    if (!game || game.status !== "live" || Date.now() < game.startsAt || Date.now() > game.endsAt) return [];
     const objects = await ctx.db.query("mapObjects").collect();
     return objects.map(({ _id, code, kind, x, y, status, unique, points, claimedBy }) => ({
       _id, code, kind, x, y, status, unique, points,
-      claimedByYou: Boolean(currentTeamId && claimedBy && claimedBy === currentTeamId),
+      claimedByYou: Boolean(claimedBy && claimedBy === team._id),
     }));
   },
 });
 
-export const leaderboard = query({
-  args: {},
-  handler: async (ctx) => (await ctx.db.query("teams").collect())
-    .filter((team) => team.active)
-    .sort((a, b) => b.score - a.score)
-    .map(({ _id, name, score }) => ({ _id, name, score })),
+// Legacy capture points are statistics only; this is deliberately not the final economy ranking.
+export const captureStats = query({
+  args: { teamToken: v.string() },
+  handler: async (ctx, args) => {
+    await requireTeam(ctx, args.teamToken);
+    const game = await ctx.db.query("gameConfig").first();
+    if (!game || game.status !== "live" || Date.now() < game.startsAt || Date.now() > game.endsAt) return [];
+    return (await ctx.db.query("teams").collect())
+      .filter((team) => team.active)
+      .sort((a, b) => b.score - a.score)
+      .map(({ _id, name, score }) => ({ _id, name, capturePoints: score }));
+  },
 });
 
 export const myInventory = query({
@@ -93,11 +101,24 @@ export const myInventory = query({
     if (!team || !team.active) return [];
     const rows = await ctx.db.query("teamInventory")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
+    const ownedKeys = await ctx.db.query("teamBonusKeys")
+      .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
+    const ownedKeyCodes = new Set(await Promise.all(ownedKeys.map(async (owned) => {
+      const key = await ctx.db.get(owned.bonusKeyId);
+      return key?.code ?? "";
+    })));
     return await Promise.all(rows.map(async (row) => {
       const item = await ctx.db.get(row.lootId);
       if (!item) return null;
-      return { id: row._id, title: item.title, category: item.category,
-        weight: item.weight, description: item.description, acquiredAt: row.acquiredAt };
+      const isLocked = Boolean(item.requiredBonusKeyCode &&
+        !ownedKeyCodes.has(item.requiredBonusKeyCode.toUpperCase()));
+      return {
+        id: row._id, title: item.title, category: item.category,
+        weight: item.weight, description: item.description, acquiredAt: row.acquiredAt,
+        documentLocked: isLocked,
+        documentContent: isLocked ? null : (item.documentContent ?? null),
+        requiredBonusKeyCode: isLocked ? item.requiredBonusKeyCode : null,
+      };
     })).then((items) => items.filter(Boolean));
   },
 });
@@ -108,16 +129,28 @@ export const claimObject = mutation({
     const team = await requireTeam(ctx, args.teamToken);
     const object = await ctx.db.get(args.objectId);
     if (!object) throw new Error("Объект не найден");
+    const priorClaim = await ctx.db.query("teamClaims")
+      .withIndex("by_team_object", (q) => q.eq("teamId", team._id).eq("objectId", object._id)).unique();
+    if (priorClaim) {
+      // The original claim may have committed while its response was lost.
+      // Return the committed outcome instead of making a retry look like a failure.
+      const priorItems = await ctx.db.query("teamInventory")
+        .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
+      const itemCount = priorItems.filter((row) => row.objectId === object._id).length;
+      return { ok: true, duplicate: true, capturePoints: priorClaim.pointsAwarded, items: itemCount };
+    }
     if (object.status !== "available") throw new Error("Объект уже недоступен");
     if (!object.fieldCodeHash) throw new Error("Для этой точки ещё не настроен полевой код");
     const suppliedFieldCode = await digest(args.fieldCode.trim().toUpperCase());
     if (suppliedFieldCode !== object.fieldCodeHash) throw new Error("Неверный полевой код. Проверьте код на месте.");
-    const priorClaim = await ctx.db.query("teamClaims")
-      .withIndex("by_team_object", (q) => q.eq("teamId", team._id).eq("objectId", object._id)).unique();
-    if (priorClaim) throw new Error("Ваша команда уже забирала эту находку");
 
-    const config = await ctx.db.query("gameConfig").first();
-    if (config && config.status !== "live") throw new Error("Игра сейчас не активна");
+    const configs = await ctx.db.query("gameConfig").collect();
+    if (configs.length !== 1) throw new Error("Игровая конфигурация не настроена однозначно");
+    const config = configs[0];
+    const claimTime = Date.now();
+    if (config.status !== "live") throw new Error("Игра сейчас не активна");
+    if (claimTime < config.startsAt) throw new Error("Игра ещё не началась");
+    if (claimTime > config.endsAt) throw new Error("Время игры завершено");
 
     const inventory = await ctx.db.query("teamInventory")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
@@ -133,7 +166,9 @@ export const claimObject = mutation({
     const limit = config?.inventoryLimit ?? 12;
     if (usedWeight + newWeight > limit) throw new Error("Недостаточно места в инвентаре");
 
-    const now = Date.now();
+    // Use the same timestamp that passed the game-window check for the claim record.
+    // A second Date.now() here could cross endsAt between validation and persistence.
+    const now = claimTime;
     if (object.unique) {
       await ctx.db.patch(object._id, {
         status: "taken", claimedBy: team._id, claimedAt: now,
@@ -150,16 +185,26 @@ export const claimObject = mutation({
       teamId: team._id, objectId: object._id, action: "claim_object",
       detail: `${team.name} захватила ${object.code}`, createdAt: now,
     });
-    return { ok: true, points: object.points, items: loot.length };
+    return { ok: true, duplicate: false, capturePoints: object.points, items: loot.length };
   },
 });
 
 export const submitEvidence = mutation({
-  args: { teamToken: v.string(), claim: v.string(), evidenceLootIds: v.array(v.id("lootItems")) },
+  args: { teamToken: v.string(), claim: v.string(), evidenceLootIds: v.array(v.id("lootItems")), idempotencyKey: v.string() },
   handler: async (ctx, args) => {
     const team = await requireTeam(ctx, args.teamToken);
     const claim = args.claim.trim();
     if (claim.length < 10 || claim.length > 2000) throw new Error("Версия должна содержать от 10 до 2000 символов");
+    const key = args.idempotencyKey.trim();
+    if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ отправки");
+    const duplicate = await ctx.db.query("teamEvidence")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    if (duplicate) {
+      if (duplicate.teamId !== team._id) throw new Error("Ключ отправки уже использован другой командой");
+      if (duplicate.claim !== claim || JSON.stringify(duplicate.evidenceLootIds) !== JSON.stringify(args.evidenceLootIds))
+        throw new Error("Ключ отправки уже использован для другой версии");
+      return { ok: true, duplicate: true };
+    }
     const owned = await ctx.db.query("teamInventory")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
     const ownedIds = new Set(owned.map((row) => row.lootId));
@@ -168,12 +213,12 @@ export const submitEvidence = mutation({
     }
     const now = Date.now();
     await ctx.db.insert("teamEvidence", {
-      teamId: team._id, claim, evidenceLootIds: args.evidenceLootIds, submittedAt: now,
+      teamId: team._id, claim, evidenceLootIds: args.evidenceLootIds, idempotencyKey: key, submittedAt: now,
     });
     await ctx.db.insert("actionLog", {
       teamId: team._id, action: "submit_evidence",
       detail: "Команда отправила версию расследования", createdAt: now,
     });
-    return { ok: true };
+    return { ok: true, duplicate: false };
   },
 });
