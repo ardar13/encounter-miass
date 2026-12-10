@@ -145,14 +145,27 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       const events = activityLog.filter((event:any)=>activityTeamFilter==="all" || event.teamId===activityTeamFilter);
       const fieldCount = events.filter((event:any)=>event.eventType==="field").length;
       const economyCount = events.filter((event:any)=>event.eventType==="economy").length;
-      const byTeam = new Map<string,{name:string,count:number}>();
+      const byTeam = new Map<string,{name:string,count:number,lastAt:number}>(); 
       for (const event of events) {
         if (!event.teamId) continue;
-        const current = byTeam.get(event.teamId) ?? {name:event.teamName || "Команда",count:0};
+        const current = byTeam.get(event.teamId) ?? {name:event.teamName || "Команда",count:0,lastAt:0};
         current.count += 1;
+        current.lastAt = Math.max(current.lastAt,event.createdAt);
         byTeam.set(event.teamId,current);
       }
       const busiest = [...byTeam.values()].sort((a,b)=>b.count-a.count)[0];
+      const now = Date.now();
+      const bucketMs = 15 * 60_000;
+      const windowStart = now - 2 * 60 * 60_000;
+      const buckets = Array.from({length:8},(_,index)=>({
+        start:windowStart + index * bucketMs,
+        end:windowStart + (index + 1) * bucketMs,
+        count:events.filter((event:any)=>event.createdAt >= windowStart + index * bucketMs && event.createdAt < windowStart + (index + 1) * bucketMs).length,
+      }));
+      const maxBucket = Math.max(1,...buckets.map(bucket=>bucket.count));
+      const teamActivity = [...byTeam.entries()].map(([teamId,team])=>({
+        teamId,...team,minutesSinceLast:Math.max(0,Math.floor((now-team.lastAt)/60_000)),
+      })).sort((a,b)=>b.lastAt-a.lastAt);
       return <>
         <div className="rank">
           <span>Событий в выборке (макс. 100)</span><b>{events.length}</b>
@@ -160,6 +173,20 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
           <span>Экономические операции</span><b>{economyCount}</b>
         </div>
         {busiest && <p><small>Больше всего записей в этой выборке: {busiest.name} — {busiest.count}. Это число записанных событий, а не оценка качества игры или фактической активности вне приложения.</small></p>}
+        <h4>Динамика записанных событий за последние 2 часа</h4>
+        <p><small>Интервалы по 15 минут. Учитываются только события из текущей выборки последних 100 записей; пустой интервал не доказывает отсутствие действий команды.</small></p>
+        <div className="activity-timeline" role="img" aria-label="Количество записанных событий по 15-минутным интервалам за последние два часа">
+          {buckets.map((bucket:any,index:number)=><div className="activity-bucket" key={bucket.start} title={`${new Date(bucket.start).toLocaleTimeString()}–${new Date(bucket.end).toLocaleTimeString()}: ${bucket.count} событий`}>
+            <div className="activity-bar-wrap"><div className="activity-bar" style={{height:`${Math.max(bucket.count ? 8 : 2,(bucket.count/maxBucket)*100)}%`}} /></div>
+            <b>{bucket.count}</b><small>{new Date(bucket.start).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</small>
+          </div>)}
+        </div>
+        <h4>Последнее зарегистрированное событие по командам</h4>
+        {teamActivity.length===0 ? <p>В выборке нет событий, привязанных к командам.</p> : teamActivity.map((team:any)=><div className="rank" key={team.teamId}>
+          <span><b>{team.name}</b><br/><small>Последняя запись: {new Date(team.lastAt).toLocaleString()} · событий в выборке: {team.count}</small></span>
+          <b>{team.minutesSinceLast < 1 ? "менее минуты назад" : `${team.minutesSinceLast} мин. назад`}</b>
+        </div>)}
+        <p><small>«Нет зарегистрированных событий» означает только отсутствие записи в журнале. Это не показатель физического местонахождения, активности или бездействия команды.</small></p>
       </>;
     })()}
     {!activityLog ? <p>Загрузка журнала…</p> : activityLog.filter((event:any)=>activityTeamFilter==="all" || event.teamId===activityTeamFilter).length===0 ? <p>Записанных событий нет.</p> :
