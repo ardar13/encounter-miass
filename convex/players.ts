@@ -44,7 +44,7 @@ export const registerPlayer = mutation({
   },
   handler: async (ctx, args) => {
     const team = await requireTeam(ctx, args.teamToken);
-    const displayName = args.displayName.trim().replace(/\\s+/g, " ");
+    const displayName = args.displayName.trim().replace(/\s+/g, " ");
     if (displayName.length < 2 || displayName.length > 32) {
       throw new Error("Имя или позывной игрока: от 2 до 32 символов");
     }
