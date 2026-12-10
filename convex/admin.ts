@@ -17,6 +17,12 @@ async function requireAdmin(ctx: any, token: string) {
   }
 }
 
+async function getSingleGameConfig(ctx: any) {
+  const configs = await ctx.db.query("gameConfig").collect();
+  if (configs.length > 1) throw new Error("Игровая конфигурация не настроена однозначно");
+  return configs[0] ?? null;
+}
+
 export const login = mutation({
   args: { adminSecret: v.string() },
   handler: async (ctx, args) => {
@@ -55,7 +61,7 @@ export const overview = query({
     await requireAdmin(ctx, args.adminToken);
     const objects = await ctx.db.query("mapObjects").collect();
     const teams = await ctx.db.query("teams").collect();
-    const config = await ctx.db.query("gameConfig").first();
+    const config = await getSingleGameConfig(ctx);
     const detailed = await Promise.all(objects.map(async (object) => {
       const links = await ctx.db.query("objectLoot")
         .withIndex("by_object", (q) => q.eq("objectId", object._id)).collect();
@@ -174,7 +180,7 @@ export const setGameStatus = mutation({
   handler: async (ctx, args) => {
     await requireAdmin(ctx, args.adminToken);
     if (args.endsAt <= args.startsAt || args.inventoryLimit < 1 || args.inventoryLimit > 100) throw new Error("Проверьте даты и лимит инвентаря");
-    const current = await ctx.db.query("gameConfig").first();
+    const current = await getSingleGameConfig(ctx);
     const value = { title: args.title.trim(), status: args.status, startsAt: args.startsAt, endsAt: args.endsAt, inventoryLimit: args.inventoryLimit };
     if (current) {
       const allowed: Record<string, string[]> = {
@@ -531,7 +537,7 @@ export const createResource = mutation({
   },
   handler: async (ctx, args) => {
     await requireAdmin(ctx, args.adminToken);
-    const game = await ctx.db.query("gameConfig").first();
+    const game = await getSingleGameConfig(ctx);
     if (!game || game.status !== "setup") throw new Error("Создавать ресурсы можно только до старта игры");
     const code = args.code.trim().toUpperCase(), name = args.name.trim(), unit = args.unit.trim();
     if (!/^[A-Z0-9_-]{2,24}$/.test(code) || name.length < 2 || unit.length < 1) {
