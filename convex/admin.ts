@@ -681,3 +681,42 @@ export const setStoreItemActive = mutation({
   },
 });
 
+
+
+/** Organizer-only live dispatch feed. Returns only the latest voluntarily shared points. */
+export const liveDispatch = query({
+  args: { adminToken: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const config = await ctx.db.query("gameConfig").first();
+    const now = Date.now();
+    if (!config || config.status !== "live" || now < config.startsAt || now > config.endsAt) {
+      return { active: false, gameTitle: config?.title ?? null, players: [] };
+    }
+    const locations = await ctx.db.query("playerLocations").collect();
+    const players = await Promise.all(locations.map(async (location) => {
+      const [player, team] = await Promise.all([
+        ctx.db.get(location.playerId),
+        ctx.db.get(location.teamId),
+      ]);
+      if (!player?.active || !team?.active) return null;
+      return {
+        playerId: player._id,
+        playerName: player.displayName,
+        teamId: team._id,
+        teamName: team.name,
+        latitude: location.latitude,
+        longitude: location.longitude,
+        accuracy: location.accuracy,
+        measuredAt: location.measuredAt,
+        receivedAt: location.receivedAt,
+      };
+    }));
+    return {
+      active: true,
+      gameTitle: config.title,
+      players: players.filter((player): player is NonNullable<typeof player> => player !== null)
+        .sort((a, b) => a.teamName.localeCompare(b.teamName) || a.playerName.localeCompare(b.playerName)),
+    };
+  },
+});
