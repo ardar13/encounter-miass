@@ -54,7 +54,9 @@ export const myEconomy = query({
       .slice(0, 50)
       .map(({ _id, kind, resourceCode, amount, fromTeamId, toTeamId, reason, createdAt }) => ({
         id: _id, kind, resourceCode, amount,
-        direction: toTeamId === team._id ? "in" : "out",
+        direction: kind === "trade_reserve" ? "reserve" :
+          kind === "trade_release" ? "release" :
+          toTeamId === team._id ? "in" : "out",
         reason, createdAt,
       }));
     return { team: team.name, resources: resources.filter(Boolean), tradeableResources, bonusKeys: keys.filter(Boolean), ledger };
