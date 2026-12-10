@@ -187,6 +187,11 @@ describe("resource auctions",()=>{
       await ctx.db.patch(row._id,{endsAt:Date.now()-1});
     });
     await t.mutation(internal.economy.closeAuction,{auctionId:auction.auctionId});
+    await t.run(async(ctx)=>{
+      const game=await ctx.db.query("gameConfig").first();
+      if(!game) throw new Error("missing game");
+      await ctx.db.patch(game._id,{status:"finished"});
+    });
     const retry=await t.mutation(api.economy.placeAuctionBid,args);
     expect(retry).toMatchObject({ok:true,duplicate:true,bidId:first.bidId});
   });
