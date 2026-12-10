@@ -167,6 +167,27 @@ describe("resource auctions",()=>{
     expect(retry).toMatchObject({ok:true,duplicate:true,bidId:first.bidId});
   });
 
+
+  it("shows recent bid history and the current team's outbid notification state",async()=>{
+    const {t,sellerToken,bidderToken,otherToken}=await setup();
+    const auction=await create(t,sellerToken);
+    await t.mutation(api.economy.placeAuctionBid,{
+      teamToken:bidderToken,auctionId:auction.auctionId,amount:15,idempotencyKey:"auction-history-bid-001",
+    });
+    await t.mutation(api.economy.placeAuctionBid,{
+      teamToken:otherToken,auctionId:auction.auctionId,amount:20,idempotencyKey:"auction-history-bid-002",
+    });
+    const sellerView=await t.query(api.economy.listAuctions,{teamToken:sellerToken});
+    const bidderView=await t.query(api.economy.listAuctions,{teamToken:bidderToken});
+    const auctionForSeller=sellerView.find((row:any)=>row.id===auction.auctionId);
+    const auctionForBidder=bidderView.find((row:any)=>row.id===auction.auctionId);
+    expect(auctionForSeller?.recentBids).toHaveLength(2);
+    expect(auctionForSeller?.recentBids[0]).toMatchObject({bidderName:"Перебивающий",amount:20,status:"leading"});
+    expect(auctionForBidder?.myBids).toContainEqual(expect.objectContaining({amount:15,status:"outbid"}));
+    expect(auctionForBidder?.myLeadingBid).toBe(false);
+    expect(auctionForBidder?.highestBidderName).toBe("Перебивающий");
+  });
+
   it("does not allow an auction to outlive the game session",async()=>{
     const {t,sellerToken,sellerId}=await setup();
     await expect(t.mutation(api.economy.createAuction,{
