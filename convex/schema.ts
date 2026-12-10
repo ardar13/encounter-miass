@@ -36,6 +36,18 @@ export default defineSchema({
     revokedAt: v.optional(v.number()),
   }).index("by_token_hash", ["tokenHash"]).index("by_player", ["playerId"]),
 
+  // One latest point per player. This table is never exposed through public/team queries.
+  playerLocations: defineTable({
+    playerId: v.id("players"),
+    teamId: v.id("teams"),
+    latitude: v.number(),
+    longitude: v.number(),
+    accuracy: v.number(),
+    measuredAt: v.number(),
+    receivedAt: v.number(),
+    consentAt: v.number(),
+  }).index("by_player", ["playerId"]).index("by_team", ["teamId"]),
+
   mapObjects: defineTable({
     code: v.string(),
     fieldCodeHash: v.optional(v.string()),
