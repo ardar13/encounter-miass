@@ -127,6 +127,7 @@ describe("final settlement", () => {
     await t.mutation(api.admin.createSettlementRule, {
       adminSecret: ADMIN_SECRET, version: 1, primaryResourceCode: "CAPITAL",
     });
+    await setGameStatus(t, "finished");
     await expect(t.mutation(api.admin.runSettlement, {
       adminSecret: ADMIN_SECRET, rulesVersion: 1,
     })).rejects.toThrow("заблокированные правила");
