@@ -733,21 +733,44 @@ export const activityLog = query({
   args: { adminToken: v.string() },
   handler: async (ctx, args) => {
     await requireAdmin(ctx, args.adminToken);
-    const rows = await ctx.db.query("actionLog").withIndex("by_created").order("desc").take(100);
-    return await Promise.all(rows.map(async (row) => {
+    const [fieldRows, economyRows] = await Promise.all([
+      ctx.db.query("actionLog").withIndex("by_created").order("desc").take(100),
+      ctx.db.query("economyLedger").withIndex("by_created").order("desc").take(100),
+    ]);
+    const fieldEvents = await Promise.all(fieldRows.map(async (row) => {
       const [team, object] = await Promise.all([
         row.teamId ? ctx.db.get(row.teamId) : null,
         row.objectId ? ctx.db.get(row.objectId) : null,
       ]);
       return {
-        id: row._id,
-        action: row.action,
-        detail: row.detail,
-        createdAt: row.createdAt,
-        teamId: row.teamId ?? null,
-        teamName: team?.name ?? null,
-        objectCode: object?.code ?? null,
+        id: `field:${row._id}`, action: row.action, detail: row.detail,
+        createdAt: row.createdAt, teamId: row.teamId ?? null,
+        teamName: team?.name ?? null, objectCode: object?.code ?? null,
+        eventType: "field" as const,
       };
     }));
+    const economyEvents = await Promise.all(economyRows.map(async (row) => {
+      const [fromTeam, toTeam] = await Promise.all([
+        row.fromTeamId ? ctx.db.get(row.fromTeamId) : null,
+        row.toTeamId ? ctx.db.get(row.toTeamId) : null,
+      ]);
+      const team = fromTeam ?? toTeam;
+      const direction = fromTeam && toTeam
+        ? `${fromTeam.name} → ${toTeam.name}`
+        : team?.name ?? row.actor;
+      return {
+        id: `economy:${row._id}`,
+        action: `economy:${row.kind}`,
+        detail: `${direction}: ${row.amount} ${row.resourceCode}. ${row.reason}`,
+        createdAt: row.createdAt,
+        teamId: team?._id ?? null,
+        teamName: team?.name ?? null,
+        objectCode: null,
+        eventType: "economy" as const,
+      };
+    }));
+    return [...fieldEvents, ...economyEvents]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 100);
   },
 });
