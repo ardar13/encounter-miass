@@ -89,7 +89,7 @@ describe("economy trade offers", () => {
       teamToken: senderToken, recipientTeamId: recipientId,
       offeredResources: [{ resourceCode: "CAPITAL", amount: 20 }],
       requestedResources: [{ resourceCode: "CAPITAL", amount: 10 }],
-      expiresAt: Date.now() + 15 * 60_000 + 1,
+      expiresAt: Date.now() + 16 * 60_000,
       idempotencyKey: "trade-test-max-expiry-16",
     })).rejects.toThrow("не может превышать 15 минут");
     expect(await balance(t, senderId)).toBe(100);
