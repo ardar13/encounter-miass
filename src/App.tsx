@@ -141,7 +141,7 @@ export default function App() {
           <label>Запрашиваю ресурс<select value={economy?.tradeableResources?.some((r:any)=>r.code===requestResource)?requestResource:(economy?.tradeableResources?.[0]?.code??"")} onChange={e=>setRequestResource(e.target.value)}>{economy?.tradeableResources?.map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
           <label>Количество<input type="number" min="1" step="1" value={requestAmount} onChange={e=>setRequestAmount(e.target.value)}/></label>
         </div>
-        <button className="primary" disabled={!recipientTeamId||!Number.isSafeInteger(Number(offerAmount))||Number(offerAmount)<=0||!Number.isSafeInteger(Number(requestAmount))||Number(requestAmount)<=0} onClick={doCreateTrade}>Отправить предложение на 15 минут</button>
+        <button className="primary" disabled={!recipientTeamId||!(economy?.tradeableResources?.length)||!Number.isSafeInteger(Number(offerAmount))||Number(offerAmount)<=0||!Number.isSafeInteger(Number(requestAmount))||Number(requestAmount)<=0} onClick={doCreateTrade}>{economy?.tradeableResources?.length?"Отправить предложение на 15 минут":"Нет доступных для торговли ресурсов"}</button>
         <h3>Входящие предложения</h3>
         {tradeOffers?.incoming?.length?tradeOffers.incoming.map((offer:any)=><div className="rank" key={offer._id}>
           <span>От команды · {offer.offeredResources.map((x:any)=>x.amount+" "+x.resourceCode).join(", ")} за {offer.requestedResources.map((x:any)=>x.amount+" "+x.resourceCode).join(", ")}<br/><small>До {new Date(offer.expiresAt).toLocaleTimeString()}</small></span>
