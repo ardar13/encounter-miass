@@ -144,4 +144,43 @@ describe("organizer sessions", () => {
     }
   });
 
+
+  it("hides stale points and clears all shared coordinates when the organizer finishes the game", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      const login = await t.mutation(api.admin.login, { adminSecret: secret });
+      await t.run(async (ctx) => {
+        const teamId = await ctx.db.insert("teams", {
+          name: "GPS", score: 0, active: true, createdAt: Date.now(), sessionToken: "team-gps",
+        });
+        const playerId = await ctx.db.insert("players", {
+          teamId, displayName: "Старый сигнал", normalizedName: "старый сигнал",
+          createdAt: Date.now(), active: true,
+        });
+        await ctx.db.insert("gameConfig", {
+          title: "Тест GPS", status: "live", startsAt: Date.now() - 60_000,
+          endsAt: Date.now() + 60_000, inventoryLimit: 10,
+        });
+        await ctx.db.insert("playerLocations", {
+          playerId, teamId, latitude: 55, longitude: 60, accuracy: 10,
+          measuredAt: Date.now() - 11 * 60_000, receivedAt: Date.now() - 11 * 60_000,
+          consentAt: Date.now() - 11 * 60_000,
+        });
+      });
+      const dispatch = await t.query(api.admin.liveDispatch, { adminToken: login.token });
+      expect(dispatch.active).toBe(true);
+      expect(dispatch.players).toHaveLength(0);
+      await t.mutation(api.admin.setGameStatus, {
+        adminToken: login.token, title: "Тест GPS", status: "finished",
+        startsAt: Date.now() - 60_000, endsAt: Date.now() + 60_000, inventoryLimit: 10,
+      });
+      expect(await t.run(async (ctx) => ctx.db.query("playerLocations").collect())).toHaveLength(0);
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
 });
