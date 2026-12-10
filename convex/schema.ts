@@ -164,7 +164,7 @@ export default defineSchema({
       v.literal("cancelled"), v.literal("expired")),
     expiresAt: v.number(), idempotencyKey: v.string(), createdAt: v.number(),
     completedAt: v.optional(v.number()),
-  }).index("by_recipient_status", ["toTeamId", "status"]).index("by_sender", ["fromTeamId"])
+  }).index("by_recipient_status", ["toTeamId", "status"]).index("by_status", ["status"]).index("by_sender", ["fromTeamId"])
     .index("by_idempotency", ["idempotencyKey"]),
 
   tradeEscrow: defineTable({
