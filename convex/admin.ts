@@ -356,6 +356,7 @@ export const settlementOverview = query({
     return {
       game: games.length === 1 ? { id: games[0]._id, title: games[0].title, status: games[0].status } : null,
       gameCount: games.length,
+      teams: (await ctx.db.query("teams").collect()).map(({ _id, name, active }) => ({ id: _id, name, active })),
       resources,
       specialResources,
       bankRates: bankRates.sort((a, b) => b.version - a.version),
