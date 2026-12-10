@@ -173,9 +173,13 @@ export const createTradeOffer = mutation({
       .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
     if (ledgerCollision) throw new Error("Ключ идемпотентности уже использован для другой операции");
     if (duplicate) {
-      if (duplicate.fromTeamId !== sender._id) throw new Error("Ключ идемпотентности уже использован другой командой");
-      // A key identifies the original operation. Return its outcome even if a retry
-      // arrives with stale UI metadata; never create a second reservation.
+      const sameLines = (stored: TradeLine[], incoming: TradeLine[]) =>
+        stored.length === incoming.length && stored.every((line, index) =>
+          line.resourceCode === incoming[index].resourceCode && line.amount === incoming[index].amount);
+      const same = duplicate.fromTeamId === sender._id && duplicate.toTeamId === args.recipientTeamId &&
+        sameLines(duplicate.offeredResources, offered) && sameLines(duplicate.requestedResources, requested);
+      if (!same) throw new Error("Ключ идемпотентности уже использован для другой сделки");
+      // Expiry is mutable metadata; a retry of the same payload returns its original outcome.
       return { ok: true, duplicate: true, offerId: duplicate._id, status: duplicate.status };
     }
     if (sender._id === args.recipientTeamId) throw new Error("Нельзя предложить сделку своей команде");
