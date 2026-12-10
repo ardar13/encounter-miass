@@ -433,6 +433,9 @@ export const grantResource = internalMutation({
     }
     const duplicate = await ctx.db.query("economyLedger")
       .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    const tradeCollision = await ctx.db.query("tradeOffers")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    if (tradeCollision) throw new Error("Ключ идемпотентности уже использован для другой операции");
     if (duplicate) {
       if (duplicate.kind !== "reward" || duplicate.resourceCode !== resourceCode ||
           duplicate.amount !== args.amount || duplicate.toTeamId !== args.teamId ||
