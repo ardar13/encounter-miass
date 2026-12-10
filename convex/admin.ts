@@ -411,7 +411,7 @@ export const createBankRate = mutation({
     }
     const activeRates = (await ctx.db.query("bankRates").collect()).filter((rate) => rate.active);
     if (activeRates.some((rate) => rate.fromResource === fromCode && rate.toResource === toCode &&
-        (rate.effectiveTo === undefined || rate.effectiveTo > Date.now()))) {
+        (rate.effectiveTo === undefined || rate.effectiveTo > args.effectiveFrom))) {
       throw new Error("Для этой пары уже есть активный курс; сначала завершите его отдельной операцией");
     }
     const now = Date.now();
