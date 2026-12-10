@@ -404,7 +404,8 @@ export const createBankRate = mutation({
       throw new Error("Банк первой версии допускает только основной ресурс → специальный ресурс");
     }
     const activeRates = (await ctx.db.query("bankRates").collect()).filter((rate) => rate.active);
-    if (activeRates.some((rate) => rate.fromResource === fromCode && rate.toResource === toCode)) {
+    if (activeRates.some((rate) => rate.fromResource === fromCode && rate.toResource === toCode &&
+        (rate.effectiveTo === undefined || rate.effectiveTo > Date.now()))) {
       throw new Error("Для этой пары уже есть активный курс; сначала завершите его отдельной операцией");
     }
     const now = Date.now();
@@ -433,7 +434,8 @@ export const closeBankRate = mutation({
       .withIndex("by_version", (q) => q.eq("version", args.version)).unique();
     if (!rate || !rate.active) throw new Error("Активный курс не найден");
     if (args.effectiveTo <= rate.effectiveFrom) throw new Error("Дата завершения должна быть позже начала курса");
-    await ctx.db.patch(rate._id, { active: false, effectiveTo: args.effectiveTo });
+    // Keep the version active in storage; effectiveTo controls the exact cutoff without rewriting history.
+    await ctx.db.patch(rate._id, { effectiveTo: args.effectiveTo });
     await ctx.db.insert("actionLog", {
       action: "bank_rate_closed",
       detail: `Курс банка v${args.version} закрыт с ${new Date(args.effectiveTo).toISOString()}`,
