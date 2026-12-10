@@ -44,7 +44,7 @@ export default function App() {
   const inventory = useQuery(api.game.myInventory, token ? { teamToken: token } : "skip") as any[] | undefined;
   const register = useMutation(api.game.registerTeam);
   const registerPlayer = useMutation(api.players.registerPlayer);
-  const revokePlayerSession = useMutation(api.players.revokeMySession);
+  const revokePlayerSession = useMutation(api.players.revokeMySession);\n  const sharePlayerLocation = useMutation(api.players.shareMyLocation);\n  const stopPlayerLocation = useMutation(api.players.stopSharingLocation);\n  const playerLocationStatus = useQuery(api.players.myLocationStatus, playerToken ? { playerToken } : "skip") as any;
   const playerProfile = useQuery(api.players.myProfile, playerToken ? { playerToken } : "skip") as any;
   const claim = useMutation(api.game.claimObject);
   const submit = useMutation(api.game.submitEvidence);
@@ -120,6 +120,38 @@ export default function App() {
       setPlayerName(result.displayName);
       setNewPlayerName("");
       setNotice(result.duplicate ? "Личный профиль подтверждён повторно." : "Личный профиль создан и привязан к команде.");
+    } catch (e) { setNotice(errorText(e)); }
+  }
+
+  async function doShareLocation() {
+    if (!playerToken) return;
+    if (!navigator.geolocation) { setNotice("Этот браузер не поддерживает геолокацию."); return; }
+    setNotice("Ожидаю разрешение и координаты GPS…");
+    navigator.geolocation.getCurrentPosition(async (position) => {
+      try {
+        await sharePlayerLocation({
+          playerToken,
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+          measuredAt: position.timestamp,
+        });
+        setNotice("Одна текущая геопозиция передана организатору. Фоновое отслеживание не включено.");
+      } catch (e) { setNotice(errorText(e)); }
+    }, (error) => {
+      const messages: Record<number,string> = {
+        1: "Доступ к геолокации запрещён. Разрешите его в настройках браузера.",
+        2: "Не удалось определить местоположение устройства.",
+        3: "Истекло время ожидания GPS. Попробуйте ещё раз.",
+      };
+      setNotice(messages[error.code] || "Ошибка получения геопозиции.");
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  }
+  async function doStopLocation() {
+    if (!playerToken) return;
+    try {
+      await stopPlayerLocation({ playerToken });
+      setNotice("Передача остановлена, сохранённая текущая координата удалена.");
     } catch (e) { setNotice(errorText(e)); }
   }
 
@@ -336,7 +368,7 @@ export default function App() {
       </section>}
       {tab==="dossier"&&<section className="panel content"><div className="eyebrow">СЛЕДСТВЕННОЕ ДОСЬЕ</div><h2>Кто провернул махинацию?</h2><p>Изложите версию расследования. К отправке будут приложены ваши найденные улики.</p><textarea value={claimText} onChange={e=>setClaimText(e.target.value)} placeholder="Организатор, подставной покупатель, движение денег, законный наследник…" rows={7}/><button className="primary" disabled={claimText.trim().length<10} onClick={doSubmit}>Отправить версию</button></section>}
       {tab==="ranking"&&<section className="panel content"><div className="eyebrow">СТАТИСТИКА ЗАХВАТОВ · НЕ ФИНАЛЬНЫЙ РЕЙТИНГ</div><h2>Команды по очкам захватов</h2>{ranking?.map((t,i)=><div className="rank" key={t._id}><b>{String(i+1).padStart(2,"0")}</b><span>{t.name}</span><strong>{t.capturePoints} стат. очков</strong></div>)}</section>}
-      {tab==="team"&&<section className="panel content"><div className="eyebrow">УЧАСТИЕ / КОМАНДА И ИГРОКИ</div><h2>{teamName}</h2><p>Ключ команды хранится только на этом устройстве. Не очищайте данные браузера, пока идёт игра.</p><div className="rank"><span><b>Личный профиль</b><br/><small>{playerProfile?.displayName || playerName || (playerToken ? "Проверка сессии…" : "Не зарегистрирован")}</small></span><strong>{playerProfile ? "Активен" : playerToken ? "Проверка" : "Нет профиля"}</strong></div>{!playerToken ? <><p>Каждый участник регистрирует собственный профиль на своём устройстве. Командный ключ используется только для первичной привязки.</p><label>Имя или позывной игрока<input value={newPlayerName} onChange={e=>setNewPlayerName(e.target.value)} maxLength={32} placeholder="Например, Штурман"/></label><button className="primary" disabled={newPlayerName.trim().length<2} onClick={doRegisterPlayer}>Создать личный профиль</button></> : <><p>Профиль привязан к команде. Личный ключ хранится на этом устройстве отдельно от командного.</p><button onClick={logoutPlayer}>Выйти из личного профиля на этом устройстве</button></>}<div className="divider"/><button className="primary" onClick={logout}>Выйти из команды на этом устройстве</button></section>}
+      {tab==="team"&&<section className="panel content"><div className="eyebrow">УЧАСТИЕ / КОМАНДА И ИГРОКИ</div><h2>{teamName}</h2><p>Ключ команды хранится только на этом устройстве. Не очищайте данные браузера, пока идёт игра.</p><div className="rank"><span><b>Личный профиль</b><br/><small>{playerProfile?.displayName || playerName || (playerToken ? "Проверка сессии…" : "Не зарегистрирован")}</small></span><strong>{playerProfile ? "Активен" : playerToken ? "Проверка" : "Нет профиля"}</strong></div>{!playerToken ? <><p>Каждый участник регистрирует собственный профиль на своём устройстве. Командный ключ используется только для первичной привязки.</p><label>Имя или позывной игрока<input value={newPlayerName} onChange={e=>setNewPlayerName(e.target.value)} maxLength={32} placeholder="Например, Штурман"/></label><button className="primary" disabled={newPlayerName.trim().length<2} onClick={doRegisterPlayer}>Создать личный профиль</button></> : <><p>Профиль привязан к команде. Личный ключ хранится на этом устройстве отдельно от командного.</p><p><b>Геопозиция:</b> {playerLocationStatus?.sharing ? "последняя точка передана" : "не передаётся"}</p><p><small>По нажатию будет отправлена только одна текущая координата с точностью GPS. Постоянного отслеживания и истории перемещений пока нет. Передача возможна только во время активной игры.</small></p><button className="primary" onClick={doShareLocation}>Передать мою текущую геопозицию</button>{playerLocationStatus?.sharing && <button onClick={doStopLocation}>Остановить передачу и удалить координату</button>}<button onClick={logoutPlayer}>Выйти из личного профиля на этом устройстве</button></>}<div className="divider"/><button className="primary" onClick={logout}>Выйти из команды на этом устройстве</button></section>}
       {tab==="admin"&&<AdminPanel onNotice={setNotice}/>}
     </>}
     {notice&&<div className="notice" role="status" aria-live="polite" style={noticeKind === "duplicate" ? { background:"#3b171b", border:"2px solid #e0525b", color:"#ffb8bd", padding:"18px 20px", borderRadius:"12px", fontWeight:700, whiteSpace:"pre-line", boxShadow:"0 0 0 1px rgba(224,82,91,.18)" } : undefined}>{notice}</div>}<footer>ENCOUNTER / BUILD 0.3.0 <span>ДАННЫЕ КАРТЫ И РЕЙТИНГА С СЕРВЕРА</span></footer>
