@@ -522,13 +522,13 @@ describe("economy trade offers", () => {
 
 describe("capture statistics are separate from final economy", () => {
   it("exposes legacy capture points as capturePoints, not as a final score", async () => {
-    const { t, senderId, recipientId } = await setup();
+    const { t, senderToken, senderId, recipientId } = await setup();
     await t.run(async (ctx) => {
       await ctx.db.patch(senderId, { score: 17 });
       await ctx.db.patch(recipientId, { score: 9 });
     });
 
-    const rows = await t.query(api.game.captureStats, {});
+    const rows = await t.query(api.game.captureStats, { teamToken: senderToken });
     expect(rows).toEqual([
       { _id: senderId, name: "Отправитель", capturePoints: 17 },
       { _id: recipientId, name: "Получатель", capturePoints: 9 },
