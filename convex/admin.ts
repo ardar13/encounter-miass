@@ -341,9 +341,12 @@ export const settlementOverview = query({
   handler: async (ctx, args) => {
     requireAdmin(args.adminSecret);
     const games = await ctx.db.query("gameConfig").collect();
-    const resources = (await ctx.db.query("resourceTypes").collect())
-      .filter((resource) => resource.active && resource.role === "primary")
+    const allResources = await ctx.db.query("resourceTypes").collect();
+    const resources = allResources.filter((resource) => resource.active && resource.role === "primary")
       .map((resource) => ({ code: resource.code, name: resource.name }));
+    const specialResources = allResources.filter((resource) => resource.active && resource.role === "special")
+      .map((resource) => ({ code: resource.code, name: resource.name }));
+    const bankRates = await ctx.db.query("bankRates").collect();
     const rules = await ctx.db.query("settlementRules").collect();
     const results = await ctx.db.query("settlementResults").collect();
     const gameId = games.length === 1 ? games[0]._id : null;
@@ -354,6 +357,8 @@ export const settlementOverview = query({
       game: games.length === 1 ? { id: games[0]._id, title: games[0].title, status: games[0].status } : null,
       gameCount: games.length,
       resources,
+      specialResources,
+      bankRates: bankRates.sort((a, b) => b.version - a.version),
       rules: rules.sort((a, b) => b.version - a.version),
       results: (await Promise.all(gameResults.map(async (result) => ({
         teamId: result.teamId,
