@@ -56,6 +56,19 @@ describe("public game data access", () => {
     expect(await t.query(api.game.captureStats, { teamToken: token })).toEqual([]);
   });
 
+  it("hides map and ranking when multiple game configurations exist", async () => {
+    const { t, token } = await setup();
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      await ctx.db.insert("gameConfig", {
+        title: "Дублирующая игра", status: "live",
+        startsAt: now - 60_000, endsAt: now + 60_000, inventoryLimit: 12,
+      });
+    });
+    expect(await t.query(api.game.listMapObjects, { teamToken: token })).toEqual([]);
+    expect(await t.query(api.game.captureStats, { teamToken: token })).toEqual([]);
+  });
+
   it("hides map and capture ranking after the configured game end", async () => {
     const { t, token } = await setup({
       startsAt: Date.now() - 120_000, endsAt: Date.now() - 60_000,
