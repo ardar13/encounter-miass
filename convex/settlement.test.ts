@@ -97,6 +97,45 @@ describe("admin economy setup", () => {
   });
 });
 
+describe("admin bank rate management", () => {
+  beforeEach(() => { process.env.ADMIN_SECRET = ADMIN_SECRET; });
+
+  it("creates an immutable versioned one-way rate and schedules its cutoff", async () => {
+    const { t } = await setup();
+    const effectiveFrom = Date.now() + 60_000;
+    const created = await t.mutation(api.admin.createBankRate, {
+      adminSecret: ADMIN_SECRET, version: 1, fromResource: "CAPITAL", toResource: "INFLUENCE",
+      rateNumerator: 3, rateDenominator: 2, effectiveFrom,
+    });
+    expect(created.ok).toBe(true);
+    await expect(t.mutation(api.admin.createBankRate, {
+      adminSecret: ADMIN_SECRET, version: 2, fromResource: "CAPITAL", toResource: "INFLUENCE",
+      rateNumerator: 2, rateDenominator: 1, effectiveFrom,
+    })).rejects.toThrow("уже есть активный курс");
+    const closeAt = Date.now() + 120_000;
+    await t.mutation(api.admin.closeBankRate, {
+      adminSecret: ADMIN_SECRET, version: 1, effectiveTo: closeAt,
+    });
+    const rate = await t.run(async (ctx) => ctx.db.query("bankRates")
+      .withIndex("by_version", (q) => q.eq("version", 1)).unique());
+    expect(rate).toMatchObject({ active: true, effectiveFrom, effectiveTo: closeAt, feeBasisPoints: 0 });
+  });
+
+  it("rejects a bank rate if multiple active primary resources exist", async () => {
+    const { t } = await setup();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("resourceTypes", {
+        code: "CAPITAL2", name: "Второй капитал", unit: "ед.", role: "primary",
+        transferable: true, bankable: true, convertible: true, active: true,
+      });
+    });
+    await expect(t.mutation(api.admin.createBankRate, {
+      adminSecret: ADMIN_SECRET, version: 1, fromResource: "CAPITAL", toResource: "INFLUENCE",
+      rateNumerator: 1, rateDenominator: 1, effectiveFrom: Date.now() + 60_000,
+    })).rejects.toThrow("ровно один активный основной ресурс");
+  });
+});
+
 describe("final settlement", () => {
   beforeEach(() => {
     process.env.ADMIN_SECRET = ADMIN_SECRET;
