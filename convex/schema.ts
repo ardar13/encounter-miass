@@ -103,7 +103,8 @@ export default defineSchema({
   economyLedger: defineTable({
     kind: v.union(v.literal("reward"), v.literal("transfer"), v.literal("bank_deposit"),
       v.literal("bank_withdraw"), v.literal("exchange"), v.literal("purchase"),
-      v.literal("sale"), v.literal("final_conversion"), v.literal("admin_adjustment")),
+      v.literal("sale"), v.literal("final_conversion"), v.literal("admin_adjustment"),
+      v.literal("trade_reserve"), v.literal("trade_release")),
     resourceCode: v.string(), amount: v.number(),
     fromTeamId: v.optional(v.id("teams")), toTeamId: v.optional(v.id("teams")),
     actor: v.string(), reason: v.string(), idempotencyKey: v.string(),
