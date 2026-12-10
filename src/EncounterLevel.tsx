@@ -34,7 +34,7 @@ export default function EncounterLevel() {
       </section>
 
       <div className="encounter-level-app">
-        <App />
+        <App encounterMode />
       </div>
     </main>
   );
