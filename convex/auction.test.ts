@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import { convexTest } from "convex-test";
+import { api, internal } from "./_generated/api";
+import schema from "./schema";
+
+const modules = import.meta.glob("./**/*.ts");
+
+async function tokenHash(token:string) {
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest),(b)=>b.toString(16).padStart(2,"0")).join("");
+}
+
+async function setup() {
+  const t=convexTest(schema,modules), now=Date.now();
+  const sellerToken="auction-seller-token-00000001";
+  const bidderToken="auction-bidder-token-00000002";
+  const otherToken="auction-other-token-000000003";
+  const ids=await t.run(async(ctx)=>{
+    const sellerId=await ctx.db.insert("teams",{name:"Продавец",sessionToken:await tokenHash(sellerToken),score:0,createdAt:now,active:true});
+    const bidderId=await ctx.db.insert("teams",{name:"Покупатель",sessionToken:await tokenHash(bidderToken),score:0,createdAt:now,active:true});
+    const otherId=await ctx.db.insert("teams",{name:"Перебивающий",sessionToken:await tokenHash(otherToken),score:0,createdAt:now,active:true});
+    for(const [code,name] of [["CAPITAL","Капитал"],["INFLUENCE","Влияние"]] as const)
+      await ctx.db.insert("resourceTypes",{code,name,unit:"ед.",role:code==="CAPITAL"?"primary":"special",transferable:true,bankable:code==="CAPITAL",convertible:false,active:true});
+    await ctx.db.insert("teamBalances",{teamId:sellerId,resourceCode:"CAPITAL",amount:100,updatedAt:now});
+    await ctx.db.insert("teamBalances",{teamId:bidderId,resourceCode:"CAPITAL",amount:100,updatedAt:now});
+    await ctx.db.insert("teamBalances",{teamId:otherId,resourceCode:"CAPITAL",amount:100,updatedAt:now});
+    await ctx.db.insert("gameConfig",{title:"Тест",status:"live",startsAt:now-1000,endsAt:now+60*60_000,inventoryLimit:12});
+    return {sellerId,bidderId,otherId};
+  });
+  return {t,sellerToken,bidderToken,otherToken,...ids};
+}
+
+async function amount(t:any,teamId:any,code="CAPITAL") {
+  return t.run(async(ctx)=>{
+    const row=await ctx.db.query("teamBalances").withIndex("by_team_resource",(q)=>q.eq("teamId",teamId).eq("resourceCode",code)).unique();
+    return row?.amount??0;
+  });
+}
+
+async function create(t:any,sellerToken:string) {
+  return t.mutation(api.economy.createAuction,{
+    teamToken:sellerToken,lotResourceCode:"CAPITAL",lotAmount:20,
+    bidResourceCode:"CAPITAL",startingBid:10,minIncrement:5,
+    endsAt:Date.now()+60_000,idempotencyKey:"auction-create-idempotent-001",
+  });
+}
+
+describe("resource auctions",()=>{
+  it("reserves lot, accepts bid and settles transfer exactly once",async()=>{
+    const {t,sellerToken,bidderToken,sellerId,bidderId}=await setup();
+    const auction=await create(t,sellerToken);
+    expect(await amount(t,sellerId)).toBe(80);
+    const bid=await t.mutation(api.economy.placeAuctionBid,{
+      teamToken:bidderToken,auctionId:auction.auctionId,amount:15,idempotencyKey:"auction-bid-first-001",
+    });
+    expect(await amount(t,bidderId)).toBe(85);
+    await t.run(async(ctx)=>{
+      const row=await ctx.db.get(auction.auctionId);
+      if(!row) throw new Error("missing auction");
+      await ctx.db.patch(row._id,{endsAt:Date.now()-1});
+    });
+    const closed=await t.mutation(internal.economy.closeAuction,{auctionId:auction.auctionId});
+    expect(closed.status).toBe("sold");
+    expect(await amount(t,sellerId)).toBe(95);
+    expect(await amount(t,bidderId)).toBe(105);
+    const retry=await t.mutation(internal.economy.closeAuction,{auctionId:auction.auctionId});
+    expect(retry.duplicate).toBe(true);
+    expect(await amount(t,sellerId)).toBe(95);
+    expect(await amount(t,bidderId)).toBe(105);
+    const state=await t.run(async(ctx)=>({
+      auction:await ctx.db.get(auction.auctionId),
+      bid:await ctx.db.get(bid.bidId),
+    }));
+    expect(state.auction?.status).toBe("sold");
+    expect(state.bid?.status).toBe("won");
+  });
+
+  it("refunds an outbid participant and pays only the winning bid",async()=>{
+    const {t,sellerToken,bidderToken,otherToken,sellerId,bidderId,otherId}=await setup();
+    const auction=await create(t,sellerToken);
+    await t.mutation(api.economy.placeAuctionBid,{teamToken:bidderToken,auctionId:auction.auctionId,amount:15,idempotencyKey:"auction-bid-outbid-001"});
+    await t.mutation(api.economy.placeAuctionBid,{teamToken:otherToken,auctionId:auction.auctionId,amount:20,idempotencyKey:"auction-bid-outbid-002"});
+    expect(await amount(t,bidderId)).toBe(100);
+    expect(await amount(t,otherId)).toBe(80);
+    await t.run(async(ctx)=>{
+      const row=await ctx.db.get(auction.auctionId);
+      if(!row) throw new Error("missing auction");
+      await ctx.db.patch(row._id,{endsAt:Date.now()-1});
+    });
+    await t.mutation(internal.economy.closeAuction,{auctionId:auction.auctionId});
+    expect(await amount(t,sellerId)).toBe(100);
+    expect(await amount(t,otherId)).toBe(100);
+    const bids=await t.run(async(ctx)=>ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction.auctionId)).collect());
+    expect(bids.map((x)=>x.status).sort()).toEqual(["outbid","won"]);
+  });
+
+  it("returns the reserved lot when no one bids",async()=>{
+    const {t,sellerToken,sellerId}=await setup();
+    const auction=await create(t,sellerToken);
+    expect(await amount(t,sellerId)).toBe(80);
+    await t.run(async(ctx)=>{
+      const row=await ctx.db.get(auction.auctionId);
+      if(!row) throw new Error("missing auction");
+      await ctx.db.patch(row._id,{endsAt:Date.now()-1});
+    });
+    const result=await t.mutation(internal.economy.closeAuction,{auctionId:auction.auctionId});
+    expect(result.status).toBe("no_bids");
+    expect(await amount(t,sellerId)).toBe(100);
+  });
+
+  it("rejects self-bids, underbids and bids without sufficient funds",async()=>{
+    const {t,sellerToken,bidderToken,sellerId,bidderId}=await setup();
+    const auction=await create(t,sellerToken);
+    await expect(t.mutation(api.economy.placeAuctionBid,{
+      teamToken:sellerToken,auctionId:auction.auctionId,amount:10,idempotencyKey:"auction-self-bid-001",
+    })).rejects.toThrow("собственный лот");
+    await expect(t.mutation(api.economy.placeAuctionBid,{
+      teamToken:bidderToken,auctionId:auction.auctionId,amount:9,idempotencyKey:"auction-underbid-001",
+    })).rejects.toThrow("Минимальная следующая ставка");
+    await expect(t.mutation(api.economy.placeAuctionBid,{
+      teamToken:bidderToken,auctionId:auction.auctionId,amount:101,idempotencyKey:"auction-no-funds-001",
+    })).rejects.toThrow("Недостаточно средств");
+    expect(await amount(t,sellerId)).toBe(80);
+    expect(await amount(t,bidderId)).toBe(100);
+  });
+
+  it("does not create duplicate listings for an identical retry",async()=>{
+    const {t,sellerToken,sellerId}=await setup();
+    const first=await create(t,sellerToken);
+    const retry=await create(t,sellerToken);
+    expect(retry.duplicate).toBe(true);
+    expect(retry.auctionId).toBe(first.auctionId);
+    expect(await amount(t,sellerId)).toBe(80);
+    const auctions=await t.run(async(ctx)=>ctx.db.query("auctions").collect());
+    expect(auctions).toHaveLength(1);
+  });
+});
