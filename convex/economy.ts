@@ -808,8 +808,8 @@ export const createAuction = mutation({
     positiveInteger(args.minIncrement,"Минимальный шаг");
     const now=Date.now(), key=args.idempotencyKey.trim();
     if(key.length<8||key.length>120) throw new Error("Некорректный ключ аукциона");
-    if(!Number.isSafeInteger(args.endsAt)||args.endsAt<=now+30_000||args.endsAt>now+24*60*60_000)
-      throw new Error("Аукцион должен завершаться не ранее чем через 30 секунд и не позднее чем через 24 часа");
+    if(!Number.isSafeInteger(args.endsAt)||args.endsAt<=now+30_000||args.endsAt>now+24*60*60_000||args.endsAt>game.endsAt)
+      throw new Error("Аукцион должен завершаться не ранее чем через 30 секунд, не позднее чем через 24 часа и до окончания игры");
     const prior=await ctx.db.query("auctions").withIndex("by_idempotency",(q)=>q.eq("idempotencyKey",key)).unique();
     if(prior){
       const same=prior.sellerTeamId===seller._id&&prior.lotResourceCode===lotCode&&prior.lotAmount===args.lotAmount&&
