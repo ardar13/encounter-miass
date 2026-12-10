@@ -233,7 +233,7 @@ export default function App() {
           idempotencyKey:crypto.randomUUID(),
         };
         // Keep the exact request identity and end time if the response is lost.
-        writeStoredValue("encounter_pending_auction",JSON.stringify(pending));
+        if (!writeStoredValue("encounter_pending_auction",JSON.stringify(pending))) throw new Error("Не удалось сохранить запрос аукциона на устройстве. Проверьте настройки хранения данных браузера.");
         setPendingAuctionRequest(pending);
       }
       await createAuction({teamToken:token,...pending});
