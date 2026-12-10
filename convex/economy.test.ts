@@ -52,7 +52,7 @@ async function balance(t: any, teamId: any) {
 
 describe("economy trade offers", () => {
   it("blocks resource operations when the game is not live", async () => {
-    const { t, senderToken, recipientId } = await setup();
+    const { t, senderToken, recipientId, senderId } = await setup();
     await t.run(async (ctx) => {
       const game = await ctx.db.query("gameConfig").first();
       if (!game) throw new Error("missing game");
@@ -68,7 +68,7 @@ describe("economy trade offers", () => {
       requestedResources: [{ resourceCode: "CAPITAL", amount: 5 }],
       expiresAt: Date.now() + 60_000, idempotencyKey: "trade-after-game-01",
     })).rejects.toThrow("только во время игры");
-    expect(await balance(t, (await setup()).senderId)).toBe(100);
+    expect(await balance(t, senderId)).toBe(100);
   });
 
 
