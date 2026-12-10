@@ -270,7 +270,7 @@ describe("resource auctions",()=>{
     });
     await expect(t.mutation(api.economy.adminCancelAuction,{
       adminToken:"invalid-admin-token-00000000000000000000000000000000",auctionId:auction.auctionId,
-    })).rejects.toThrow("Административная сессия недействительна");
+    })).rejects.toThrow("Административная сессия истекла или отозвана");
     const result=await t.mutation(api.economy.adminCancelAuction,{
       adminToken,auctionId:auction.auctionId,
     });
