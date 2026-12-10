@@ -93,6 +93,8 @@ export default defineSchema({
   // Economy foundation: balances are changed only together with an immutable ledger entry.
   resourceTypes: defineTable({
     code: v.string(), name: v.string(), unit: v.string(),
+    // Explicit economic role. Optional during migration; settlement must reject missing role.
+    role: v.optional(v.union(v.literal("primary"), v.literal("special"))),
     transferable: v.boolean(), bankable: v.boolean(), convertible: v.boolean(), active: v.boolean(),
   }).index("by_code", ["code"]),
 
@@ -166,14 +168,23 @@ export default defineSchema({
 
   settlementRules: defineTable({
     version: v.number(), status: v.union(v.literal("draft"), v.literal("active"), v.literal("locked")),
+    // Explicitly selects the one resource that defines the final score.
+    // Optional for compatibility with any pre-existing draft rules; lock must reject missing values.
+    primaryResourceCode: v.optional(v.string()),
     resourceValues: v.array(v.object({ resourceCode: v.string(), numerator: v.number(), denominator: v.number() })),
     effectiveAt: v.number(), createdAt: v.number(),
   }).index("by_version", ["version"]),
 
   settlementResults: defineTable({
-    teamId: v.id("teams"), rulesVersion: v.number(), totalScore: v.number(),
+    teamId: v.id("teams"),
+    // gameConfigId scopes the immutable result to the concrete game session.
+    // Optional only to keep legacy rows readable; new settlement must always populate it.
+    gameConfigId: v.optional(v.id("gameConfig")),
+    rulesVersion: v.number(), totalScore: v.number(),
     breakdown: v.array(v.object({ label: v.string(), quantity: v.number(), points: v.number() })),
     settledAt: v.number(),
-  }).index("by_team", ["teamId"]).index("by_score", ["totalScore"]),
+  }).index("by_team", ["teamId"])
+    .index("by_score", ["totalScore"])
+    .index("by_game_team_version", ["gameConfigId", "teamId", "rulesVersion"]),
 
 });
