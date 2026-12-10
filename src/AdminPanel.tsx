@@ -22,6 +22,10 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [requiredBonusKeyCode,setRequiredBonusKeyCode] = useState("");
   const [settlementVersion,setSettlementVersion] = useState("1");
   const [primaryResourceCode,setPrimaryResourceCode] = useState("");
+  const [bankVersion,setBankVersion] = useState("1");
+  const [bankToResource,setBankToResource] = useState("");
+  const [bankNumerator,setBankNumerator] = useState("1");
+  const [bankDenominator,setBankDenominator] = useState("1");
   const verify = useMutation(api.admin.verify);
   const data = useQuery(api.admin.overview, enabled && secret ? {adminSecret:secret} : "skip") as any;
   const create = useMutation(api.admin.createObject);
@@ -33,6 +37,8 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const createSettlementRule = useMutation(api.admin.createSettlementRule);
   const lockSettlementRule = useMutation(api.admin.lockSettlementRule);
   const runSettlement = useMutation(api.admin.runSettlement);
+  const createBankRate = useMutation(api.admin.createBankRate);
+  const closeBankRate = useMutation(api.admin.closeBankRate);
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
   if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={async()=>{try{await verify({adminSecret:secret});setEnabled(true);}catch(e){onNotice(e instanceof Error?e.message:"Ошибка проверки ключа");}}}>Открыть панель</button></section>;
   if (!data) return <section className="panel content"><h2>Загрузка панели…</h2><button onClick={()=>{setEnabled(false);setSecret("");}}>Закрыть</button></section>;
@@ -59,6 +65,23 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
     <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
     <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
     <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
+
+    <h3>Банк и курс обмена</h3>
+    <p>Разрешено только направление: основной ресурс → специальный ресурс. Обратный обмен и комиссия отключены. Курс после создания не редактируется — для изменения создаётся новая версия.</p>
+    {!settlementData ? <p>Загрузка ресурсов…</p> : <>
+      <div className="questions">
+        <label>Версия курса<input type="number" min="1" step="1" value={bankVersion} onChange={e=>setBankVersion(e.target.value)}/></label>
+        <label>Основной ресурс<select value={primaryResourceCode} onChange={e=>setPrimaryResourceCode(e.target.value)}><option value="">Выбери основной ресурс</option>{settlementData.resources.map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
+        <label>Получаемый специальный ресурс<select value={bankToResource} onChange={e=>setBankToResource(e.target.value)}><option value="">Выбери специальный ресурс</option>{settlementData.specialResources.map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
+        <label>Числитель курса<input type="number" min="1" step="1" value={bankNumerator} onChange={e=>setBankNumerator(e.target.value)}/></label>
+        <label>Знаменатель курса<input type="number" min="1" step="1" value={bankDenominator} onChange={e=>setBankDenominator(e.target.value)}/></label>
+      </div>
+      <button className="primary" disabled={!primaryResourceCode||!bankToResource||!Number.isSafeInteger(Number(bankVersion))||Number(bankVersion)<1||!Number.isSafeInteger(Number(bankNumerator))||Number(bankNumerator)<1||!Number.isSafeInteger(Number(bankDenominator))||Number(bankDenominator)<1} onClick={()=>run(()=>createBankRate({adminSecret:secret,version:Number(bankVersion),fromResource:primaryResourceCode,toResource:bankToResource,rateNumerator:Number(bankNumerator),rateDenominator:Number(bankDenominator),effectiveFrom:Date.now()+60000}),"Курс банка создан и начнёт действовать через минуту")}>Создать курс (старт через 1 минуту)</button>
+      {settlementData.bankRates.map((rate:any)=><div className="rank" key={rate._id}>
+        <span><b>Курс v{rate.version}</b> · {rate.fromResource} → {rate.toResource}<br/><small>{rate.rateNumerator}/{rate.rateDenominator} · комиссия {rate.feeBasisPoints/100}% · {rate.active?"активен":"закрыт"}</small></span>
+        {rate.active&&rate.effectiveTo===undefined&&<button onClick={()=>run(()=>closeBankRate({adminSecret:secret,version:rate.version,effectiveTo:Date.now()+60000}),"Курс будет закрыт через минуту")}>Закрыть через минуту</button>}
+      </div>)}
+    </>}
 
     <h3>Итоговый расчёт</h3>
     {!settlementData ? <p>Загрузка параметров расчёта…</p> : <>
