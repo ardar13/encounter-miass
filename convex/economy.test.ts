@@ -33,7 +33,7 @@ async function setup() {
   return { t, senderToken, recipientToken, ...ids };
 }
 
-async function balance(t: ReturnType<typeof convexTest>, teamId: any) {
+async function balance(t: any, teamId: any) {
   return t.run(async (ctx) => {
     const row = await ctx.db.query("teamBalances")
       .withIndex("by_team_resource", (q) => q.eq("teamId", teamId).eq("resourceCode", "CAPITAL"))
