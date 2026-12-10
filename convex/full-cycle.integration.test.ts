@@ -40,6 +40,19 @@ describe("full game cycle integration", () => {
         code: "CAPITAL", name: "Капитал", unit: "ед.", role: "primary",
         transferable: true, bankable: true, convertible: true, active: true,
       });
+      await ctx.db.insert("resourceTypes", {
+        code: "INFLUENCE", name: "Влияние", unit: "ед.", role: "special",
+        transferable: false, bankable: false, convertible: false, active: true,
+      });
+      await ctx.db.insert("resourceTypes", {
+        code: "HINT", name: "Подсказки", unit: "ед.", role: "special",
+        transferable: false, bankable: false, convertible: false, active: true,
+      });
+      await ctx.db.insert("bankRates", {
+        version: 1, fromResource: "CAPITAL", toResource: "INFLUENCE",
+        rateNumerator: 1, rateDenominator: 2, feeBasisPoints: 0,
+        effectiveFrom: Date.now() - 1000, active: true,
+      });
       await ctx.db.insert("teamBalances", {
         teamId: first.teamId, resourceCode: "CAPITAL", amount: 125, updatedAt: Date.now(),
       });
@@ -66,6 +79,49 @@ describe("full game cycle integration", () => {
       adminToken: ADMIN_TOKEN, title: "Двенадцать стульев — интеграционный тест",
       status: "live", startsAt, endsAt, inventoryLimit: 12,
     });
+
+    const storeItemId = await t.run(async (ctx) => ctx.db.insert("storeCatalog", {
+      code: "FIELD_HINT", title: "Полевой намёк", description: "Интеграционный товар",
+      priceResourceCode: "INFLUENCE", priceAmount: 2,
+      rewardResourceCode: "HINT", rewardAmount: 1,
+      stockLimit: 2, stockSold: 0, perTeamLimit: 1, active: true, createdAt: Date.now(),
+    }));
+    const exchangeArgs = {
+      teamToken: first.teamToken, rateVersion: 1, amountIn: 10,
+      idempotencyKey: "full-cycle-bank-exchange-001",
+    };
+    const exchange = await t.mutation(api.economy.exchangeAtBank, exchangeArgs);
+    expect(exchange).toMatchObject({ ok: true, duplicate: false, amountOut: 5 });
+    const exchangeRetry = await t.mutation(api.economy.exchangeAtBank, exchangeArgs);
+    expect(exchangeRetry).toMatchObject({ ok: true, duplicate: true, amountOut: 5 });
+
+    const purchaseArgs = {
+      teamToken: first.teamToken, catalogItemId: storeItemId,
+      idempotencyKey: "full-cycle-store-purchase-001",
+    };
+    const purchase = await t.mutation(api.economy.purchaseStoreItem, purchaseArgs);
+    expect(purchase).toMatchObject({ ok: true, duplicate: false, rewardAmount: 1 });
+    const purchaseRetry = await t.mutation(api.economy.purchaseStoreItem, purchaseArgs);
+    expect(purchaseRetry).toMatchObject({ ok: true, duplicate: true, rewardAmount: 1 });
+
+    const economyState = await t.run(async (ctx) => ({
+      capital: await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", first.teamId).eq("resourceCode", "CAPITAL")).unique(),
+      influence: await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", first.teamId).eq("resourceCode", "INFLUENCE")).unique(),
+      hints: await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", first.teamId).eq("resourceCode", "HINT")).unique(),
+      storeItem: await ctx.db.get(storeItemId),
+      purchases: await ctx.db.query("storePurchases").collect(),
+      bankOperations: await ctx.db.query("bankOperations").collect(),
+    }));
+    expect(economyState.capital?.amount).toBe(115);
+    expect(economyState.influence?.amount).toBe(3);
+    expect(economyState.hints?.amount).toBe(1);
+    expect(economyState.storeItem?.stockSold).toBe(1);
+    expect(economyState.purchases).toHaveLength(1);
+    expect(economyState.bankOperations).toHaveLength(1);
+
     const claim = await t.mutation(api.game.claimObject, {
       teamToken: first.teamToken, objectId, fieldCode,
     });
@@ -115,7 +171,7 @@ describe("full game cycle integration", () => {
     const settled = await t.mutation(api.admin.runSettlement, {
       adminToken: ADMIN_TOKEN, rulesVersion: 1,
     });
-    expect(settled).toMatchObject({ ok: true, duplicate: false, teamCount: 2, totalScore: 165 });
+    expect(settled).toMatchObject({ ok: true, duplicate: false, teamCount: 2, totalScore: 155 });
 
     const retry = await t.mutation(api.admin.runSettlement, {
       adminToken: ADMIN_TOKEN, rulesVersion: 1,
@@ -130,7 +186,7 @@ describe("full game cycle integration", () => {
     expect(final.teams).toHaveLength(2);
     expect(final.claims).toHaveLength(1);
     expect(final.results).toHaveLength(2);
-    expect(final.results.find((row) => row.teamId === first.teamId)?.totalScore).toBe(125);
+    expect(final.results.find((row) => row.teamId === first.teamId)?.totalScore).toBe(115);
     expect(final.results.find((row) => row.teamId === second.teamId)?.totalScore).toBe(40);
     await expect(t.mutation(api.game.claimObject, {
       teamToken: second.teamToken, objectId, fieldCode,
