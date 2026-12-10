@@ -93,11 +93,24 @@ export const myInventory = query({
     if (!team || !team.active) return [];
     const rows = await ctx.db.query("teamInventory")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
+    const ownedKeys = await ctx.db.query("teamBonusKeys")
+      .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
+    const ownedKeyCodes = new Set(await Promise.all(ownedKeys.map(async (owned) => {
+      const key = await ctx.db.get(owned.bonusKeyId);
+      return key?.code ?? "";
+    })));
     return await Promise.all(rows.map(async (row) => {
       const item = await ctx.db.get(row.lootId);
       if (!item) return null;
-      return { id: row._id, title: item.title, category: item.category,
-        weight: item.weight, description: item.description, acquiredAt: row.acquiredAt };
+      const isLocked = Boolean(item.requiredBonusKeyCode &&
+        !ownedKeyCodes.has(item.requiredBonusKeyCode.toUpperCase()));
+      return {
+        id: row._id, title: item.title, category: item.category,
+        weight: item.weight, description: item.description, acquiredAt: row.acquiredAt,
+        documentLocked: isLocked,
+        documentContent: isLocked ? null : (item.documentContent ?? null),
+        requiredBonusKeyCode: isLocked ? item.requiredBonusKeyCode : null,
+      };
     })).then((items) => items.filter(Boolean));
   },
 });
