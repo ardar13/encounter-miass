@@ -190,11 +190,21 @@ export const claimObject = mutation({
 });
 
 export const submitEvidence = mutation({
-  args: { teamToken: v.string(), claim: v.string(), evidenceLootIds: v.array(v.id("lootItems")) },
+  args: { teamToken: v.string(), claim: v.string(), evidenceLootIds: v.array(v.id("lootItems")), idempotencyKey: v.string() },
   handler: async (ctx, args) => {
     const team = await requireTeam(ctx, args.teamToken);
     const claim = args.claim.trim();
     if (claim.length < 10 || claim.length > 2000) throw new Error("Версия должна содержать от 10 до 2000 символов");
+    const key = args.idempotencyKey.trim();
+    if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ отправки");
+    const duplicate = await ctx.db.query("teamEvidence")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    if (duplicate) {
+      if (duplicate.teamId !== team._id) throw new Error("Ключ отправки уже использован другой командой");
+      if (duplicate.claim !== claim || JSON.stringify(duplicate.evidenceLootIds) !== JSON.stringify(args.evidenceLootIds))
+        throw new Error("Ключ отправки уже использован для другой версии");
+      return { ok: true, duplicate: true };
+    }
     const owned = await ctx.db.query("teamInventory")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
     const ownedIds = new Set(owned.map((row) => row.lootId));
@@ -203,12 +213,12 @@ export const submitEvidence = mutation({
     }
     const now = Date.now();
     await ctx.db.insert("teamEvidence", {
-      teamId: team._id, claim, evidenceLootIds: args.evidenceLootIds, submittedAt: now,
+      teamId: team._id, claim, evidenceLootIds: args.evidenceLootIds, idempotencyKey: key, submittedAt: now,
     });
     await ctx.db.insert("actionLog", {
       teamId: team._id, action: "submit_evidence",
       detail: "Команда отправила версию расследования", createdAt: now,
     });
-    return { ok: true };
+    return { ok: true, duplicate: false };
   },
 });
