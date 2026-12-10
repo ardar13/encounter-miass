@@ -95,7 +95,14 @@ export const grantResource = mutation({
     }
     const duplicate = await ctx.db.query("economyLedger")
       .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
-    if (duplicate) return { ok: true, duplicate: true };
+    if (duplicate) {
+      if (duplicate.kind !== "reward" || duplicate.resourceCode !== resourceCode ||
+          duplicate.amount !== args.amount || duplicate.toTeamId !== args.teamId ||
+          duplicate.reason !== reason) {
+        throw new Error("Ключ идемпотентности уже использован для другой операции");
+      }
+      return { ok: true, duplicate: true };
+    }
     const [team, resource] = await Promise.all([
       ctx.db.get(args.teamId),
       ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", resourceCode)).unique(),
@@ -155,7 +162,13 @@ export const awardBonusKey = mutation({
     if (sourceEventId.length < 8 || sourceEventId.length > 160) throw new Error("Некорректный ID исходного события");
     const duplicateEvent = await ctx.db.query("teamBonusKeys")
       .withIndex("by_source_event", (q) => q.eq("sourceEventId", sourceEventId)).unique();
-    if (duplicateEvent) return { ok: true, duplicate: true };
+    if (duplicateEvent) {
+      const existingKey = await ctx.db.get(duplicateEvent.bonusKeyId);
+      if (duplicateEvent.teamId !== args.teamId || existingKey?.code !== args.keyCode.trim().toUpperCase()) {
+        throw new Error("ID события уже использован для другой выдачи бонусного ключа");
+      }
+      return { ok: true, duplicate: true };
+    }
     const [team, key] = await Promise.all([
       ctx.db.get(args.teamId),
       ctx.db.query("bonusKeys").withIndex("by_code", (q) => q.eq("code", args.keyCode.trim().toUpperCase())).unique(),
