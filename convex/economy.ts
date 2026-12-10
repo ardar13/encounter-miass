@@ -689,7 +689,7 @@ export const listStoreCatalog = query({
         price: { code: item.priceResourceCode, name: price?.name ?? item.priceResourceCode, amount: item.priceAmount },
         reward: { code: item.rewardResourceCode, name: reward?.name ?? item.rewardResourceCode, amount: item.rewardAmount },
         remaining, purchasedByTeam: purchases.length,
-        available: item.active && (!item.stockLimit || item.stockSold < item.stockLimit) &&
+        available: item.active && (item.stockLimit === undefined || item.stockSold < item.stockLimit) &&
           (item.perTeamLimit === undefined || purchases.length < item.perTeamLimit),
       };
     }));
@@ -714,6 +714,15 @@ export const purchaseStoreItem = mutation({
     if (!game || game.status !== "live") throw new Error("Покупки доступны только во время игры");
     const item = await ctx.db.get(args.catalogItemId);
     if (!item || !item.active) throw new Error("Товар отсутствует или снят с продажи");
+    // Catalog rows are normally created by the admin mutation, but validate persisted values
+    // again at the point of sale so corrupted or manually edited data cannot mutate balances.
+    if (!Number.isSafeInteger(item.priceAmount) || item.priceAmount <= 0 ||
+        !Number.isSafeInteger(item.rewardAmount) || item.rewardAmount <= 0 ||
+        !Number.isSafeInteger(item.stockSold) || item.stockSold < 0 ||
+        (item.stockLimit !== undefined && (!Number.isSafeInteger(item.stockLimit) || item.stockLimit <= 0)) ||
+        (item.perTeamLimit !== undefined && (!Number.isSafeInteger(item.perTeamLimit) || item.perTeamLimit <= 0))) {
+      throw new Error("Данные товара повреждены; обратитесь к организатору");
+    }
     if (item.stockLimit !== undefined && item.stockSold >= item.stockLimit) throw new Error("Товар закончился");
     const priorTeamPurchases = await ctx.db.query("storePurchases")
       .withIndex("by_team_item", (q) => q.eq("teamId", team._id).eq("catalogItemId", item._id)).collect();
