@@ -6,22 +6,49 @@ async function digest(value: string): Promise<string> {
   return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function requireAdmin(secret: string) {
-  const expected = process.env.ADMIN_SECRET;
-  if (!expected || secret !== expected) throw new Error("Неверный административный ключ");
+async function requireAdmin(ctx: any, token: string) {
+  if (!token || token.length < 32) throw new Error("Административная сессия недействительна");
+  const tokenHash = await digest(token);
+  const session = await ctx.db.query("adminSessions")
+    .withIndex("by_token_hash", (q: any) => q.eq("tokenHash", tokenHash))
+    .unique();
+  if (!session || session.revokedAt !== undefined || session.expiresAt <= Date.now()) {
+    throw new Error("Административная сессия истекла или отозвана");
+  }
 }
 
-export const verify = mutation({
-  args: { adminSecret: v.string() },
-  handler: async (_ctx, args) => { requireAdmin(args.adminSecret); return { ok: true }; },
+export const login = mutation({
+  args: { adminToken: v.string() },
+  handler: async (ctx, args) => {
+    const expected = process.env.ADMIN_SECRET;
+    if (!expected || args.adminSecret !== expected) throw new Error("Неверный административный ключ");
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const token = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    const now = Date.now();
+    await ctx.db.insert("adminSessions", {
+      tokenHash: await digest(token), createdAt: now, expiresAt: now + 8 * 60 * 60_000, lastUsedAt: now,
+    });
+    return { ok: true, token, expiresAt: now + 8 * 60 * 60_000 };
+  },
+});
+
+export const logout = mutation({
+  args: { adminToken: v.string() },
+  handler: async (ctx, args) => {
+    const tokenHash = await digest(args.adminToken);
+    const session = await ctx.db.query("adminSessions")
+      .withIndex("by_token_hash", (q) => q.eq("tokenHash", tokenHash)).unique();
+    if (session && session.revokedAt === undefined) await ctx.db.patch(session._id, { revokedAt: Date.now() });
+    return { ok: true };
+  },
 });
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
 export const overview = query({
-  args: { adminSecret: v.string() },
+  args: { adminToken: v.string() },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const objects = await ctx.db.query("mapObjects").collect();
     const teams = await ctx.db.query("teams").collect();
     const config = await ctx.db.query("gameConfig").first();
@@ -44,9 +71,9 @@ export const overview = query({
 
 
 export const auctionOverview = query({
-  args: { adminSecret: v.string() },
+  args: { adminToken: v.string() },
   handler: async (ctx,args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const auctions = await ctx.db.query("auctions").collect();
     const open = auctions.filter((auction)=>auction.status==="open").sort((a,b)=>a.endsAt-b.endsAt);
     return await Promise.all(open.map(async(auction)=>{
@@ -67,13 +94,13 @@ export const auctionOverview = query({
 
 export const createObject = mutation({
   args: {
-    adminSecret: v.string(), code: v.string(), title: v.string(),
+    adminToken: v.string(), code: v.string(), title: v.string(),
     kind: v.union(v.literal("cache"), v.literal("complex"), v.literal("archive"), v.literal("rare")),
     x: v.number(), y: v.number(), unique: v.boolean(), points: v.number(), fieldCode: v.string(),
     status: v.union(v.literal("available"), v.literal("locked")),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const code = args.code.trim().toUpperCase();
     const title = args.title.trim();
     if (!code || code.length > 20 || title.length < 2 || title.length > 100) throw new Error("Проверьте код и название объекта");
@@ -92,13 +119,13 @@ export const createObject = mutation({
 
 export const updateObject = mutation({
   args: {
-    adminSecret: v.string(), objectId: v.id("mapObjects"),
+    adminToken: v.string(), objectId: v.id("mapObjects"),
     title: v.optional(v.string()), x: v.optional(v.number()), y: v.optional(v.number()),
     unique: v.optional(v.boolean()), points: v.optional(v.number()),
     status: v.optional(v.union(v.literal("available"), v.literal("locked"), v.literal("taken"))),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const { adminSecret, objectId, ...patch } = args;
     const object = await ctx.db.get(objectId);
     if (!object) throw new Error("Объект не найден");
@@ -112,13 +139,13 @@ export const updateObject = mutation({
 
 export const addLoot = mutation({
   args: {
-    adminSecret: v.string(), objectId: v.id("mapObjects"), title: v.string(),
+    adminToken: v.string(), objectId: v.id("mapObjects"), title: v.string(),
     category: v.union(v.literal("document"), v.literal("finance"), v.literal("identity"), v.literal("key"), v.literal("evidence"), v.literal("false_lead")),
     weight: v.number(), description: v.string(),
     documentContent: v.optional(v.string()), requiredBonusKeyCode: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const object = await ctx.db.get(args.objectId);
     if (!object) throw new Error("Объект не найден");
     if (args.title.trim().length < 2 || args.weight < 1 || args.weight > 12) throw new Error("Проверьте название и вес предмета");
@@ -135,13 +162,13 @@ export const addLoot = mutation({
 
 export const setGameStatus = mutation({
   args: {
-    adminSecret: v.string(),
+    adminToken: v.string(),
     title: v.string(),
     status: v.union(v.literal("setup"), v.literal("live"), v.literal("finished")),
     startsAt: v.number(), endsAt: v.number(), inventoryLimit: v.number(),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     if (args.endsAt <= args.startsAt || args.inventoryLimit < 1 || args.inventoryLimit > 100) throw new Error("Проверьте даты и лимит инвентаря");
     const current = await ctx.db.query("gameConfig").first();
     const value = { title: args.title.trim(), status: args.status, startsAt: args.startsAt, endsAt: args.endsAt, inventoryLimit: args.inventoryLimit };
@@ -173,9 +200,9 @@ export const setGameStatus = mutation({
 });
 
 export const setTeamActive = mutation({
-  args: { adminSecret: v.string(), teamId: v.id("teams"), active: v.boolean() },
+  args: { adminToken: v.string(), teamId: v.id("teams"), active: v.boolean() },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const team = await ctx.db.get(args.teamId);
     if (!team) throw new Error("Команда не найдена");
     await ctx.db.patch(args.teamId, { active: args.active });
@@ -186,12 +213,12 @@ export const setTeamActive = mutation({
 // Settlement rules are versioned and immutable after locking.
 export const createSettlementRule = mutation({
   args: {
-    adminSecret: v.string(),
+    adminToken: v.string(),
     version: v.number(),
     primaryResourceCode: v.string(),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     if (!Number.isSafeInteger(args.version) || args.version <= 0) {
       throw new Error("Версия правил должна быть положительным целым числом");
     }
@@ -233,9 +260,9 @@ export const createSettlementRule = mutation({
 });
 
 export const lockSettlementRule = mutation({
-  args: { adminSecret: v.string(), version: v.number() },
+  args: { adminToken: v.string(), version: v.number() },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const rule = await ctx.db.query("settlementRules")
       .withIndex("by_version", (q) => q.eq("version", args.version)).unique();
     if (!rule) throw new Error("Правило расчёта не найдено");
@@ -273,9 +300,9 @@ export const lockSettlementRule = mutation({
 });
 
 export const runSettlement = mutation({
-  args: { adminSecret: v.string(), rulesVersion: v.number() },
+  args: { adminToken: v.string(), rulesVersion: v.number() },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const configs = await ctx.db.query("gameConfig").collect();
     if (configs.length !== 1) throw new Error("Для расчёта должна существовать ровно одна игровая сессия");
     const game = configs[0];
@@ -360,9 +387,9 @@ export const runSettlement = mutation({
 });
 
 export const settlementOverview = query({
-  args: { adminSecret: v.string() },
+  args: { adminToken: v.string() },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const games = await ctx.db.query("gameConfig").collect();
     const allResources = await ctx.db.query("resourceTypes").collect();
     const resources = allResources.filter((resource) => resource.active && resource.role === "primary")
@@ -400,7 +427,7 @@ export const settlementOverview = query({
 // Bank rates are versioned; only a new version may change the course.
 export const createBankRate = mutation({
   args: {
-    adminSecret: v.string(),
+    adminToken: v.string(),
     version: v.number(),
     fromResource: v.string(),
     toResource: v.string(),
@@ -409,7 +436,7 @@ export const createBankRate = mutation({
     effectiveFrom: v.number(),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     if (!Number.isSafeInteger(args.version) || args.version <= 0) throw new Error("Версия курса должна быть положительным целым числом");
     if (!Number.isSafeInteger(args.rateNumerator) || args.rateNumerator <= 0 ||
         !Number.isSafeInteger(args.rateDenominator) || args.rateDenominator <= 0) {
@@ -458,9 +485,9 @@ export const createBankRate = mutation({
 });
 
 export const closeBankRate = mutation({
-  args: { adminSecret: v.string(), version: v.number(), effectiveTo: v.number() },
+  args: { adminToken: v.string(), version: v.number(), effectiveTo: v.number() },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     if (!Number.isSafeInteger(args.effectiveTo) || args.effectiveTo <= Date.now()) {
       throw new Error("Дата завершения курса должна быть в будущем");
     }
@@ -482,12 +509,12 @@ export const closeBankRate = mutation({
 
 export const createResource = mutation({
   args: {
-    adminSecret: v.string(), code: v.string(), name: v.string(), unit: v.string(),
+    adminToken: v.string(), code: v.string(), name: v.string(), unit: v.string(),
     role: v.union(v.literal("primary"), v.literal("special")),
     transferable: v.boolean(), bankable: v.boolean(), convertible: v.boolean(),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const game = await ctx.db.query("gameConfig").first();
     if (!game || game.status !== "setup") throw new Error("Создавать ресурсы можно только до старта игры");
     const code = args.code.trim().toUpperCase(), name = args.name.trim(), unit = args.unit.trim();
@@ -515,11 +542,11 @@ export const createResource = mutation({
 
 export const setInitialBalance = mutation({
   args: {
-    adminSecret: v.string(), teamId: v.id("teams"), resourceCode: v.string(),
+    adminToken: v.string(), teamId: v.id("teams"), resourceCode: v.string(),
     amount: v.number(), idempotencyKey: v.string(),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const game = await ctx.db.query("gameConfig").first();
     if (!game || game.status !== "setup") throw new Error("Стартовые балансы можно задавать только до старта игры");
     if (!Number.isSafeInteger(args.amount) || args.amount < 0) throw new Error("Стартовый баланс должен быть целым неотрицательным числом");
@@ -562,13 +589,13 @@ export const setInitialBalance = mutation({
 
 export const createStoreItem = mutation({
   args: {
-    adminSecret: v.string(), code: v.string(), title: v.string(), description: v.string(),
+    adminToken: v.string(), code: v.string(), title: v.string(), description: v.string(),
     priceResourceCode: v.string(), priceAmount: v.number(),
     rewardResourceCode: v.string(), rewardAmount: v.number(),
     stockLimit: v.optional(v.number()), perTeamLimit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const game = await ctx.db.query("gameConfig").first();
     if (!game || game.status !== "setup") throw new Error("Каталог можно менять только до старта игры");
     const code = args.code.trim().toUpperCase();
@@ -608,9 +635,9 @@ export const createStoreItem = mutation({
 
 
 export const storeCatalogOverview = query({
-  args: { adminSecret: v.string() },
+  args: { adminToken: v.string() },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const items = await ctx.db.query("storeCatalog").collect();
     return await Promise.all(items.sort((a,b)=>a.title.localeCompare(b.title)).map(async (item) => {
       const [price, reward] = await Promise.all([
@@ -627,9 +654,9 @@ export const storeCatalogOverview = query({
 });
 
 export const setStoreItemActive = mutation({
-  args: { adminSecret: v.string(), itemId: v.id("storeCatalog"), active: v.boolean() },
+  args: { adminToken: v.string(), itemId: v.id("storeCatalog"), active: v.boolean() },
   handler: async (ctx,args) => {
-    requireAdmin(args.adminSecret);
+    await requireAdmin(ctx, args.adminToken);
     const game = await ctx.db.query("gameConfig").first();
     if (!game || game.status !== "setup") throw new Error("Каталог можно менять только до старта игры");
     const item = await ctx.db.get(args.itemId);
