@@ -69,7 +69,13 @@ describe("full game cycle integration", () => {
     const claim = await t.mutation(api.game.claimObject, {
       teamToken: first.teamToken, objectId, fieldCode,
     });
-    expect(claim).toMatchObject({ ok: true, capturePoints: 7, items: 0 });
+    expect(claim).toMatchObject({ ok: true, capturePoints: 7, items: 0, duplicate: false });
+
+    // Simulate the client losing the successful response and retrying the same capture.
+    const claimRetry = await t.mutation(api.game.claimObject, {
+      teamToken: first.teamToken, objectId, fieldCode,
+    });
+    expect(claimRetry).toMatchObject({ ok: true, capturePoints: 7, items: 0, duplicate: true });
 
     await t.mutation(api.admin.setTeamActive, {
       adminToken: ADMIN_TOKEN, teamId: second.teamId, active: false,
