@@ -188,4 +188,57 @@ describe("economy trade offers", () => {
     expect(escrow).toHaveLength(0);
   });
 
+
+  it("allows only the addressed recipient to accept or reject an offer", async () => {
+    const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
+    const created = await t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 20 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: "trade-test-auth-07",
+    });
+    await expect(t.mutation(api.economy.respondToTradeOffer, {
+      teamToken: senderToken, offerId: created.offerId, decision: "accept",
+    })).rejects.toThrow("Предложение адресовано другой команде");
+    expect(await balance(t, senderId)).toBe(80);
+    expect(await balance(t, recipientId)).toBe(50);
+    const accepted = await t.mutation(api.economy.respondToTradeOffer, {
+      teamToken: recipientToken, offerId: created.offerId, decision: "accept",
+    });
+    expect(accepted.status).toBe("accepted");
+  });
+
+  it("rejects non-transferable resources and conflicting idempotency-key reuse", async () => {
+    const { t, senderToken, recipientId, senderId } = await setup();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("resourceTypes", {
+        code: "EVIDENCE", name: "Документ", unit: "шт.", transferable: false,
+        bankable: false, convertible: false, active: true,
+      });
+      await ctx.db.insert("teamBalances", {
+        teamId: senderId, resourceCode: "EVIDENCE", amount: 1, updatedAt: Date.now(),
+      });
+    });
+    await expect(t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "EVIDENCE", amount: 1 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 1 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: "trade-test-locked-08",
+    })).rejects.toThrow("Ресурс EVIDENCE нельзя использовать в торговле");
+
+    const expiresAt = Date.now() + 60_000;
+    await t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 5 }],
+      expiresAt, idempotencyKey: "trade-test-keyreuse-09",
+    });
+    await expect(t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 11 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 5 }],
+      expiresAt, idempotencyKey: "trade-test-keyreuse-09",
+    })).rejects.toThrow("Ключ идемпотентности уже использован для другой сделки");
+  });
+
 });
