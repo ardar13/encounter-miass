@@ -73,6 +73,56 @@ describe("resource auctions",()=>{
     expect(auctions).toHaveLength(1);
   });
 
+  it("serializes concurrent bids and leaves only the highest bid reserved",async()=>{
+    const {t,sellerToken,bidderToken,otherToken,bidderId,otherId}=await setup();
+    const auction=await create(t,sellerToken);
+    const results=await Promise.allSettled([
+      t.mutation(api.economy.placeAuctionBid,{
+        teamToken:bidderToken,auctionId:auction.auctionId,amount:15,idempotencyKey:"auction-concurrent-low-001",
+      }),
+      t.mutation(api.economy.placeAuctionBid,{
+        teamToken:otherToken,auctionId:auction.auctionId,amount:20,idempotencyKey:"auction-concurrent-high-001",
+      }),
+    ]);
+    const state=await t.run(async(ctx)=>({
+      auction:await ctx.db.get(auction.auctionId),
+      bids:await ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction.auctionId)).collect(),
+    }));
+    expect(state.auction?.highestBidAmount).toBe(20);
+    expect(state.auction?.highestBidderId).toBe(otherId);
+    expect(state.bids.filter((bid)=>bid.status==="leading")).toHaveLength(1);
+    expect(state.bids.find((bid)=>bid.status==="leading")?.amount).toBe(20);
+    expect(state.bids.every((bid)=>bid.amount===15||bid.amount===20)).toBe(true);
+    expect(results.some((result)=>result.status==="fulfilled")).toBe(true);
+    expect(await amount(t,otherId)).toBe(80);
+    expect(await amount(t,bidderId)).toBe(100);
+    const reservedTotal=await t.run(async(ctx)=>{
+      const rows=await ctx.db.query("ledger").collect();
+      return rows.filter((row)=>row.kind==="trade_reserve"&&row.reason==="Резервирование ставки на аукционе").reduce((sum,row)=>sum+row.amount,0);
+    });
+    expect(reservedTotal).toBe(20);
+  });
+
+  it("deduplicates simultaneous retries using the same bid idempotency key",async()=>{
+    const {t,sellerToken,bidderToken,bidderId}=await setup();
+    const auction=await create(t,sellerToken);
+    const args={
+      teamToken:bidderToken,auctionId:auction.auctionId,amount:15,
+      idempotencyKey:"auction-concurrent-retry-001",
+    };
+    const results=await Promise.all([
+      t.mutation(api.economy.placeAuctionBid,args),
+      t.mutation(api.economy.placeAuctionBid,args),
+    ]);
+    expect(results.map((result)=>result.bidId).every((id)=>id===results[0].bidId)).toBe(true);
+    expect(results.filter((result)=>result.duplicate===false)).toHaveLength(1);
+    expect(results.filter((result)=>result.duplicate===true)).toHaveLength(1);
+    expect(await amount(t,bidderId)).toBe(85);
+    const bids=await t.run(async(ctx)=>ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction.auctionId)).collect());
+    expect(bids).toHaveLength(1);
+    expect(bids[0].status).toBe("leading");
+  });
+
   it("reserves lot, accepts bid and settles transfer exactly once",async()=>{
     const {t,sellerToken,bidderToken,sellerId,bidderId}=await setup();
     const auction=await create(t,sellerToken);
