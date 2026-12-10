@@ -18,6 +18,24 @@ export default defineSchema({
     active: v.boolean(),
   }).index("by_session_token", ["sessionToken"]),
 
+  // Individual identities are separate from the shared team session.
+  players: defineTable({
+    teamId: v.id("teams"),
+    displayName: v.string(),
+    normalizedName: v.string(),
+    createdAt: v.number(),
+    active: v.boolean(),
+  }).index("by_team", ["teamId"]).index("by_team_name", ["teamId", "normalizedName"]),
+
+  playerSessions: defineTable({
+    playerId: v.id("players"),
+    tokenHash: v.string(),
+    createdAt: v.number(),
+    lastUsedAt: v.number(),
+    consentAt: v.optional(v.number()),
+    revokedAt: v.optional(v.number()),
+  }).index("by_token_hash", ["tokenHash"]).index("by_player", ["playerId"]),
+
   mapObjects: defineTable({
     code: v.string(),
     fieldCodeHash: v.optional(v.string()),
