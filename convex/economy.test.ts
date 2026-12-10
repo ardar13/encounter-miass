@@ -83,6 +83,20 @@ describe("economy trade offers", () => {
     expect(await balance(t, recipientId)).toBe(60);
   });
 
+  it("enforces the 15-minute trade-offer lifetime on the server", async () => {
+    const { t, senderToken, recipientId, senderId } = await setup();
+    await expect(t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 20 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+      expiresAt: Date.now() + 15 * 60_000 + 1,
+      idempotencyKey: "trade-test-max-expiry-16",
+    })).rejects.toThrow("не может превышать 15 минут");
+    expect(await balance(t, senderId)).toBe(100);
+    const offers = await t.run(async (ctx) => ctx.db.query("tradeOffers").collect());
+    expect(offers).toHaveLength(0);
+  });
+
   it("does not partially exchange when recipient cannot pay", async () => {
     const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
     const created = await t.mutation(api.economy.createTradeOffer, {
