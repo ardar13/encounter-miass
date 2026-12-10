@@ -1,14 +1,9 @@
-import { mutation, query } from "./_generated/server";
+import { internalMutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
 async function digest(value: string): Promise<string> {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function requireAdmin(secret: string) {
-  const expected = process.env.ADMIN_SECRET;
-  if (!expected || secret !== expected) throw new Error("Неверный административный ключ");
 }
 
 async function requireTeam(ctx: any, token: string) {
@@ -124,13 +119,13 @@ export const transferResource = mutation({
   },
 });
 
-export const createResourceType = mutation({
+export const createResourceType = internalMutation({
   args: {
-    adminSecret: v.string(), code: v.string(), name: v.string(), unit: v.string(),
+    code: v.string(), name: v.string(), unit: v.string(),
     transferable: v.boolean(), bankable: v.boolean(), convertible: v.boolean(),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+
     const code = args.code.trim().toUpperCase();
     const name = args.name.trim();
     const unit = args.unit.trim();
@@ -147,13 +142,13 @@ export const createResourceType = mutation({
   },
 });
 
-export const grantResource = mutation({
+export const grantResource = internalMutation({
   args: {
-    adminSecret: v.string(), teamId: v.id("teams"), resourceCode: v.string(),
+    teamId: v.id("teams"), resourceCode: v.string(),
     amount: v.number(), reason: v.string(), idempotencyKey: v.string(),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+
     positiveInteger(args.amount, "Количество");
     const resourceCode = args.resourceCode.trim().toUpperCase();
     const reason = args.reason.trim();
@@ -194,13 +189,13 @@ export const grantResource = mutation({
   },
 });
 
-export const createBonusKey = mutation({
+export const createBonusKey = internalMutation({
   args: {
-    adminSecret: v.string(), code: v.string(), title: v.string(),
+    code: v.string(), title: v.string(),
     description: v.string(), effectCode: v.string(), maxAwards: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+
     const code = args.code.trim().toUpperCase();
     if (!/^[A-Z0-9_-]{2,24}$/.test(code) || args.title.trim().length < 2 ||
         args.description.trim().length < 2 || args.effectCode.trim().length < 2) {
@@ -219,13 +214,13 @@ export const createBonusKey = mutation({
   },
 });
 
-export const awardBonusKey = mutation({
+export const awardBonusKey = internalMutation({
   args: {
-    adminSecret: v.string(), teamId: v.id("teams"), keyCode: v.string(),
+    teamId: v.id("teams"), keyCode: v.string(),
     sourceEventId: v.string(),
   },
   handler: async (ctx, args) => {
-    requireAdmin(args.adminSecret);
+
     const sourceEventId = args.sourceEventId.trim();
     if (sourceEventId.length < 8 || sourceEventId.length > 160) throw new Error("Некорректный ID исходного события");
     const duplicateEvent = await ctx.db.query("teamBonusKeys")
