@@ -102,10 +102,17 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
 
     <h3>Диспетчерская: геопозиции игроков</h3>
     <p>Показываются только последние точки, которые игроки отправили вручную. Фоновое отслеживание не используется. Данные доступны только организатору во время активной игры.</p>
-    {!liveDispatch ? <p>Загрузка геопозиций…</p> : !liveDispatch.active ? <p>Игра не активна. Геопозиции скрыты.</p> : liveDispatch.players.length === 0 ? <p>Пока нет игроков, добровольно передавших координаты.</p> : <>
-      <div className="rank"><span>Игроков с координатами</span><b>{liveDispatch.players.length}</b></div>
-      {liveDispatch.players.map((player:any)=><div className="rank" key={player.playerId}>
-        <span><b>{player.teamName}</b> · {player.playerName}<br/><small>Точность ±{Math.round(player.accuracy)} м · получено {new Date(player.receivedAt).toLocaleTimeString()}</small></span>
+    {!liveDispatch ? <p>Загрузка геопозиций…</p> : !liveDispatch.active ? <p>Игра не активна. Геопозиции скрыты.</p> : <>
+      <div className="rank"><span>Команд в игре</span><b>{liveDispatch.teams.length}</b><span>Игроков с актуальной точкой</span><b>{liveDispatch.players.length}</b></div>
+      <h4>Сводка по командам</h4>
+      {liveDispatch.teams.map((team:any)=><div className="rank" key={team.teamId}>
+        <span><b>{team.teamName}</b><br/><small>Игроков: {team.activePlayerCount} · передали точку: {team.sharingPlayerCount}
+          {team.lastReceivedAt ? ` · последняя: ${new Date(team.lastReceivedAt).toLocaleTimeString()}` : " · координат нет"}</small></span>
+        <b>{team.signalStatus === "fresh" ? "Сигнал свежий" : team.signalStatus === "aging" ? "Сигнал устаревает" : "Нет сигнала"}</b>
+      </div>)}
+      <h4>Последние координаты</h4>
+      {liveDispatch.players.length === 0 ? <p>Пока нет игроков, добровольно передавших координаты.</p> : liveDispatch.players.map((player:any)=><div className="rank" key={player.playerId}>
+        <span><b>{player.teamName}</b> · {player.playerName}<br/><small>{player.signalStatus === "fresh" ? "Свежая точка" : "Точка старше 2 минут"} · точность ±{Math.round(player.accuracy)} м · получено {new Date(player.receivedAt).toLocaleTimeString()}</small></span>
         <a href={`https://www.openstreetmap.org/?mlat=${player.latitude}&mlon=${player.longitude}#map=17/${player.latitude}/${player.longitude}`} target="_blank" rel="noreferrer">Открыть карту</a>
       </div>)}
     </>}
