@@ -117,6 +117,9 @@ describe("economy trade offers", () => {
     const auditRows = await t.run(async (ctx) => ctx.db.query("economyLedger").collect());
     expect(auditRows.filter((row) => row.kind === "trade_reserve")).toHaveLength(1);
     expect(auditRows.filter((row) => row.kind === "trade_release")).toHaveLength(1);
+    const senderView = await t.query(api.economy.myEconomy, { teamToken: senderToken });
+    expect(senderView.ledger.find((row) => row.kind === "trade_reserve")?.direction).toBe("out");
+    expect(senderView.ledger.find((row) => row.kind === "trade_release")?.direction).toBe("in");
     await expect(t.mutation(api.economy.respondToTradeOffer, {
       teamToken: recipientToken, offerId: created.offerId, decision: "reject",
     })).resolves.toMatchObject({ duplicate: true });
