@@ -23,8 +23,12 @@ async function setup() {
       name: "Получатель", sessionToken: await tokenHash(recipientToken), score: 0, createdAt: now, active: true,
     });
     await ctx.db.insert("resourceTypes", {
-      code: "CAPITAL", name: "Капитал", unit: "ед.", transferable: true,
+      code: "CAPITAL", name: "Капитал", unit: "ед.", role: "primary", transferable: true,
       bankable: true, convertible: true, active: true,
+    });
+    await ctx.db.insert("resourceTypes", {
+      code: "INFLUENCE", name: "Влияние", unit: "ед.", role: "special",
+      transferable: true, bankable: false, convertible: false, active: true,
     });
     await ctx.db.insert("teamBalances", { teamId: senderId, resourceCode: "CAPITAL", amount: 100, updatedAt: now });
     await ctx.db.insert("teamBalances", { teamId: recipientId, resourceCode: "CAPITAL", amount: 50, updatedAt: now });
@@ -484,3 +488,63 @@ describe("capture statistics are separate from final economy", () => {
   });
 });
 
+
+
+describe("one-way bank exchange", () => {
+  async function addRate(t: any, effectiveFrom = Date.now() - 1_000) {
+    await t.run(async (ctx: any) => {
+      await ctx.db.insert("bankRates", {
+        version: 1, fromResource: "CAPITAL", toResource: "INFLUENCE",
+        rateNumerator: 1, rateDenominator: 2, feeBasisPoints: 0,
+        effectiveFrom, active: true,
+      });
+    });
+  }
+
+  it("exchanges primary resource into Influence once at a versioned rate", async () => {
+    const { t, senderToken, senderId } = await setup();
+    await addRate(t);
+    const args = { teamToken: senderToken, rateVersion: 1, amountIn: 20, idempotencyKey: "bank-exchange-test-01" };
+    const first = await t.mutation(api.economy.exchangeAtBank, args);
+    expect(first).toMatchObject({ ok: true, duplicate: false, amountOut: 10, rateVersion: 1 });
+    const repeated = await t.mutation(api.economy.exchangeAtBank, args);
+    expect(repeated).toMatchObject({ ok: true, duplicate: true, amountOut: 10 });
+    const balances = await t.run(async (ctx) => ctx.db.query("teamBalances")
+      .withIndex("by_team", (q) => q.eq("teamId", senderId)).collect());
+    expect(balances.find((row) => row.resourceCode === "CAPITAL")?.amount).toBe(80);
+    expect(balances.find((row) => row.resourceCode === "INFLUENCE")?.amount).toBe(10);
+    const operations = await t.run(async (ctx) => ctx.db.query("bankOperations").collect());
+    expect(operations).toHaveLength(1);
+    const ledger = await t.run(async (ctx) => ctx.db.query("economyLedger")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", args.idempotencyKey)).unique());
+    expect(ledger).toMatchObject({ kind: "exchange", resourceCode: "CAPITAL", amount: 20 });
+  });
+
+  it("rejects fractional output and insufficient primary balance without partial writes", async () => {
+    const { t, senderToken, senderId } = await setup();
+    await addRate(t);
+    await expect(t.mutation(api.economy.exchangeAtBank, {
+      teamToken: senderToken, rateVersion: 1, amountIn: 21, idempotencyKey: "bank-exchange-test-02",
+    })).rejects.toThrow("не конвертируется в целое количество");
+    await expect(t.mutation(api.economy.exchangeAtBank, {
+      teamToken: senderToken, rateVersion: 1, amountIn: 200, idempotencyKey: "bank-exchange-test-03",
+    })).rejects.toThrow("Недостаточно основного ресурса");
+    const rows = await t.run(async (ctx) => ctx.db.query("teamBalances")
+      .withIndex("by_team", (q) => q.eq("teamId", senderId)).collect());
+    expect(rows.find((row) => row.resourceCode === "CAPITAL")?.amount).toBe(100);
+    expect(rows.find((row) => row.resourceCode === "INFLUENCE")).toBeUndefined();
+  });
+
+  it("does not allow reverse exchange or fee-bearing rates", async () => {
+    const { t, senderToken } = await setup();
+    await addRate(t);
+    await t.run(async (ctx) => {
+      const rate = await ctx.db.query("bankRates").withIndex("by_version", (q) => q.eq("version", 1)).unique();
+      if (!rate) throw new Error("Missing test rate");
+      await ctx.db.patch(rate._id, { fromResource: "INFLUENCE", toResource: "CAPITAL" });
+    });
+    await expect(t.mutation(api.economy.exchangeAtBank, {
+      teamToken: senderToken, rateVersion: 1, amountIn: 20, idempotencyKey: "bank-exchange-test-04",
+    })).rejects.toThrow("основной ресурс на активный специальный ресурс");
+  });
+});
