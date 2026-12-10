@@ -530,3 +530,115 @@ export const awardBonusKey = internalMutation({
     return { ok: true, duplicate: false, key: key.code };
   },
 });
+
+
+// One-way bank exchange: primary resource -> special resource (Influence).
+export const bankOverview = query({
+  args: { teamToken: v.string() },
+  handler: async (ctx, args) => {
+    const team = await requireTeam(ctx, args.teamToken);
+    const rates = await ctx.db.query("bankRates").collect();
+    const activeRates = rates.filter((rate) => rate.active && rate.effectiveFrom <= Date.now() &&
+      (rate.effectiveTo === undefined || rate.effectiveTo > Date.now()));
+    const balances = await ctx.db.query("teamBalances")
+      .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
+    return {
+      rates: activeRates.map(({ version, fromResource, toResource, rateNumerator, rateDenominator, feeBasisPoints }) => ({
+        version, fromResource, toResource, rateNumerator, rateDenominator, feeBasisPoints,
+      })),
+      balances: balances.map(({ resourceCode, amount }) => ({ resourceCode, amount })),
+    };
+  },
+});
+
+export const exchangeAtBank = mutation({
+  args: {
+    teamToken: v.string(),
+    rateVersion: v.number(),
+    amountIn: v.number(),
+    idempotencyKey: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const team = await requireTeam(ctx, args.teamToken);
+    positiveInteger(args.amountIn, "Количество для обмена");
+    const key = args.idempotencyKey.trim();
+    if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ операции");
+    const rate = await ctx.db.query("bankRates")
+      .withIndex("by_version", (q) => q.eq("version", args.rateVersion)).unique();
+    if (!rate || !rate.active || rate.effectiveFrom > Date.now() ||
+        (rate.effectiveTo !== undefined && rate.effectiveTo <= Date.now())) {
+      throw new Error("Курс банка не действует");
+    }
+    const [fromResource, toResource] = await Promise.all([
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", rate.fromResource)).unique(),
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", rate.toResource)).unique(),
+    ]);
+    if (!fromResource || !fromResource.active || fromResource.role !== "primary" || !fromResource.bankable ||
+        !toResource || !toResource.active || toResource.role !== "special") {
+      throw new Error("Курс должен обменивать активный основной ресурс на активный специальный ресурс");
+    }
+    if (rate.feeBasisPoints !== 0) throw new Error("Комиссия банка в первой версии должна быть равна нулю");
+    if (!Number.isSafeInteger(rate.rateNumerator) || rate.rateNumerator <= 0 ||
+        !Number.isSafeInteger(rate.rateDenominator) || rate.rateDenominator <= 0) {
+      throw new Error("Некорректный курс банка");
+    }
+    const numerator = args.amountIn * rate.rateNumerator;
+    if (!Number.isSafeInteger(numerator) || numerator % rate.rateDenominator !== 0) {
+      throw new Error("По этому курсу сумма не конвертируется в целое количество; выберите другую сумму");
+    }
+    const amountOut = numerator / rate.rateDenominator;
+    positiveInteger(amountOut, "Количество получаемого ресурса");
+
+    const prior = await ctx.db.query("bankOperations")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    const ledgerPrior = await ctx.db.query("economyLedger")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    const tradePrior = await ctx.db.query("tradeOffers")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    if (tradePrior) throw new Error("Ключ идемпотентности уже использован для другой операции");
+    if (prior) {
+      if (prior.teamId !== team._id || prior.kind !== "exchange" ||
+          prior.fromResource !== rate.fromResource || prior.toResource !== rate.toResource ||
+          prior.amountIn !== args.amountIn || prior.rateVersion !== rate.version) {
+        throw new Error("Ключ идемпотентности уже использован для другой операции");
+      }
+      return { ok: true, duplicate: true, amountOut: prior.amountOut, rateVersion: prior.rateVersion };
+    }
+    if (ledgerPrior) throw new Error("Ключ идемпотентности уже использован для другой операции");
+
+    const source = await ctx.db.query("teamBalances")
+      .withIndex("by_team_resource", (q) => q.eq("teamId", team._id).eq("resourceCode", rate.fromResource)).unique();
+    if (!source) throw new Error("Недостаточно основного ресурса для обмена");
+    validStoredBalance(source.amount, "перед обменом");
+    if (source.amount < args.amountIn) throw new Error("Недостаточно основного ресурса для обмена");
+    const target = await ctx.db.query("teamBalances")
+      .withIndex("by_team_resource", (q) => q.eq("teamId", team._id).eq("resourceCode", rate.toResource)).unique();
+    if (target) validStoredBalance(target.amount, "специального ресурса");
+    const nextTarget = (target?.amount ?? 0) + amountOut;
+    if (!Number.isSafeInteger(nextTarget)) throw new Error("Превышен допустимый диапазон специального ресурса");
+
+    const now = Date.now();
+    await ctx.db.patch(source._id, { amount: source.amount - args.amountIn, updatedAt: now });
+    if (target) await ctx.db.patch(target._id, { amount: nextTarget, updatedAt: now });
+    else await ctx.db.insert("teamBalances", {
+      teamId: team._id, resourceCode: rate.toResource, amount: amountOut, updatedAt: now,
+    });
+    await ctx.db.insert("bankOperations", {
+      teamId: team._id, kind: "exchange", fromResource: rate.fromResource, toResource: rate.toResource,
+      amountIn: args.amountIn, amountOut, rateVersion: rate.version, idempotencyKey: key, createdAt: now,
+    });
+    await ctx.db.insert("economyLedger", {
+      kind: "exchange", resourceCode: rate.fromResource, amount: args.amountIn,
+      fromTeamId: team._id, actor: team.name,
+      reason: `Обмен в банке: ${rate.fromResource} → ${rate.toResource}; получено ${amountOut}; курс v${rate.version}`,
+      idempotencyKey: key, createdAt: now,
+      metadata: JSON.stringify({ toResource: rate.toResource, amountOut, rateVersion: rate.version }),
+    });
+    await ctx.db.insert("actionLog", {
+      teamId: team._id, action: "bank_exchange",
+      detail: `Обменено ${args.amountIn} ${rate.fromResource} на ${amountOut} ${rate.toResource} по курсу v${rate.version}`,
+      createdAt: now,
+    });
+    return { ok: true, duplicate: false, amountOut, rateVersion: rate.version };
+  },
+});
