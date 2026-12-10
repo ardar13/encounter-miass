@@ -185,7 +185,9 @@ export default function App() {
       const result = await claim({ teamToken: token, objectId: active._id, fieldCode });
       setFieldCode("");
       setNoticeKind("normal");
-      setNotice(`Находка получена. Статистика захвата: ${result.capturePoints} очков; предметов: ${result.items}.`);
+      setNotice(result.duplicate
+        ? `Подтверждён ранее выполненный захват. Статистика: ${result.capturePoints} очков; предметов: ${result.items}.`
+        : `Находка получена. Статистика захвата: ${result.capturePoints} очков; предметов: ${result.items}.`);
     } catch (e) {
       const message = errorText(e);
       if (message.includes("Ваша команда уже забирала эту находку")) {
