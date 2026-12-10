@@ -517,7 +517,16 @@ describe("one-way bank exchange", () => {
     expect(operations).toHaveLength(1);
     const ledger = await t.run(async (ctx) => ctx.db.query("economyLedger")
       .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", args.idempotencyKey)).unique());
-    expect(ledger).toMatchObject({ kind: "exchange", resourceCode: "CAPITAL", amount: 20 });
+    const credit = await t.run(async (ctx) => ctx.db.query("economyLedger")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", `${args.idempotencyKey}:credit`)).unique());
+    expect(ledger).toMatchObject({ kind: "exchange", resourceCode: "CAPITAL", amount: 20, fromTeamId: senderId });
+    expect(credit).toMatchObject({ kind: "exchange", resourceCode: "INFLUENCE", amount: 10, toTeamId: senderId });
+    const teamEconomy = await t.query(api.economy.myEconomy, { teamToken: senderToken });
+    expect(teamEconomy.ledger).toEqual(expect.arrayContaining([
+      expect.objectContaining({ resourceCode: "CAPITAL", amount: 20, direction: "out" }),
+      expect.objectContaining({ resourceCode: "INFLUENCE", amount: 10, direction: "in" }),
+    ]));
+    expect(await t.run(async (ctx) => ctx.db.query("economyLedger").collect())).toHaveLength(2);
   });
 
 
