@@ -167,6 +167,16 @@ describe("resource auctions",()=>{
     expect(retry).toMatchObject({ok:true,duplicate:true,bidId:first.bidId});
   });
 
+  it("does not allow an auction to outlive the game session",async()=>{
+    const {t,sellerToken,sellerId}=await setup();
+    await expect(t.mutation(api.economy.createAuction,{
+      teamToken:sellerToken,lotResourceCode:"CAPITAL",lotAmount:20,
+      bidResourceCode:"CAPITAL",startingBid:10,minIncrement:5,
+      endsAt:Date.now()+2*60*60_000,idempotencyKey:"auction-after-game-end-001",
+    })).rejects.toThrow("до окончания игры");
+    expect(await amount(t,sellerId)).toBe(100);
+  });
+
   it("does not create duplicate listings for an identical retry",async()=>{
     const {t,sellerToken,sellerId}=await setup();
     const fixedEnd=Date.now()+60_000;
