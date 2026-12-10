@@ -2,14 +2,21 @@
 
 This tool prepares integration before game start using the organiser/author account.
 
-It performs only:
+It performs read-only requests only:
 - author login;
-- `AdminGetLevels(gameID)` to read the pre-start level manager and stable level IDs;
-- `GetGameScenario(gameID)` to read the author scenario export;
-- identity/completeness checks between admin level list and scenario export;
+- `AdminGetLevels(gameID)` and `GetGameScenario(gameID)`;
+- for every level: `AdminGetComment`, `AdminGetLevelSettings`;
+- task IDs and task bodies via `AdminGetTaskIds` / `AdminGetTask`;
+- hint IDs and hint bodies via `AdminGetHintIds` / `AdminGetHint`;
+- bonus IDs and bonus details via `AdminGetBonusIds` / `AdminGetBonus`;
+- sector names, IDs and accepted answers via `AdminGetSectorAnswers`;
+- message IDs and message bodies via `AdminGetMessageIds` / `AdminGetMessage`;
+- records per-method read errors instead of silently treating inaccessible data as empty;
 - writes a private JSON report locally for a short-lived GitHub Actions artifact.
 
-It does NOT create/edit/delete levels, change settings, deliver/cancel the game, enter as a player, submit answers, request hints, change scores, or contact Convex.
+The inspector does NOT create/edit/delete levels, tasks, hints, bonuses, sectors or messages; change settings; deliver/cancel the game; enter as a player; submit answers; request hints; change scores; or contact Convex.
+
+Known limitation: current read methods do not enumerate all uploaded/embedded media assets or whole-game bonuses. The report marks asset enumeration as unsupported; zero discovered assets must not be interpreted as proof that no media exists in Encounter.
 
 Required environment:
 - `ENCOUNTER_DOMAIN=miass.en.cx`
@@ -18,4 +25,4 @@ Required environment:
 - `ENCOUNTER_AUTHOR_PASSWORD`
 - optional `AUTHOR_REPORT_PATH`
 
-The report contains scenario tasks, hints and accepted answers. It must not be committed to Git or printed to workflow logs. Keep it as a restricted Actions artifact and delete it when no longer needed. This is a preparatory author-side read, not a player-progress integration test.
+Never commit the JSON snapshot, credentials, cookies, tokens, HAR files or raw session data. Keep the report as a restricted Actions artifact with short retention. This is a preparatory author-side read, not a player-progress integration test.
