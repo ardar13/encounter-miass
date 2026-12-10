@@ -130,8 +130,13 @@ export const claimObject = mutation({
       .withIndex("by_team_object", (q) => q.eq("teamId", team._id).eq("objectId", object._id)).unique();
     if (priorClaim) throw new Error("Ваша команда уже забирала эту находку");
 
-    const config = await ctx.db.query("gameConfig").first();
-    if (config && config.status !== "live") throw new Error("Игра сейчас не активна");
+    const configs = await ctx.db.query("gameConfig").collect();
+    if (configs.length !== 1) throw new Error("Игровая конфигурация не настроена однозначно");
+    const config = configs[0];
+    const claimTime = Date.now();
+    if (config.status !== "live") throw new Error("Игра сейчас не активна");
+    if (claimTime < config.startsAt) throw new Error("Игра ещё не началась");
+    if (claimTime > config.endsAt) throw new Error("Время игры завершено");
 
     const inventory = await ctx.db.query("teamInventory")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
