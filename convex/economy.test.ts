@@ -51,6 +51,28 @@ async function balance(t: any, teamId: any) {
 }
 
 describe("economy trade offers", () => {
+  it("blocks new operations before start and after the configured end time", async () => {
+    const { t, senderToken, recipientId, senderId } = await setup();
+    const gameId = await t.run(async (ctx) => {
+      const game = await ctx.db.query("gameConfig").first();
+      if (!game) throw new Error("missing game");
+      await ctx.db.patch(game._id, { startsAt: Date.now() + 60_000 });
+      return game._id;
+    });
+    await expect(t.mutation(api.economy.transferResource, {
+      teamToken: senderToken, recipientTeamId: recipientId, resourceCode: "CAPITAL",
+      amount: 5, idempotencyKey: "transfer-before-start-01",
+    })).rejects.toThrow("только во время активной игры");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(gameId, { startsAt: Date.now() - 120_000, endsAt: Date.now() - 60_000 });
+    });
+    await expect(t.mutation(api.economy.transferResource, {
+      teamToken: senderToken, recipientTeamId: recipientId, resourceCode: "CAPITAL",
+      amount: 5, idempotencyKey: "transfer-after-end-01",
+    })).rejects.toThrow("только во время активной игры");
+    expect(await balance(t, senderId)).toBe(100);
+  });
+
   it("blocks new resource operations outside a live game but preserves idempotent retries", async () => {
     const { t, senderToken, recipientId, senderId } = await setup();
     const first = await t.mutation(api.economy.transferResource, {
