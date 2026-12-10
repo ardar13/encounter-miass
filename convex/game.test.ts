@@ -56,6 +56,14 @@ describe("public game data access", () => {
     expect(await t.query(api.game.captureStats, { teamToken: token })).toEqual([]);
   });
 
+  it("hides map and capture ranking after the configured game end", async () => {
+    const { t, token } = await setup({
+      startsAt: Date.now() - 120_000, endsAt: Date.now() - 60_000,
+    });
+    expect(await t.query(api.game.listMapObjects, { teamToken: token })).toEqual([]);
+    expect(await t.query(api.game.captureStats, { teamToken: token })).toEqual([]);
+  });
+
   it("serves map and capture ranking only to an authenticated team during the live window", async () => {
     const { t, token, objectId } = await setup();
     const map = await t.query(api.game.listMapObjects, { teamToken: token });
