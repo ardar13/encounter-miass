@@ -195,6 +195,6 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       </>}
     </>}
 
-    <button onClick={()=>{setEnabled(false);setSecret("");}}>Закрыть панель</button>
+    <button onClick={()=>{void logout({adminToken:token});setEnabled(false);setToken("");setSecret("");}}>Закрыть панель</button>
   </section>;
 }
