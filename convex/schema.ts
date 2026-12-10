@@ -42,6 +42,8 @@ export default defineSchema({
     ),
     weight: v.number(),
     description: v.string(),
+    documentContent: v.optional(v.string()),
+    requiredBonusKeyCode: v.optional(v.string()),
   }),
 
   objectLoot: defineTable({
