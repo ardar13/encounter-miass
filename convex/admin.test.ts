@@ -82,6 +82,29 @@ describe("organizer sessions", () => {
     }
   });
 
+  it("rejects organizer status changes when multiple game configs exist", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      const login = await t.mutation(api.admin.login, { adminSecret: secret });
+      await t.run(async (ctx) => {
+        const now = Date.now();
+        for (let i = 0; i < 2; i++) await ctx.db.insert("gameConfig", {
+          title: `Дублирующая игра ${i}`, status: "setup",
+          startsAt: now + 60_000, endsAt: now + 3_600_000, inventoryLimit: 10,
+        });
+      });
+      await expect(t.mutation(api.admin.setGameStatus, {
+        adminToken: login.token, title: "Новая игра", status: "live",
+        startsAt: Date.now() - 1, endsAt: Date.now() + 3_600_000, inventoryLimit: 10,
+      })).rejects.toThrow("Игровая конфигурация не настроена однозначно");
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
   it("exposes voluntarily shared latest coordinates only to a valid organizer during a live game", async () => {
     const previous = process.env.ADMIN_SECRET;
     process.env.ADMIN_SECRET = secret;
