@@ -563,6 +563,21 @@ export const exchangeAtBank = mutation({
     positiveInteger(args.amountIn, "Количество для обмена");
     const key = args.idempotencyKey.trim();
     if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ операции");
+    const prior = await ctx.db.query("bankOperations")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    const ledgerPrior = await ctx.db.query("economyLedger")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    const tradePrior = await ctx.db.query("tradeOffers")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    if (tradePrior) throw new Error("Ключ идемпотентности уже использован для другой операции");
+    if (prior) {
+      if (prior.teamId !== team._id || prior.kind !== "exchange" ||
+          prior.amountIn !== args.amountIn || prior.rateVersion !== args.rateVersion) {
+        throw new Error("Ключ идемпотентности уже использован для другой операции");
+      }
+      return { ok: true, duplicate: true, amountOut: prior.amountOut, rateVersion: prior.rateVersion };
+    }
+    if (ledgerPrior) throw new Error("Ключ идемпотентности уже использован для другой операции");
     const rate = await ctx.db.query("bankRates")
       .withIndex("by_version", (q) => q.eq("version", args.rateVersion)).unique();
     if (!rate || !rate.active || rate.effectiveFrom > Date.now() ||
@@ -588,23 +603,6 @@ export const exchangeAtBank = mutation({
     }
     const amountOut = numerator / rate.rateDenominator;
     positiveInteger(amountOut, "Количество получаемого ресурса");
-
-    const prior = await ctx.db.query("bankOperations")
-      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
-    const ledgerPrior = await ctx.db.query("economyLedger")
-      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
-    const tradePrior = await ctx.db.query("tradeOffers")
-      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
-    if (tradePrior) throw new Error("Ключ идемпотентности уже использован для другой операции");
-    if (prior) {
-      if (prior.teamId !== team._id || prior.kind !== "exchange" ||
-          prior.fromResource !== rate.fromResource || prior.toResource !== rate.toResource ||
-          prior.amountIn !== args.amountIn || prior.rateVersion !== rate.version) {
-        throw new Error("Ключ идемпотентности уже использован для другой операции");
-      }
-      return { ok: true, duplicate: true, amountOut: prior.amountOut, rateVersion: prior.rateVersion };
-    }
-    if (ledgerPrior) throw new Error("Ключ идемпотентности уже использован для другой операции");
 
     const source = await ctx.db.query("teamBalances")
       .withIndex("by_team_resource", (q) => q.eq("teamId", team._id).eq("resourceCode", rate.fromResource)).unique();
