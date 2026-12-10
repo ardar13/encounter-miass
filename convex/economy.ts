@@ -776,7 +776,15 @@ export const listAuctions = query({
     return await Promise.all(rows.sort((a,b)=>(a.status==="open"?0:1)-(b.status==="open"?0:1)||b.createdAt-a.createdAt).map(async (auction)=>{
       const seller = await ctx.db.get(auction.sellerTeamId);
       const bidder = auction.highestBidderId ? await ctx.db.get(auction.highestBidderId) : null;
-      const myBids = await ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction._id)).collect();
+      const allBids = await ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction._id)).collect();
+      const myBids = allBids.filter((bid)=>bid.bidderTeamId===team._id);
+      const recentBids = await Promise.all(allBids.sort((a,b)=>b.createdAt-a.createdAt).slice(0,20).map(async(bid)=>{
+        const bidderTeam=await ctx.db.get(bid.bidderTeamId);
+        return {
+          id:bid._id, bidderName:bidderTeam?.name??"Команда", amount:bid.amount,
+          status:bid.status, createdAt:bid.createdAt, isMine:bid.bidderTeamId===team._id,
+        };
+      }));
       return {
         id:auction._id, sellerTeamId:auction.sellerTeamId, sellerName:seller?.name??"Команда",
         lotResourceCode:auction.lotResourceCode, lotAmount:auction.lotAmount,
@@ -786,7 +794,7 @@ export const listAuctions = query({
         status:auction.status, endsAt:auction.endsAt, extensionCount:auction.extensionCount ?? 0, createdAt:auction.createdAt,
         isSeller:auction.sellerTeamId===team._id,
         myLeadingBid:auction.highestBidderId===team._id,
-        myBidCount:myBids.filter((bid)=>bid.bidderTeamId===team._id).length,
+        myBidCount:myBids.length, myBids:myBids.sort((a,b)=>b.createdAt-a.createdAt).map((bid)=>({id:bid._id,amount:bid.amount,status:bid.status,createdAt:bid.createdAt})), recentBids,
       };
     }));
   },
