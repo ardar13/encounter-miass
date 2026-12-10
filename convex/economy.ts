@@ -21,7 +21,7 @@ async function requireLiveGame(ctx: any) {
   const game = await ctx.db.query("gameConfig").first();
   const now = Date.now();
   if (!game || game.status !== "live" || now < game.startsAt || now > game.endsAt) {
-    throw new Error("Операции с экономикой доступны только во время активной игры");
+    throw new Error("Операции с экономикой доступны только во время игры (в пределах установленного времени)");
   }
   return game;
 }
