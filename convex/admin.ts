@@ -536,3 +536,50 @@ export const setInitialBalance = mutation({
     return { ok: true, duplicate: false };
   },
 });
+
+export const createStoreItem = mutation({
+  args: {
+    adminSecret: v.string(), code: v.string(), title: v.string(), description: v.string(),
+    priceResourceCode: v.string(), priceAmount: v.number(),
+    rewardResourceCode: v.string(), rewardAmount: v.number(),
+    stockLimit: v.optional(v.number()), perTeamLimit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    requireAdmin(args.adminSecret);
+    const game = await ctx.db.query("gameConfig").first();
+    if (!game || game.status !== "setup") throw new Error("Каталог можно менять только до старта игры");
+    const code = args.code.trim().toUpperCase();
+    const title = args.title.trim(), description = args.description.trim();
+    const priceResourceCode = args.priceResourceCode.trim().toUpperCase();
+    const rewardResourceCode = args.rewardResourceCode.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{2,24}$/.test(code) || title.length < 2 || title.length > 80 ||
+        description.length > 500 || priceResourceCode === rewardResourceCode) {
+      throw new Error("Проверьте код, название, описание и ресурсы товара");
+    }
+    if (!Number.isSafeInteger(args.priceAmount) || args.priceAmount <= 0 ||
+        !Number.isSafeInteger(args.rewardAmount) || args.rewardAmount <= 0) {
+      throw new Error("Цена и награда должны быть положительными целыми числами");
+    }
+    if (args.stockLimit !== undefined && (!Number.isSafeInteger(args.stockLimit) || args.stockLimit <= 0)) {
+      throw new Error("Ограничение запаса должно быть положительным целым числом");
+    }
+    if (args.perTeamLimit !== undefined && (!Number.isSafeInteger(args.perTeamLimit) || args.perTeamLimit <= 0)) {
+      throw new Error("Лимит на команду должен быть положительным целым числом");
+    }
+    if (await ctx.db.query("storeCatalog").withIndex("by_code", (q) => q.eq("code", code)).unique()) {
+      throw new Error("Товар с таким кодом уже существует");
+    }
+    const [price, reward] = await Promise.all([
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", priceResourceCode)).unique(),
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", rewardResourceCode)).unique(),
+    ]);
+    if (!price?.active || !reward?.active) throw new Error("Укажите два существующих активных ресурса");
+    return await ctx.db.insert("storeCatalog", {
+      code, title, description, priceResourceCode, priceAmount: args.priceAmount,
+      rewardResourceCode, rewardAmount: args.rewardAmount,
+      stockLimit: args.stockLimit, perTeamLimit: args.perTeamLimit,
+      stockSold: 0, active: true, createdAt: Date.now(),
+    });
+  },
+});
+
