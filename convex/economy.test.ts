@@ -165,4 +165,27 @@ describe("economy trade offers", () => {
     expect(state.offer?.status).toBe("expired");
     expect(state.escrow).toHaveLength(0);
   });
+
+  it("cancels an outgoing offer and releases escrow only once", async () => {
+    const { t, senderToken, recipientId, senderId } = await setup();
+    const created = await t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 20 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: "trade-test-cancel-06",
+    });
+    const first = await t.mutation(api.economy.cancelTradeOffer, {
+      teamToken: senderToken, offerId: created.offerId,
+    });
+    const second = await t.mutation(api.economy.cancelTradeOffer, {
+      teamToken: senderToken, offerId: created.offerId,
+    });
+    expect(first.status).toBe("cancelled");
+    expect(second.duplicate).toBe(true);
+    expect(await balance(t, senderId)).toBe(100);
+    const escrow = await t.run(async (ctx) => ctx.db.query("tradeEscrow")
+      .withIndex("by_offer", (q) => q.eq("offerId", created.offerId)).collect());
+    expect(escrow).toHaveLength(0);
+  });
+
 });
