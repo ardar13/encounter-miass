@@ -27,5 +27,9 @@ jobs:
         run: npx convex dev --once --typecheck disable
         env:
           CONVEX_AGENT_MODE: anonymous
+      - name: Dependency security report
+        run: |
+          npm audit --json > npm-audit.json || true
+          node -e 'const a=require("./npm-audit.json"); console.log(JSON.stringify({metadata:a.metadata?.vulnerabilities, advisories:Object.entries(a.vulnerabilities||{}).map(([name,v])=>({name,severity:v.severity,range:v.range,fixAvailable:v.fixAvailable,via:v.via.map(x=>typeof x==="string"?x:x.title)}))},null,2))'
       - name: Run tests
         run: npm test
