@@ -133,6 +133,41 @@ describe("final settlement", () => {
     })).rejects.toThrow("заблокированные правила");
   });
 
+
+  it("freezes game configuration after settlement", async () => {
+    const { t } = await setup();
+    await prepareRule(t);
+    await setGameStatus(t, "finished");
+    await t.mutation(api.admin.runSettlement, {
+      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+    });
+    await expect(t.mutation(api.admin.setGameStatus, {
+      adminSecret: ADMIN_SECRET,
+      title: "Тестовая игра",
+      status: "finished",
+      startsAt: Date.now() - 120_000,
+      endsAt: Date.now() + 60_000,
+      inventoryLimit: 10,
+    })).rejects.toThrow("неизменяема");
+  });
+
+  it("rejects a primary resource disabled after the rule was locked", async () => {
+    const { t } = await setup();
+    await prepareRule(t);
+    await setGameStatus(t, "finished");
+    await t.run(async (ctx) => {
+      const resource = await ctx.db.query("resourceTypes")
+        .withIndex("by_code", (q) => q.eq("code", "CAPITAL")).unique();
+      if (!resource) throw new Error("Missing test resource");
+      await ctx.db.patch(resource._id, { active: false });
+    });
+    await expect(t.mutation(api.admin.runSettlement, {
+      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+    })).rejects.toThrow("отключён");
+    const rows = await t.run(async (ctx) => ctx.db.query("settlementResults").collect());
+    expect(rows).toHaveLength(0);
+  });
+
   it("rejects malformed or negative primary balances without writing partial results", async () => {
     const { t, activeTeam } = await setup();
     await prepareRule(t);
