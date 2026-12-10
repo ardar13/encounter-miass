@@ -82,6 +82,30 @@ describe("economy trade offers", () => {
   });
 
 
+
+  it("returns an existing trade on retry after its expiry and game end", async () => {
+    const { t, senderToken, recipientId, senderId } = await setup();
+    const expiresAt = Date.now() + 60_000;
+    const args = {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 5 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 5 }],
+      expiresAt, idempotencyKey: "trade-expired-retry-001",
+    };
+    const first = await t.mutation(api.economy.createTradeOffer, args);
+    expect(first.duplicate).toBe(false);
+    await t.run(async (ctx) => {
+      const game = await ctx.db.query("gameConfig").first();
+      if (!game) throw new Error("missing game");
+      await ctx.db.patch(game._id, { status: "finished" });
+    });
+    const retry = await t.mutation(api.economy.createTradeOffer, args);
+    expect(retry).toMatchObject({ ok: true, duplicate: true, offerId: first.offerId });
+    expect(await balance(t, senderId)).toBe(95);
+    const offers = await t.run(async (ctx) => ctx.db.query("tradeOffers").collect());
+    expect(offers).toHaveLength(1);
+  });
+
   it("reserves offered resources and exchanges both sides exactly once", async () => {
     const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
     const created = await t.mutation(api.economy.createTradeOffer, {
