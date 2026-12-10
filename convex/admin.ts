@@ -313,3 +313,33 @@ export const runSettlement = mutation({
   },
 });
 
+export const settlementOverview = query({
+  args: { adminSecret: v.string() },
+  handler: async (ctx, args) => {
+    requireAdmin(args.adminSecret);
+    const games = await ctx.db.query("gameConfig").collect();
+    const resources = (await ctx.db.query("resourceTypes").collect())
+      .filter((resource) => resource.active && resource.role === "primary")
+      .map((resource) => ({ code: resource.code, name: resource.name }));
+    const rules = await ctx.db.query("settlementRules").collect();
+    const results = await ctx.db.query("settlementResults").collect();
+    const gameId = games.length === 1 ? games[0]._id : null;
+    const gameResults = gameId
+      ? results.filter((result) => result.gameConfigId === gameId)
+      : [];
+    return {
+      game: games.length === 1 ? { id: games[0]._id, title: games[0].title, status: games[0].status } : null,
+      gameCount: games.length,
+      resources,
+      rules: rules.sort((a, b) => b.version - a.version),
+      results: gameResults.map((result) => ({
+        teamId: result.teamId,
+        teamName: (await ctx.db.get(result.teamId))?.name ?? "Команда удалена",
+        totalScore: result.totalScore,
+        rulesVersion: result.rulesVersion,
+        settledAt: result.settledAt,
+      })).sort((a, b) => b.totalScore - a.totalScore),
+    };
+  },
+});
+
