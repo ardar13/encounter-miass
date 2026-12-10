@@ -716,7 +716,8 @@ export const purchaseStoreItem = mutation({
     if (!item || !item.active) throw new Error("Товар отсутствует или снят с продажи");
     // Catalog rows are normally created by the admin mutation, but validate persisted values
     // again at the point of sale so corrupted or manually edited data cannot mutate balances.
-    if (!Number.isSafeInteger(item.priceAmount) || item.priceAmount <= 0 ||
+    if (item.priceResourceCode === item.rewardResourceCode ||
+        !Number.isSafeInteger(item.priceAmount) || item.priceAmount <= 0 ||
         !Number.isSafeInteger(item.rewardAmount) || item.rewardAmount <= 0 ||
         !Number.isSafeInteger(item.stockSold) || item.stockSold < 0 ||
         (item.stockLimit !== undefined && (!Number.isSafeInteger(item.stockLimit) || item.stockLimit <= 0)) ||
