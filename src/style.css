@@ -18,3 +18,14 @@
   .content select{max-width:none;min-height:44px}
   .content a{display:inline-block;padding:7px 0}
 }
+
+/* Interactive geographic map in organizer dispatch */
+.dispatch-map{margin-top:12px;width:100%;min-width:0}
+.dispatch-leaflet-map{height:clamp(340px,52vw,560px);width:100%;border:1px solid #3a4b50;border-radius:6px;z-index:1;background:#d8ded8}
+.dispatch-map .leaflet-container{font-family:Arial,sans-serif}
+.dispatch-map .leaflet-control-attribution{font-size:10px}
+.dispatch-map-legend{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:9px 2px;color:#93a2a9;font-size:11px}
+.dispatch-map-legend a{color:#e2bd70}
+.dispatch-marker-shell{background:transparent;border:0}
+.dispatch-marker{display:block;width:20px;height:20px;border-radius:50%;background:var(--marker-color);border:3px solid white;box-shadow:0 1px 7px #1119,0 0 0 2px var(--marker-color)}
+@media(max-width:600px){.dispatch-leaflet-map{height:55vh;min-height:320px;max-height:480px}.dispatch-map-legend{display:grid;gap:6px}}
