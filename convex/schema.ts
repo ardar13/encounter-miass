@@ -182,6 +182,23 @@ export default defineSchema({
   }).index("by_idempotency", ["idempotencyKey"])
     .index("by_team", ["teamId"]).index("by_team_item", ["teamId", "catalogItemId"]),
 
+
+  auctions: defineTable({
+    sellerTeamId: v.id("teams"), lotResourceCode: v.string(), lotAmount: v.number(),
+    bidResourceCode: v.string(), startingBid: v.number(), minIncrement: v.number(),
+    highestBidAmount: v.optional(v.number()), highestBidderId: v.optional(v.id("teams")),
+    highestBidId: v.optional(v.id("auctionBids")),
+    status: v.union(v.literal("open"), v.literal("sold"), v.literal("no_bids"), v.literal("cancelled")),
+    endsAt: v.number(), idempotencyKey: v.string(), createdAt: v.number(), closedAt: v.optional(v.number()),
+  }).index("by_status_end", ["status","endsAt"]).index("by_seller", ["sellerTeamId"])
+    .index("by_idempotency", ["idempotencyKey"]),
+  auctionBids: defineTable({
+    auctionId: v.id("auctions"), bidderTeamId: v.id("teams"), amount: v.number(),
+    status: v.union(v.literal("leading"), v.literal("outbid"), v.literal("won"), v.literal("refunded")),
+    idempotencyKey: v.string(), createdAt: v.number(),
+  }).index("by_auction", ["auctionId"]).index("by_bidder", ["bidderTeamId"])
+    .index("by_idempotency", ["idempotencyKey"]),
+
   settlementRules: defineTable({
     version: v.number(), status: v.union(v.literal("draft"), v.literal("active"), v.literal("locked")),
     // Explicitly selects the one resource that defines the final score.
