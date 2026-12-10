@@ -409,6 +409,11 @@ export const createBankRate = mutation({
         !to || !to.active || to.role !== "special") {
       throw new Error("Банк первой версии допускает только основной ресурс → специальный ресурс");
     }
+    const activePrimaryResources = (await ctx.db.query("resourceTypes").collect())
+      .filter((resource) => resource.active && resource.role === "primary");
+    if (activePrimaryResources.length !== 1 || activePrimaryResources[0].code !== fromCode) {
+      throw new Error("В системе должен быть ровно один активный основной ресурс, выбранный для банка");
+    }
     const activeRates = (await ctx.db.query("bankRates").collect()).filter((rate) => rate.active);
     if (activeRates.some((rate) => rate.fromResource === fromCode && rate.toResource === toCode &&
         (rate.effectiveTo === undefined || rate.effectiveTo > args.effectiveFrom))) {
