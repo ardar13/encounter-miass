@@ -698,32 +698,39 @@ export const liveDispatch = query({
       return { active: false, gameTitle: config?.title ?? null, players: [] };
     }
     // A manually shared point is considered current for ten minutes only.
-    const locations = (await ctx.db.query("playerLocations").collect())
-      .filter((location) => location.receivedAt >= now - 10 * 60_000);
-    const players = await Promise.all(locations.map(async (location) => {
-      const [player, team] = await Promise.all([
-        ctx.db.get(location.playerId),
-        ctx.db.get(location.teamId),
-      ]);
+    const [locations, teams, allPlayers] = await Promise.all([
+      ctx.db.query("playerLocations").collect(),
+      ctx.db.query("teams").collect(),
+      ctx.db.query("players").collect(),
+    ]);
+    const activeTeams = teams.filter((team) => team.active);
+    const activePlayers = allPlayers.filter((player) => player.active && activeTeams.some((team) => team._id === player.teamId));
+    const currentLocations = locations.filter((location) => location.receivedAt >= now - 10 * 60_000);
+    const players = await Promise.all(currentLocations.map(async (location) => {
+      const [player, team] = await Promise.all([ctx.db.get(location.playerId), ctx.db.get(location.teamId)]);
       if (!player?.active || !team?.active) return null;
       return {
-        playerId: player._id,
-        playerName: player.displayName,
-        teamId: team._id,
-        teamName: team.name,
-        latitude: location.latitude,
-        longitude: location.longitude,
-        accuracy: location.accuracy,
-        measuredAt: location.measuredAt,
-        receivedAt: location.receivedAt,
+        playerId: player._id, playerName: player.displayName, teamId: team._id, teamName: team.name,
+        latitude: location.latitude, longitude: location.longitude, accuracy: location.accuracy,
+        measuredAt: location.measuredAt, receivedAt: location.receivedAt,
+        signalStatus: location.receivedAt >= now - 2 * 60_000 ? "fresh" as const : "aging" as const,
       };
     }));
-    return {
-      active: true,
-      gameTitle: config.title,
-      players: players.filter((player): player is NonNullable<typeof player> => player !== null)
-        .sort((a, b) => a.teamName.localeCompare(b.teamName) || a.playerName.localeCompare(b.playerName)),
-    };
+    const visiblePlayers = players.filter((player): player is NonNullable<typeof player> => player !== null)
+      .sort((a, b) => a.teamName.localeCompare(b.teamName) || a.playerName.localeCompare(b.playerName));
+    const teamSummary = activeTeams.map((team) => {
+      const teamPlayers = activePlayers.filter((player) => player.teamId === team._id);
+      const points = visiblePlayers.filter((player) => player.teamId === team._id);
+      const lastReceivedAt = points.reduce<number | null>((latest, point) =>
+        latest === null || point.receivedAt > latest ? point.receivedAt : latest, null);
+      return {
+        teamId: team._id, teamName: team.name, activePlayerCount: teamPlayers.length,
+        sharingPlayerCount: points.length, lastReceivedAt,
+        signalStatus: points.length === 0 ? "none" as const :
+          points.some((point) => point.signalStatus === "fresh") ? "fresh" as const : "aging" as const,
+      };
+    }).sort((a, b) => a.teamName.localeCompare(b.teamName));
+    return { active: true, gameTitle: config.title, players: visiblePlayers, teams: teamSummary };
   },
 });
 
