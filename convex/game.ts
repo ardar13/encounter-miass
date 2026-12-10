@@ -19,20 +19,26 @@ async function requireTeam(ctx: any, token: string) {
 }
 
 export const registerTeam = mutation({
-  args: { name: v.string(), accessCode: v.string() },
+  args: { name: v.string(), accessCode: v.string(), teamToken: v.string() },
   handler: async (ctx, args) => {
     const expected = process.env.GAME_JOIN_CODE;
     if (!expected || args.accessCode !== expected) throw new Error("Неверный код доступа к игре");
     const name = args.name.trim();
     if (name.length < 2 || name.length > 40) throw new Error("Название команды: от 2 до 40 символов");
-    const bytes = new Uint8Array(32);
-    crypto.getRandomValues(bytes);
-    const teamToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-    const sessionToken = await digest(teamToken);
+    // The client persists this random token before sending the mutation.
+    // Repeating the same request after a lost response returns the same team.
+    if (!/^[a-f0-9]{64}$/i.test(args.teamToken)) throw new Error("Некорректный ключ регистрации команды");
+    const sessionToken = await digest(args.teamToken);
+    const existing = await ctx.db.query("teams")
+      .withIndex("by_session_token", (q) => q.eq("sessionToken", sessionToken)).unique();
+    if (existing) {
+      if (existing.name !== name) throw new Error("Этот ключ уже связан с другой командой. Повторите регистрацию с первоначальным названием.");
+      return { teamId: existing._id, teamToken: args.teamToken, name: existing.name, duplicate: true };
+    }
     const teamId = await ctx.db.insert("teams", {
       name, sessionToken, score: 0, createdAt: Date.now(), active: true,
     });
-    return { teamId, teamToken, name };
+    return { teamId, teamToken: args.teamToken, name, duplicate: false };
   },
 });
 
