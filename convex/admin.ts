@@ -126,7 +126,7 @@ export const updateObject = mutation({
   },
   handler: async (ctx, args) => {
     await requireAdmin(ctx, args.adminToken);
-    const { adminSecret, objectId, ...patch } = args;
+    const { adminToken, objectId, ...patch } = args;
     const object = await ctx.db.get(objectId);
     if (!object) throw new Error("Объект не найден");
     if (patch.x !== undefined && (patch.x < 0 || patch.x > 100)) throw new Error("X должен быть от 0 до 100");
