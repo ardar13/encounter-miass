@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 
 async function digest(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
@@ -122,6 +123,83 @@ export const revokeMySession = mutation({
   handler: async (ctx, args) => {
     const { session } = await requirePlayer(ctx, args.playerToken);
     await ctx.db.patch(session._id, { revokedAt: Date.now() });
+    return { ok: true };
+  },
+});
+
+
+/** Explicit, one-shot location share. No background tracking or location history. */
+export const shareMyLocation = mutation({
+  args: {
+    playerToken: v.string(),
+    latitude: v.number(),
+    longitude: v.number(),
+    accuracy: v.number(),
+    measuredAt: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const { player, team, session } = await requirePlayer(ctx, args.playerToken);
+    if (!Number.isFinite(args.latitude) || args.latitude < -90 || args.latitude > 90) {
+      throw new Error("Некорректная широта");
+    }
+    if (!Number.isFinite(args.longitude) || args.longitude < -180 || args.longitude > 180) {
+      throw new Error("Некорректная долгота");
+    }
+    if (!Number.isFinite(args.accuracy) || args.accuracy <= 0 || args.accuracy > 1000) {
+      throw new Error("Недопустимая точность GPS (максимум 1000 м)");
+    }
+    const now = Date.now();
+    if (!Number.isFinite(args.measuredAt) || args.measuredAt > now + 60_000 || args.measuredAt < now - 5 * 60_000) {
+      throw new Error("Координаты устарели. Запросите геопозицию повторно.");
+    }
+    const config = await ctx.db.query("gameConfig").first();
+    if (!config || config.status !== "live" || now < config.startsAt || now > config.endsAt) {
+      throw new Error("Передача геопозиции доступна только во время активной игры");
+    }
+    const consentAt = now;
+    await ctx.db.patch(session._id, { consentAt, lastUsedAt: now });
+    const existing = await ctx.db.query("playerLocations")
+      .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
+    const location = {
+      playerId: player._id,
+      teamId: team._id,
+      latitude: args.latitude,
+      longitude: args.longitude,
+      accuracy: args.accuracy,
+      measuredAt: args.measuredAt,
+      receivedAt: now,
+      consentAt,
+    };
+    if (existing) await ctx.db.patch(existing._id, location);
+    else await ctx.db.insert("playerLocations", location);
+    return { ok: true, receivedAt: now, accuracy: args.accuracy };
+  },
+});
+
+/** The participant can inspect only their own sharing state, never another player's point. */
+export const myLocationStatus = query({
+  args: { playerToken: v.string() },
+  handler: async (ctx, args) => {
+    const { player } = await requirePlayer(ctx, args.playerToken);
+    const location = await ctx.db.query("playerLocations")
+      .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
+    return location ? {
+      sharing: true,
+      receivedAt: location.receivedAt,
+      accuracy: location.accuracy,
+    } : { sharing: false };
+  },
+});
+
+/** Stops sharing immediately and deletes the only stored point for this player. */
+export const stopSharingLocation = mutation({
+  args: { playerToken: v.string() },
+  handler: async (ctx, args) => {
+    const { player, session } = await requirePlayer(ctx, args.playerToken);
+    const location = await ctx.db.query("playerLocations")
+      .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
+    if (location) await ctx.db.delete(location._id);
+    await ctx.db.patch(session._id, { consentAt: undefined, lastUsedAt: Date.now() });
     return { ok: true };
   },
 });
