@@ -118,7 +118,8 @@ export default defineSchema({
     teamId: v.id("teams"), bonusKeyId: v.id("bonusKeys"),
     sourceEventId: v.string(), acquiredAt: v.number(),
   }).index("by_team_key", ["teamId", "bonusKeyId"])
-    .index("by_source_event", ["sourceEventId"]).index("by_team", ["teamId"]),
+    .index("by_source_event", ["sourceEventId"]).index("by_team", ["teamId"])
+    .index("by_bonus_key", ["bonusKeyId"]),
 
   encounterTeamLinks: defineTable({
     encounterGameId: v.string(), encounterTeamId: v.string(), teamId: v.id("teams"),
