@@ -64,6 +64,8 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const storeCatalog = useQuery(api.admin.storeCatalogOverview, enabled && secret ? {adminSecret:secret} : "skip") as any[] | undefined;
   const createStoreItem = useMutation(api.admin.createStoreItem);
   const setStoreItemActive = useMutation(api.admin.setStoreItemActive);
+  const auctionOverview = useQuery(api.admin.auctionOverview, enabled && secret ? {adminSecret:secret} : "skip") as any[] | undefined;
+  const adminCancelAuction = useMutation(api.economy.adminCancelAuction);
 
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
   if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={async()=>{try{await verify({adminSecret:secret});setEnabled(true);}catch(e){onNotice(e instanceof Error?e.message:"Ошибка проверки ключа");}}}>Открыть панель</button></section>;
@@ -91,6 +93,22 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
     <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
     <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
     <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
+
+
+    <h3>Активные аукционы</h3>
+    <p>Принудительная отмена возвращает лот продавцу и все действующие резервы ставок участникам. Перебитые ставки уже возвращены ранее.</p>
+    {!auctionOverview ? <p>Загрузка аукционов…</p> : auctionOverview.length===0 ? <p>Активных аукционов нет.</p> : auctionOverview.map((auction:any)=><div className="rank" key={auction.id}>
+      <span><b>{auction.sellerName}</b> · лот {auction.lotAmount} {auction.lotResourceCode}<br/><small>
+        Ставок: {auction.bidCount} · текущая ставка: {auction.highestBidAmount??"нет"} {auction.bidResourceCode}
+        {auction.highestBidderName ? " · лидер: "+auction.highestBidderName : ""}<br/>
+        Завершение: {new Date(auction.endsAt).toLocaleString()}
+      </small></span>
+      <button className="danger" onClick={()=>run(async()=>{
+        if(!window.confirm("Отменить аукцион? Лот и действующая ставка будут возвращены владельцам.")) return;
+        const result=await adminCancelAuction({adminSecret:secret,auctionId:auction.id});
+        onNotice(result.duplicate?"Аукцион уже закрыт.":"Аукцион отменён. Возвращённых действующих ставок: "+(result.refundedBids??0)+".");
+      },"Аукцион отменён")}>Отменить торги</button>
+    </div>)}
 
     <h3>Настройка ресурсов и стартовых балансов</h3>
     {!settlementData ? <p>Загрузка конфигурации…</p> : <>
