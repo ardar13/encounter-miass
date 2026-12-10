@@ -92,6 +92,7 @@ export const addLoot = mutation({
     adminSecret: v.string(), objectId: v.id("mapObjects"), title: v.string(),
     category: v.union(v.literal("document"), v.literal("finance"), v.literal("identity"), v.literal("key"), v.literal("evidence"), v.literal("false_lead")),
     weight: v.number(), description: v.string(),
+    documentContent: v.optional(v.string()), requiredBonusKeyCode: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     requireAdmin(args.adminSecret);
@@ -101,6 +102,8 @@ export const addLoot = mutation({
     const lootId = await ctx.db.insert("lootItems", {
       title: args.title.trim(), category: args.category, weight: args.weight,
       description: args.description.trim().slice(0, 500),
+      documentContent: args.documentContent?.trim().slice(0, 10000),
+      requiredBonusKeyCode: args.requiredBonusKeyCode?.trim().toUpperCase(),
     });
     await ctx.db.insert("objectLoot", { objectId: args.objectId, lootId });
     return { lootId };
