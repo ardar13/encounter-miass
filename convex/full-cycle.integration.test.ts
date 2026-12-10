@@ -85,6 +85,9 @@ describe("full game cycle integration", () => {
     expect(concurrent.every((result) => result.ok && result.duplicate)).toBe(true);
     const claimRowsAfterConcurrentRetry = await t.run(async (ctx) => ctx.db.query("teamClaims").collect());
     expect(claimRowsAfterConcurrentRetry).toHaveLength(1);
+    await expect(t.mutation(api.game.claimObject, {
+      teamToken: second.teamToken, objectId, fieldCode,
+    })).rejects.toThrow("Объект уже недоступен");
 
     const evidenceArgs = {
       teamToken: first.teamToken,
@@ -104,6 +107,10 @@ describe("full game cycle integration", () => {
       adminToken: ADMIN_TOKEN, title: "Двенадцать стульев — интеграционный тест",
       status: "finished", startsAt, endsAt, inventoryLimit: 12,
     });
+    const lateClaimRetry = await t.mutation(api.game.claimObject, {
+      teamToken: first.teamToken, objectId, fieldCode: "STALE-CLIENT-CODE",
+    });
+    expect(lateClaimRetry).toMatchObject({ ok: true, duplicate: true, capturePoints: 7 });
 
     const settled = await t.mutation(api.admin.runSettlement, {
       adminToken: ADMIN_TOKEN, rulesVersion: 1,
