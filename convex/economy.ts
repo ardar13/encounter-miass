@@ -767,3 +767,180 @@ export const listMyStorePurchases = query({
   },
 });
 
+
+export const listAuctions = query({
+  args: { teamToken: v.string() },
+  handler: async (ctx,args) => {
+    const team = await requireTeam(ctx,args.teamToken);
+    const rows = await ctx.db.query("auctions").collect();
+    return await Promise.all(rows.sort((a,b)=>(a.status==="open"?0:1)-(b.status==="open"?0:1)||b.createdAt-a.createdAt).map(async (auction)=>{
+      const seller = await ctx.db.get(auction.sellerTeamId);
+      const bidder = auction.highestBidderId ? await ctx.db.get(auction.highestBidderId) : null;
+      const myBids = await ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction._id)).collect();
+      return {
+        id:auction._id, sellerTeamId:auction.sellerTeamId, sellerName:seller?.name??"Команда",
+        lotResourceCode:auction.lotResourceCode, lotAmount:auction.lotAmount,
+        bidResourceCode:auction.bidResourceCode, startingBid:auction.startingBid,
+        minIncrement:auction.minIncrement, highestBidAmount:auction.highestBidAmount??null,
+        highestBidderId:auction.highestBidderId??null, highestBidderName:bidder?.name??null,
+        status:auction.status, endsAt:auction.endsAt, createdAt:auction.createdAt,
+        isSeller:auction.sellerTeamId===team._id,
+        myLeadingBid:auction.highestBidderId===team._id,
+        myBidCount:myBids.filter((bid)=>bid.bidderTeamId===team._id).length,
+      };
+    }));
+  },
+});
+
+export const createAuction = mutation({
+  args: {
+    teamToken:v.string(), lotResourceCode:v.string(), lotAmount:v.number(),
+    bidResourceCode:v.string(), startingBid:v.number(), minIncrement:v.number(),
+    endsAt:v.number(), idempotencyKey:v.string(),
+  },
+  handler:async(ctx,args)=>{
+    const seller=await requireTeam(ctx,args.teamToken);
+    const game=await ctx.db.query("gameConfig").first();
+    if(!game||game.status!=="live") throw new Error("Аукционы доступны только во время игры");
+    const lotCode=args.lotResourceCode.trim().toUpperCase(), bidCode=args.bidResourceCode.trim().toUpperCase();
+    positiveInteger(args.lotAmount,"Размер лота");
+    positiveInteger(args.startingBid,"Начальная ставка");
+    positiveInteger(args.minIncrement,"Минимальный шаг");
+    const now=Date.now(), key=args.idempotencyKey.trim();
+    if(key.length<8||key.length>120) throw new Error("Некорректный ключ аукциона");
+    if(!Number.isSafeInteger(args.endsAt)||args.endsAt<=now+30_000||args.endsAt>now+24*60*60_000)
+      throw new Error("Аукцион должен завершаться не ранее чем через 30 секунд и не позднее чем через 24 часа");
+    const prior=await ctx.db.query("auctions").withIndex("by_idempotency",(q)=>q.eq("idempotencyKey",key)).unique();
+    if(prior){
+      const same=prior.sellerTeamId===seller._id&&prior.lotResourceCode===lotCode&&prior.lotAmount===args.lotAmount&&
+        prior.bidResourceCode===bidCode&&prior.startingBid===args.startingBid&&prior.minIncrement===args.minIncrement&&prior.endsAt===args.endsAt;
+      if(!same) throw new Error("Ключ аукциона уже использован для другого лота");
+      return {ok:true,duplicate:true,auctionId:prior._id};
+    }
+    const [lotType,bidType]=await Promise.all([
+      ctx.db.query("resourceTypes").withIndex("by_code",(q)=>q.eq("code",lotCode)).unique(),
+      ctx.db.query("resourceTypes").withIndex("by_code",(q)=>q.eq("code",bidCode)).unique(),
+    ]);
+    if(!lotType?.active||!lotType.transferable||!bidType?.active||!bidType.transferable)
+      throw new Error("Лот и валюта ставок должны быть активными передаваемыми ресурсами");
+    const balance=await tradeBalance(ctx,seller._id,lotCode);
+    if(!balance||balance.amount<args.lotAmount) throw new Error("Недостаточно ресурса для выставления лота");
+    validStoredBalance(balance.amount,"продавца");
+    await tradeChange(ctx,seller._id,lotCode,-args.lotAmount,now);
+    const auctionId=await ctx.db.insert("auctions",{
+      sellerTeamId:seller._id,lotResourceCode:lotCode,lotAmount:args.lotAmount,
+      bidResourceCode:bidCode,startingBid:args.startingBid,minIncrement:args.minIncrement,
+      status:"open",endsAt:args.endsAt,idempotencyKey:key,createdAt:now,
+    });
+    await ctx.db.insert("economyLedger",{
+      kind:"trade_reserve",resourceCode:lotCode,amount:args.lotAmount,fromTeamId:seller._id,
+      actor:seller.name,reason:"Резервирование лота для аукциона",
+      idempotencyKey:`${auctionId}:lot-reserve`,createdAt:now,
+    });
+    await ctx.scheduler.runAt(args.endsAt,internal.economy.closeAuction,{auctionId});
+    await ctx.db.insert("actionLog",{teamId:seller._id,action:"auction_created",detail:`Выставлен лот ${args.lotAmount} ${lotCode}`,createdAt:now});
+    return {ok:true,duplicate:false,auctionId};
+  },
+});
+
+export const placeAuctionBid = mutation({
+  args:{teamToken:v.string(),auctionId:v.id("auctions"),amount:v.number(),idempotencyKey:v.string()},
+  handler:async(ctx,args)=>{
+    const bidder=await requireTeam(ctx,args.teamToken);
+    const auction=await ctx.db.get(args.auctionId);
+    if(!auction||auction.status!=="open") throw new Error("Аукцион уже закрыт или не найден");
+    if(auction.sellerTeamId===bidder._id) throw new Error("Продавец не может делать ставки на собственный лот");
+    const now=Date.now();
+    if(now>=auction.endsAt) throw new Error("Время торгов завершено");
+    positiveInteger(args.amount,"Ставка");
+    const key=args.idempotencyKey.trim();
+    if(key.length<8||key.length>120) throw new Error("Некорректный ключ ставки");
+    const duplicate=await ctx.db.query("auctionBids").withIndex("by_idempotency",(q)=>q.eq("idempotencyKey",key)).unique();
+    if(duplicate){
+      if(duplicate.auctionId!==auction._id||duplicate.bidderTeamId!==bidder._id||duplicate.amount!==args.amount)
+        throw new Error("Ключ ставки уже использован для другой операции");
+      return {ok:true,duplicate:true,bidId:duplicate._id};
+    }
+    const minimum=auction.highestBidAmount===undefined?auction.startingBid:auction.highestBidAmount+auction.minIncrement;
+    if(args.amount<minimum) throw new Error(`Минимальная следующая ставка: ${minimum}`);
+    const type=await ctx.db.query("resourceTypes").withIndex("by_code",(q)=>q.eq("code",auction.bidResourceCode)).unique();
+    if(!type?.active||!type.transferable) throw new Error("Ресурс ставок временно недоступен");
+    const bidderBalance=await tradeBalance(ctx,bidder._id,auction.bidResourceCode);
+    if(!bidderBalance||bidderBalance.amount<args.amount) throw new Error("Недостаточно средств для ставки");
+    validStoredBalance(bidderBalance.amount,"участника торгов");
+    await tradeChange(ctx,bidder._id,auction.bidResourceCode,-args.amount,now);
+    if(auction.highestBidId&&auction.highestBidderId&&auction.highestBidAmount!==undefined){
+      await tradeChange(ctx,auction.highestBidderId,auction.bidResourceCode,auction.highestBidAmount,now);
+      await ctx.db.patch(auction.highestBidId,{status:"outbid"});
+      await ctx.db.insert("economyLedger",{
+        kind:"trade_release",resourceCode:auction.bidResourceCode,amount:auction.highestBidAmount,
+        toTeamId:auction.highestBidderId,actor:"auction",reason:"Возврат ставки после перебивания",
+        idempotencyKey:`${auction.highestBidId}:outbid-refund`,createdAt:now,
+      });
+    }
+    const bidId=await ctx.db.insert("auctionBids",{
+      auctionId:auction._id,bidderTeamId:bidder._id,amount:args.amount,status:"leading",
+      idempotencyKey:key,createdAt:now,
+    });
+    await ctx.db.patch(auction._id,{highestBidAmount:args.amount,highestBidderId:bidder._id,highestBidId:bidId});
+    await ctx.db.insert("economyLedger",{
+      kind:"trade_reserve",resourceCode:auction.bidResourceCode,amount:args.amount,fromTeamId:bidder._id,
+      actor:bidder.name,reason:"Резервирование ставки на аукционе",
+      idempotencyKey:`${bidId}:bid-reserve`,createdAt:now,
+    });
+    await ctx.db.insert("actionLog",{teamId:bidder._id,action:"auction_bid",detail:`Ставка ${args.amount} ${auction.bidResourceCode}`,createdAt:now});
+    return {ok:true,duplicate:false,bidId};
+  },
+});
+
+export const closeAuction = internalMutation({
+  args:{auctionId:v.id("auctions")},
+  handler:async(ctx,args)=>{
+    const auction=await ctx.db.get(args.auctionId);
+    if(!auction||auction.status!=="open") return {ok:true,duplicate:true};
+    const now=Date.now();
+    if(now<auction.endsAt){
+      await ctx.scheduler.runAt(auction.endsAt,internal.economy.closeAuction,{auctionId:auction._id});
+      return {ok:true,rescheduled:true};
+    }
+    const seller=await ctx.db.get(auction.sellerTeamId);
+    const bidder=auction.highestBidderId?await ctx.db.get(auction.highestBidderId):null;
+    if(auction.highestBidderId&&auction.highestBidAmount!==undefined&&auction.highestBidId&&bidder?.active){
+      await tradeChange(ctx,auction.sellerTeamId,auction.bidResourceCode,auction.highestBidAmount,now);
+      await tradeChange(ctx,bidder._id,auction.lotResourceCode,auction.lotAmount,now);
+      await ctx.db.patch(auction.highestBidId,{status:"won"});
+      await ctx.db.patch(auction._id,{status:"sold",closedAt:now});
+      await ctx.db.insert("economyLedger",{
+        kind:"transfer",resourceCode:auction.bidResourceCode,amount:auction.highestBidAmount,
+        fromTeamId:bidder._id,toTeamId:auction.sellerTeamId,actor:"auction",
+        reason:"Оплата выигранного аукциона",idempotencyKey:`${auction._id}:settle-payment`,createdAt:now,
+      });
+      await ctx.db.insert("economyLedger",{
+        kind:"transfer",resourceCode:auction.lotResourceCode,amount:auction.lotAmount,
+        fromTeamId:auction.sellerTeamId,toTeamId:bidder._id,actor:"auction",
+        reason:"Передача выигранного лота",idempotencyKey:`${auction._id}:settle-lot`,createdAt:now,
+      });
+      await ctx.db.insert("actionLog",{teamId:bidder._id,action:"auction_won",detail:`Выигран аукцион ${auction._id}`,createdAt:now});
+      return {ok:true,status:"sold"};
+    }
+    // No valid winner: return the reserved lot and any outstanding bid.
+    await tradeChange(ctx,auction.sellerTeamId,auction.lotResourceCode,auction.lotAmount,now);
+    if(auction.highestBidderId&&auction.highestBidAmount!==undefined&&auction.highestBidId){
+      await tradeChange(ctx,auction.highestBidderId,auction.bidResourceCode,auction.highestBidAmount,now);
+      await ctx.db.patch(auction.highestBidId,{status:"refunded"});
+      await ctx.db.insert("economyLedger",{
+        kind:"trade_release",resourceCode:auction.bidResourceCode,amount:auction.highestBidAmount,
+        toTeamId:auction.highestBidderId,actor:"auction",reason:"Возврат ставки: аукцион не состоялся",
+        idempotencyKey:`${auction.highestBidId}:close-refund`,createdAt:now,
+      });
+    }
+    await ctx.db.patch(auction._id,{status:auction.highestBidId?"cancelled":"no_bids",closedAt:now});
+    await ctx.db.insert("economyLedger",{
+      kind:"trade_release",resourceCode:auction.lotResourceCode,amount:auction.lotAmount,
+      toTeamId:auction.sellerTeamId,actor:"auction",reason:"Возврат лота: аукцион не состоялся",
+      idempotencyKey:`${auction._id}:lot-release`,createdAt:now,
+    });
+    return {ok:true,status:auction.highestBidId?"cancelled":"no_bids"};
+  },
+});
+
