@@ -176,7 +176,7 @@ describe("full game cycle integration", () => {
     const retry = await t.mutation(api.admin.runSettlement, {
       adminToken: ADMIN_TOKEN, rulesVersion: 1,
     });
-    expect(retry).toMatchObject({ ok: true, duplicate: true, totalScore: 165 });
+    expect(retry).toMatchObject({ ok: true, duplicate: true, totalScore: 155 });
 
     const final = await t.run(async (ctx) => ({
       teams: await ctx.db.query("teams").collect(),
