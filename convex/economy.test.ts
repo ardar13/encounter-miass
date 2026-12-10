@@ -520,6 +520,24 @@ describe("one-way bank exchange", () => {
     expect(ledger).toMatchObject({ kind: "exchange", resourceCode: "CAPITAL", amount: 20 });
   });
 
+
+  it("returns the original bank result when an idempotent retry arrives after rate expiry", async () => {
+    const { t, senderToken, senderId } = await setup();
+    await addRate(t);
+    const args = { teamToken: senderToken, rateVersion: 1, amountIn: 20, idempotencyKey: "bank-exchange-retry-05" };
+    const first = await t.mutation(api.economy.exchangeAtBank, args);
+    await t.run(async (ctx) => {
+      const rate = await ctx.db.query("bankRates").withIndex("by_version", (q) => q.eq("version", 1)).unique();
+      if (!rate) throw new Error("Missing test rate");
+      await ctx.db.patch(rate._id, { effectiveTo: Date.now() - 1 });
+    });
+    const retry = await t.mutation(api.economy.exchangeAtBank, args);
+    expect(retry).toMatchObject({ ok: true, duplicate: true, amountOut: first.amountOut });
+    const rows = await t.run(async (ctx) => ctx.db.query("teamBalances")
+      .withIndex("by_team", (q) => q.eq("teamId", senderId)).collect());
+    expect(rows.find((row) => row.resourceCode === "CAPITAL")?.amount).toBe(80);
+  });
+
   it("rejects fractional output and insufficient primary balance without partial writes", async () => {
     const { t, senderToken, senderId } = await setup();
     await addRate(t);
