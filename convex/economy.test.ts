@@ -400,6 +400,38 @@ describe("economy trade offers", () => {
     });
   });
 
+  it("prevents reusing one idempotency key across trade offers and direct transfers", async () => {
+    const { t, senderToken, recipientId, senderId } = await setup();
+    const key = "global-operation-key-01";
+    await t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 5 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: key,
+    });
+    await expect(t.mutation(api.economy.transferResource, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      resourceCode: "CAPITAL", amount: 1, idempotencyKey: key,
+    })).rejects.toThrow("Ключ идемпотентности уже использован для другой операции");
+    expect(await balance(t, senderId)).toBe(90);
+  });
+
+  it("prevents a trade offer key from colliding with an existing ledger operation", async () => {
+    const { t, senderToken, recipientId, senderId } = await setup();
+    const key = "global-operation-key-02";
+    await t.mutation(api.economy.transferResource, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      resourceCode: "CAPITAL", amount: 10, idempotencyKey: key,
+    });
+    await expect(t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 5 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 5 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: key,
+    })).rejects.toThrow("Ключ идемпотентности уже использован для другой операции");
+    expect(await balance(t, senderId)).toBe(90);
+  });
+
   it("rejects transfer key reuse with changed parameters without moving balances", async () => {
     const { t, senderToken, senderId, recipientId } = await setup();
     const args = {
