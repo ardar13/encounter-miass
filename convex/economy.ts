@@ -936,10 +936,15 @@ export const cancelAuction = mutation({
 });
 
 export const adminCancelAuction = mutation({
-  args:{adminSecret:v.string(),auctionId:v.id("auctions")},
+  args:{adminToken:v.string(),auctionId:v.id("auctions")},
   handler:async(ctx,args)=>{
-    const expected=process.env.ADMIN_SECRET;
-    if(!expected||args.adminSecret!==expected) throw new Error("Неверный административный ключ");
+    if (!args.adminToken || args.adminToken.length < 32) throw new Error("Административная сессия недействительна");
+    const tokenHash = await digest(args.adminToken);
+    const session = await ctx.db.query("adminSessions")
+      .withIndex("by_token_hash", (q) => q.eq("tokenHash", tokenHash)).unique();
+    if (!session || session.revokedAt !== undefined || session.expiresAt <= Date.now()) {
+      throw new Error("Административная сессия истекла или отозвана");
+    }
     const auction=await ctx.db.get(args.auctionId);
     if(!auction) throw new Error("Аукцион не найден");
     if(auction.status!=="open") return {ok:true,duplicate:true,status:auction.status};
