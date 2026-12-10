@@ -635,6 +635,13 @@ export const exchangeAtBank = mutation({
       idempotencyKey: key, createdAt: now,
       metadata: JSON.stringify({ toResource: rate.toResource, amountOut, rateVersion: rate.version }),
     });
+    await ctx.db.insert("economyLedger", {
+      kind: "exchange", resourceCode: rate.toResource, amount: amountOut,
+      toTeamId: team._id, actor: "bank",
+      reason: `Зачисление по обмену: ${rate.fromResource} → ${rate.toResource}; списано ${args.amountIn}; курс v${rate.version}`,
+      idempotencyKey: `${key}:credit`, createdAt: now,
+      metadata: JSON.stringify({ fromResource: rate.fromResource, amountIn: args.amountIn, rateVersion: rate.version }),
+    });
     await ctx.db.insert("actionLog", {
       teamId: team._id, action: "bank_exchange",
       detail: `Обменено ${args.amountIn} ${rate.fromResource} на ${amountOut} ${rate.toResource} по курсу v${rate.version}`,
