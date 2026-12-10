@@ -68,6 +68,180 @@ export const listTradeTargets = query({
   },
 });
 
+
+type TradeLine = { resourceCode: string; amount: number };
+
+function normalizeTradeLines(lines: TradeLine[], label: string): TradeLine[] {
+  if (!Array.isArray(lines) || lines.length === 0 || lines.length > 10) throw new Error(`${label}: укажите от 1 до 10 ресурсов`);
+  const normalized = lines.map((line) => ({ resourceCode: line.resourceCode.trim().toUpperCase(), amount: line.amount }));
+  const seen = new Set<string>();
+  for (const line of normalized) {
+    if (!/^[A-Z0-9_-]{2,24}$/.test(line.resourceCode)) throw new Error(`${label}: некорректный код ресурса`);
+    positiveInteger(line.amount, `${label}: количество`);
+    if (seen.has(line.resourceCode)) throw new Error(`${label}: ресурс указан несколько раз`);
+    seen.add(line.resourceCode);
+  }
+  return normalized;
+}
+
+async function tradeBalance(ctx: any, teamId: any, code: string) {
+  return await ctx.db.query("teamBalances").withIndex("by_team_resource",
+    (q: any) => q.eq("teamId", teamId).eq("resourceCode", code)).unique();
+}
+
+async function tradeChange(ctx: any, teamId: any, code: string, delta: number, now: number) {
+  const balance = await tradeBalance(ctx, teamId, code);
+  if (balance) validStoredBalance(balance.amount, "торговой операции");
+  const next = (balance?.amount ?? 0) + delta;
+  if (!Number.isSafeInteger(next) || next < 0) throw new Error("Недостаточно ресурса или превышен диапазон баланса");
+  if (balance) await ctx.db.patch(balance._id, { amount: next, updatedAt: now });
+  else if (delta > 0) await ctx.db.insert("teamBalances", { teamId, resourceCode: code, amount: next, updatedAt: now });
+  return next;
+}
+
+async function assertTradeable(ctx: any, code: string) {
+  const resource = await ctx.db.query("resourceTypes").withIndex("by_code",
+    (q: any) => q.eq("code", code)).unique();
+  if (!resource || !resource.active || !resource.transferable) throw new Error(`Ресурс ${code} нельзя использовать в торговле`);
+}
+
+export const createTradeOffer = mutation({
+  args: {
+    teamToken: v.string(), recipientTeamId: v.id("teams"),
+    offeredResources: v.array(v.object({ resourceCode: v.string(), amount: v.number() })),
+    requestedResources: v.array(v.object({ resourceCode: v.string(), amount: v.number() })),
+    expiresAt: v.number(), idempotencyKey: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const sender = await requireTeam(ctx, args.teamToken);
+    if (sender._id === args.recipientTeamId) throw new Error("Нельзя предложить сделку своей команде");
+    const recipient = await ctx.db.get(args.recipientTeamId);
+    if (!recipient || !recipient.active) throw new Error("Команда-получатель недоступна");
+    const offered = normalizeTradeLines(args.offeredResources, "Предлагаемая сторона");
+    const requested = normalizeTradeLines(args.requestedResources, "Запрашиваемая сторона");
+    const key = args.idempotencyKey.trim(), now = Date.now();
+    if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ операции");
+    if (!Number.isSafeInteger(args.expiresAt) || args.expiresAt <= now) throw new Error("Срок действия предложения должен быть в будущем");
+    const duplicate = await ctx.db.query("tradeOffers").withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    if (duplicate) {
+      const same = duplicate.fromTeamId === sender._id && duplicate.toTeamId === recipient._id &&
+        JSON.stringify(duplicate.offeredResources) === JSON.stringify(offered) &&
+        JSON.stringify(duplicate.requestedResources) === JSON.stringify(requested) && duplicate.expiresAt === args.expiresAt;
+      if (!same) throw new Error("Ключ идемпотентности уже использован для другой сделки");
+      return { ok: true, duplicate: true, offerId: duplicate._id, status: duplicate.status };
+    }
+    for (const line of [...offered, ...requested]) await assertTradeable(ctx, line.resourceCode);
+    for (const line of offered) {
+      const balance = await tradeBalance(ctx, sender._id, line.resourceCode);
+      if (!balance) throw new Error(`Недостаточно ресурса ${line.resourceCode}`);
+      validStoredBalance(balance.amount, "отправителя");
+      if (balance.amount < line.amount) throw new Error(`Недостаточно ресурса ${line.resourceCode}`);
+    }
+    // Reserve all offered resources atomically before exposing the offer.
+    for (const line of offered) await tradeChange(ctx, sender._id, line.resourceCode, -line.amount, now);
+    const offerId = await ctx.db.insert("tradeOffers", {
+      fromTeamId: sender._id, toTeamId: recipient._id, offeredResources: offered, requestedResources: requested,
+      offeredLootIds: [], requestedLootIds: [], status: "pending", expiresAt: args.expiresAt, idempotencyKey: key, createdAt: now,
+    });
+    for (const line of offered) await ctx.db.insert("tradeEscrow", {
+      offerId, teamId: sender._id, assetType: "resource", resourceCode: line.resourceCode, amount: line.amount, createdAt: now,
+    });
+    await ctx.db.insert("actionLog", { teamId: sender._id, action: "trade_offer_created",
+      detail: `Создано торговое предложение команде ${recipient.name}`, createdAt: now });
+    return { ok: true, duplicate: false, offerId, status: "pending" as const };
+  },
+});
+
+export const listMyTradeOffers = query({
+  args: { teamToken: v.string() },
+  handler: async (ctx, args) => {
+    const team = await requireTeam(ctx, args.teamToken);
+    const [incoming, outgoing] = await Promise.all([
+      ctx.db.query("tradeOffers").withIndex("by_recipient_status", (q) => q.eq("toTeamId", team._id).eq("status", "pending")).collect(),
+      ctx.db.query("tradeOffers").withIndex("by_sender", (q) => q.eq("fromTeamId", team._id)).order("desc").take(50),
+    ]);
+    return { incoming: incoming.filter((offer) => offer.expiresAt > Date.now()), outgoing };
+  },
+});
+
+export const respondToTradeOffer = mutation({
+  args: { teamToken: v.string(), offerId: v.id("tradeOffers"), decision: v.union(v.literal("accept"), v.literal("reject")) },
+  handler: async (ctx, args) => {
+    const team = await requireTeam(ctx, args.teamToken);
+    const offer = await ctx.db.get(args.offerId);
+    if (!offer) throw new Error("Предложение не найдено");
+    if (offer.toTeamId !== team._id) throw new Error("Предложение адресовано другой команде");
+    if (offer.status !== "pending") {
+      if ((offer.status === "accepted" && args.decision === "accept") || (offer.status === "rejected" && args.decision === "reject"))
+        return { ok: true, duplicate: true, status: offer.status };
+      throw new Error("Предложение уже обработано");
+    }
+    const now = Date.now();
+    const escrow = await ctx.db.query("tradeEscrow").withIndex("by_offer", (q) => q.eq("offerId", offer._id)).collect();
+    const releaseEscrow = async () => {
+      for (const item of escrow) {
+        if (item.assetType === "resource" && item.resourceCode && item.amount !== undefined)
+          await tradeChange(ctx, offer.fromTeamId, item.resourceCode, item.amount, now);
+        await ctx.db.delete(item._id);
+      }
+    };
+    if (offer.expiresAt <= now) {
+      await releaseEscrow();
+      await ctx.db.patch(offer._id, { status: "expired", completedAt: now });
+      return { ok: false, expired: true, status: "expired" as const };
+    }
+    if (args.decision === "reject") {
+      await releaseEscrow();
+      await ctx.db.patch(offer._id, { status: "rejected", completedAt: now });
+      await ctx.db.insert("actionLog", { teamId: team._id, action: "trade_offer_rejected", detail: "Торговое предложение отклонено", createdAt: now });
+      return { ok: true, duplicate: false, status: "rejected" as const };
+    }
+    for (const line of offer.requestedResources) {
+      const balance = await tradeBalance(ctx, team._id, line.resourceCode);
+      if (!balance) throw new Error(`Недостаточно ресурса ${line.resourceCode}`);
+      validStoredBalance(balance.amount, "получателя");
+      if (balance.amount < line.amount) throw new Error(`Недостаточно ресурса ${line.resourceCode}`);
+    }
+    const resourceEscrow = escrow.filter((item) => item.assetType === "resource" && item.resourceCode && item.amount !== undefined);
+    if (resourceEscrow.length !== offer.offeredResources.length) throw new Error("Резерв сделки повреждён; обратитесь к организатору");
+    // All changes occur in this mutation: the requested side and escrow are exchanged together.
+    for (const line of offer.requestedResources) {
+      await tradeChange(ctx, team._id, line.resourceCode, -line.amount, now);
+      await tradeChange(ctx, offer.fromTeamId, line.resourceCode, line.amount, now);
+    }
+    for (const item of resourceEscrow) {
+      await tradeChange(ctx, team._id, item.resourceCode as string, item.amount as number, now);
+      await ctx.db.delete(item._id);
+    }
+    await ctx.db.patch(offer._id, { status: "accepted", completedAt: now });
+    await ctx.db.insert("actionLog", { teamId: team._id, action: "trade_offer_accepted",
+      detail: "Торговое предложение принято; ресурсы обменены атомарно", createdAt: now });
+    await ctx.db.insert("actionLog", { teamId: offer.fromTeamId, action: "trade_offer_completed",
+      detail: "Ваша торговая сделка подтверждена", createdAt: now });
+    return { ok: true, duplicate: false, status: "accepted" as const };
+  },
+});
+
+export const cancelTradeOffer = mutation({
+  args: { teamToken: v.string(), offerId: v.id("tradeOffers") },
+  handler: async (ctx, args) => {
+    const team = await requireTeam(ctx, args.teamToken);
+    const offer = await ctx.db.get(args.offerId);
+    if (!offer || offer.fromTeamId !== team._id) throw new Error("Предложение не найдено");
+    if (offer.status !== "pending") return { ok: true, duplicate: true, status: offer.status };
+    const now = Date.now();
+    const escrow = await ctx.db.query("tradeEscrow").withIndex("by_offer", (q) => q.eq("offerId", offer._id)).collect();
+    for (const item of escrow) {
+      if (item.assetType === "resource" && item.resourceCode && item.amount !== undefined)
+        await tradeChange(ctx, team._id, item.resourceCode, item.amount, now);
+      await ctx.db.delete(item._id);
+    }
+    const status = offer.expiresAt <= now ? "expired" as const : "cancelled" as const;
+    await ctx.db.patch(offer._id, { status, completedAt: now });
+    return { ok: true, duplicate: false, status };
+  },
+});
+
 export const transferResource = mutation({
   args: {
     teamToken: v.string(), recipientTeamId: v.id("teams"),
