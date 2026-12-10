@@ -209,4 +209,61 @@ describe("resource auctions",()=>{
     const auctions=await t.run(async(ctx)=>ctx.db.query("auctions").collect());
     expect(auctions).toHaveLength(1);
   });
+
+  it("allows the seller to cancel before the first bid and refunds the lot once",async()=>{
+    const {t,sellerToken,sellerId}=await setup();
+    const auction=await create(t,sellerToken);
+    expect(await amount(t,sellerId)).toBe(80);
+    const first=await t.mutation(api.economy.cancelAuction,{teamToken:sellerToken,auctionId:auction.auctionId});
+    const retry=await t.mutation(api.economy.cancelAuction,{teamToken:sellerToken,auctionId:auction.auctionId});
+    expect(first).toMatchObject({ok:true,duplicate:false,status:"cancelled"});
+    expect(retry).toMatchObject({ok:true,duplicate:true,status:"cancelled"});
+    expect(await amount(t,sellerId)).toBe(100);
+  });
+
+  it("rejects seller cancellation by another team and after a bid",async()=>{
+    const {t,sellerToken,bidderToken,otherToken,sellerId,bidderId}=await setup();
+    const auction=await create(t,sellerToken);
+    await expect(t.mutation(api.economy.cancelAuction,{teamToken:otherToken,auctionId:auction.auctionId}))
+      .rejects.toThrow("только продавец");
+    await t.mutation(api.economy.placeAuctionBid,{
+      teamToken:bidderToken,auctionId:auction.auctionId,amount:10,idempotencyKey:"auction-cancel-bid-001",
+    });
+    await expect(t.mutation(api.economy.cancelAuction,{teamToken:sellerToken,auctionId:auction.auctionId}))
+      .rejects.toThrow("после первой ставки");
+    expect(await amount(t,sellerId)).toBe(80);
+    expect(await amount(t,bidderId)).toBe(90);
+  });
+
+  it("allows an admin to cancel an auction with bids and refunds the leading reserve",async()=>{
+    const {t,sellerToken,bidderToken,otherToken,sellerId,bidderId,otherId}=await setup();
+    const auction=await create(t,sellerToken);
+    await t.mutation(api.economy.placeAuctionBid,{
+      teamToken:bidderToken,auctionId:auction.auctionId,amount:15,idempotencyKey:"auction-admin-cancel-001",
+    });
+    await t.mutation(api.economy.placeAuctionBid,{
+      teamToken:otherToken,auctionId:auction.auctionId,amount:20,idempotencyKey:"auction-admin-cancel-002",
+    });
+    await expect(t.mutation(api.economy.adminCancelAuction,{
+      adminSecret:"not-the-secret",auctionId:auction.auctionId,
+    })).rejects.toThrow("Неверный административный ключ");
+    const result=await t.withIdentity({subject:"admin"}).mutation(api.economy.adminCancelAuction,{
+      adminSecret:"test-admin-secret",auctionId:auction.auctionId,
+    });
+    expect(result).toMatchObject({ok:true,duplicate:false,status:"cancelled",refundedBids:1});
+    expect(await amount(t,sellerId)).toBe(100);
+    expect(await amount(t,bidderId)).toBe(100);
+    expect(await amount(t,otherId)).toBe(100);
+    const retry=await t.withIdentity({subject:"admin"}).mutation(api.economy.adminCancelAuction,{
+      adminSecret:"test-admin-secret",auctionId:auction.auctionId,
+    });
+    expect(retry.duplicate).toBe(true);
+    const state=await t.run(async(ctx)=>({
+      auction:await ctx.db.get(auction.auctionId),
+      bids:await ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction.auctionId)).collect(),
+    }));
+    expect(state.auction?.status).toBe("cancelled");
+    expect(state.bids.map((bid)=>bid.status).sort()).toEqual(["outbid","refunded"]);
+  });
+
 });
