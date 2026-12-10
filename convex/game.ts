@@ -129,13 +129,20 @@ export const claimObject = mutation({
     const team = await requireTeam(ctx, args.teamToken);
     const object = await ctx.db.get(args.objectId);
     if (!object) throw new Error("Объект не найден");
+    const priorClaim = await ctx.db.query("teamClaims")
+      .withIndex("by_team_object", (q) => q.eq("teamId", team._id).eq("objectId", object._id)).unique();
+    if (priorClaim) {
+      // The original claim may have committed while its response was lost.
+      // Return the committed outcome instead of making a retry look like a failure.
+      const priorItems = await ctx.db.query("teamInventory")
+        .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
+      const itemCount = priorItems.filter((row) => row.objectId === object._id).length;
+      return { ok: true, duplicate: true, capturePoints: priorClaim.pointsAwarded, items: itemCount };
+    }
     if (object.status !== "available") throw new Error("Объект уже недоступен");
     if (!object.fieldCodeHash) throw new Error("Для этой точки ещё не настроен полевой код");
     const suppliedFieldCode = await digest(args.fieldCode.trim().toUpperCase());
     if (suppliedFieldCode !== object.fieldCodeHash) throw new Error("Неверный полевой код. Проверьте код на месте.");
-    const priorClaim = await ctx.db.query("teamClaims")
-      .withIndex("by_team_object", (q) => q.eq("teamId", team._id).eq("objectId", object._id)).unique();
-    if (priorClaim) throw new Error("Ваша команда уже забирала эту находку");
 
     const configs = await ctx.db.query("gameConfig").collect();
     if (configs.length !== 1) throw new Error("Игровая конфигурация не настроена однозначно");
