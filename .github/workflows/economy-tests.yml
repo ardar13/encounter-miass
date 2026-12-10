@@ -12,19 +12,54 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  lockfile:
+    # Bootstrap the lockfile only from trusted pushes to the feature branch.
+    # PR validation remains read-only and consumes the committed lockfile.
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Checkout
+      - name: Checkout feature branch
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: Update npm
-        run: npm install --global npm@latest
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
+      - name: Generate and commit npm lockfile if missing
+        run: |
+          if [ ! -f package-lock.json ]; then
+            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+            git add package-lock.json
+            git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit -m "build: lock npm dependency tree"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          else
+            echo "package-lock.json already exists"
+          fi
+
+  test:
+    needs: lockfile
+    if: ${{ always() && (needs.lockfile.result == 'success' || needs.lockfile.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout tested revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref_name || github.sha }}
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Verify npm version
+        run: npm --version
+      - name: Install exact locked dependencies
+        run: npm ci --no-audit --no-fund
       - name: Generate Convex types with an isolated anonymous local deployment
         run: npx convex dev --once --typecheck disable
         env:
