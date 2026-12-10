@@ -14,15 +14,23 @@ It performs read-only requests only:
 - records per-method read errors instead of silently treating inaccessible data as empty;
 - writes a private JSON report locally for a short-lived GitHub Actions artifact.
 
-The inspector does NOT create/edit/delete levels, tasks, hints, bonuses, sectors or messages; change settings; deliver/cancel the game; enter as a player; submit answers; request hints; change scores; or contact Convex.
+The current inspector is read-only. It does NOT create/edit/delete levels, tasks, hints, bonuses, sectors or messages; change settings; deliver/cancel the game; enter as a player; submit answers; request hints; change scores; or contact Convex.
 
 Known limitation: current read methods do not enumerate all uploaded/embedded media assets or whole-game bonuses. The report marks asset enumeration as unsupported; zero discovered assets must not be interpreted as proof that no media exists in Encounter.
 
 Required environment:
-- `ENCOUNTER_DOMAIN=miass.en.cx`
-- `ENCOUNTER_GAME_ID=83309`
+- `ENCOUNTER_DOMAIN=tech.en.cx`
+- `ENCOUNTER_GAME_ID=1064`
 - `ENCOUNTER_AUTHOR_LOGIN`
 - `ENCOUNTER_AUTHOR_PASSWORD`
 - optional `AUTHOR_REPORT_PATH`
 
 Never commit the JSON snapshot, credentials, cookies, tokens, HAR files or raw session data. Keep the report as a restricted Actions artifact with short retention. This is a preparatory author-side read, not a player-progress integration test.
+
+
+## Current source selected for the "12 chairs" test
+- Domain: `tech.en.cx`
+- Game ID: `1064`
+- Game title supplied by the organizer: `Ардарство`
+
+This is the source-game inspection target only. No clone is created by this workflow. The snapshot must be reviewed for completeness and media gaps before implementing any write/clone automation. Clone only into a separately identified test game, never overwrite game 1064.
