@@ -44,7 +44,8 @@ export default function App() {
   const inventory = useQuery(api.game.myInventory, token ? { teamToken: token } : "skip") as any[] | undefined;
   const register = useMutation(api.game.registerTeam);
   const registerPlayer = useMutation(api.players.registerPlayer);
-  const revokePlayerSession = useMutation(api.players.revokeMySession);\n  const sharePlayerLocation = useMutation(api.players.shareMyLocation);\n  const stopPlayerLocation = useMutation(api.players.stopSharingLocation);\n  const playerLocationStatus = useQuery(api.players.myLocationStatus, playerToken ? { playerToken } : "skip") as any;
+  const revokePlayerSession = useMutation(api.players.revokeMySession);
+  const sharePlayerLocation = useMutation(api.players.shareMyLocation);\n  const stopPlayerLocation = useMutation(api.players.stopSharingLocation);\n  const playerLocationStatus = useQuery(api.players.myLocationStatus, playerToken ? { playerToken } : "skip") as any;
   const playerProfile = useQuery(api.players.myProfile, playerToken ? { playerToken } : "skip") as any;
   const claim = useMutation(api.game.claimObject);
   const submit = useMutation(api.game.submitEvidence);
