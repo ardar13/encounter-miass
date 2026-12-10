@@ -910,6 +910,73 @@ export const placeAuctionBid = mutation({
   },
 });
 
+
+export const cancelAuction = mutation({
+  args:{teamToken:v.string(),auctionId:v.id("auctions")},
+  handler:async(ctx,args)=>{
+    const seller=await requireTeam(ctx,args.teamToken);
+    const auction=await ctx.db.get(args.auctionId);
+    if(!auction) throw new Error("Аукцион не найден");
+    if(auction.sellerTeamId!==seller._id) throw new Error("Отменить лот может только продавец");
+    if(auction.status!=="open") return {ok:true,duplicate:true,status:auction.status};
+    const bids=await ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction._id)).collect();
+    if(bids.length>0||auction.highestBidId) throw new Error("Нельзя отменить лот после первой ставки");
+    const now=Date.now();
+    await tradeChange(ctx,seller._id,auction.lotResourceCode,auction.lotAmount,now);
+    await ctx.db.patch(auction._id,{status:"cancelled",closedAt:now});
+    await ctx.db.insert("economyLedger",{
+      kind:"trade_release",resourceCode:auction.lotResourceCode,amount:auction.lotAmount,
+      toTeamId:seller._id,actor:seller.name,reason:"Возврат лота: продавец отменил аукцион до первой ставки",
+      idempotencyKey:`${auction._id}:seller-cancel-lot`,createdAt:now,
+    });
+    await ctx.db.insert("actionLog",{teamId:seller._id,action:"auction_cancelled",detail:`Отменён лот ${auction._id} до первой ставки`,createdAt:now});
+    return {ok:true,duplicate:false,status:"cancelled"};
+  },
+});
+
+export const adminCancelAuction = mutation({
+  args:{adminSecret:v.string(),auctionId:v.id("auctions")},
+  handler:async(ctx,args)=>{
+    const expected=process.env.ADMIN_SECRET;
+    if(!expected||args.adminSecret!==expected) throw new Error("Неверный административный ключ");
+    const auction=await ctx.db.get(args.auctionId);
+    if(!auction) throw new Error("Аукцион не найден");
+    if(auction.status!=="open") return {ok:true,duplicate:true,status:auction.status};
+    const now=Date.now();
+    const bids=await ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction._id)).collect();
+    // Only the leading bid remains escrowed; outbid bids were already refunded.
+    const leading=bids.filter((bid)=>bid.status==="leading");
+    if(leading.length>1) throw new Error("Нарушена целостность ставок: найдено несколько активных резервов");
+    if(auction.highestBidId){
+      const current=await ctx.db.get(auction.highestBidId);
+      if(!current||current.status!=="leading"||leading.length!==1||leading[0]._id!==current._id||
+        current.bidderTeamId!==auction.highestBidderId||current.amount!==auction.highestBidAmount)
+        throw new Error("Нарушена целостность ведущей ставки; отмена остановлена без изменения балансов");
+    } else if(leading.length!==0||auction.highestBidderId!==undefined||auction.highestBidAmount!==undefined){
+      throw new Error("Нарушена целостность ставок; отмена остановлена без изменения балансов");
+    }
+    await tradeChange(ctx,auction.sellerTeamId,auction.lotResourceCode,auction.lotAmount,now);
+    await ctx.db.insert("economyLedger",{
+      kind:"trade_release",resourceCode:auction.lotResourceCode,amount:auction.lotAmount,
+      toTeamId:auction.sellerTeamId,actor:"admin",reason:"Возврат лота: аукцион отменён организатором",
+      idempotencyKey:`${auction._id}:admin-cancel-lot`,createdAt:now,
+    });
+    if(leading[0]){
+      const bid=leading[0];
+      await tradeChange(ctx,bid.bidderTeamId,auction.bidResourceCode,bid.amount,now);
+      await ctx.db.patch(bid._id,{status:"refunded"});
+      await ctx.db.insert("economyLedger",{
+        kind:"trade_release",resourceCode:auction.bidResourceCode,amount:bid.amount,
+        toTeamId:bid.bidderTeamId,actor:"admin",reason:"Возврат ставки: аукцион отменён организатором",
+        idempotencyKey:`${bid._id}:admin-cancel-refund`,createdAt:now,
+      });
+    }
+    await ctx.db.patch(auction._id,{status:"cancelled",closedAt:now});
+    await ctx.db.insert("actionLog",{action:"auction_admin_cancelled",detail:`Организатор отменил аукцион ${auction._id}; возвращены все резервы`,createdAt:now});
+    return {ok:true,duplicate:false,status:"cancelled",refundedBids:leading.length};
+  },
+});
+
 export const closeAuction = internalMutation({
   args:{auctionId:v.id("auctions")},
   handler:async(ctx,args)=>{
