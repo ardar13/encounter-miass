@@ -189,7 +189,7 @@ export default defineSchema({
     highestBidAmount: v.optional(v.number()), highestBidderId: v.optional(v.id("teams")),
     highestBidId: v.optional(v.id("auctionBids")),
     status: v.union(v.literal("open"), v.literal("sold"), v.literal("no_bids"), v.literal("cancelled")),
-    endsAt: v.number(), idempotencyKey: v.string(), createdAt: v.number(), closedAt: v.optional(v.number()),
+    endsAt: v.number(), extensionCount: v.optional(v.number()), idempotencyKey: v.string(), createdAt: v.number(), closedAt: v.optional(v.number()),
   }).index("by_status_end", ["status","endsAt"]).index("by_seller", ["sellerTeamId"])
     .index("by_idempotency", ["idempotencyKey"]),
   auctionBids: defineTable({
