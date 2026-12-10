@@ -122,8 +122,25 @@ export const setGameStatus = mutation({
     if (args.endsAt <= args.startsAt || args.inventoryLimit < 1 || args.inventoryLimit > 100) throw new Error("Проверьте даты и лимит инвентаря");
     const current = await ctx.db.query("gameConfig").first();
     const value = { title: args.title.trim(), status: args.status, startsAt: args.startsAt, endsAt: args.endsAt, inventoryLimit: args.inventoryLimit };
-    if (current) await ctx.db.patch(current._id, value);
-    else await ctx.db.insert("gameConfig", value);
+    if (current) {
+      const allowed: Record<string, string[]> = {
+        setup: ["setup", "live"],
+        live: ["live", "finished"],
+        finished: ["finished"],
+      };
+      if (!allowed[current.status]?.includes(args.status)) {
+        throw new Error("Недопустимый переход статуса игры: разрешён только setup → live → finished");
+      }
+      const settled = await ctx.db.query("settlementResults").collect();
+      if (settled.some((row) => row.gameConfigId === current._id) &&
+          (args.status !== "finished" || args.title.trim() !== current.title)) {
+        throw new Error("Игровая сессия с зафиксированными итогами неизменяема");
+      }
+      await ctx.db.patch(current._id, value);
+    } else {
+      if (args.status !== "setup") throw new Error("Новая игровая сессия должна начинаться со статуса setup");
+      await ctx.db.insert("gameConfig", value);
+    }
     return { ok: true };
   },
 });
