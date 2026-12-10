@@ -73,12 +73,13 @@ export const listMapObjects = query({
   },
 });
 
-export const leaderboard = query({
+// Legacy capture points are statistics only; this is deliberately not the final economy ranking.
+export const captureStats = query({
   args: {},
   handler: async (ctx) => (await ctx.db.query("teams").collect())
     .filter((team) => team.active)
     .sort((a, b) => b.score - a.score)
-    .map(({ _id, name, score }) => ({ _id, name, score })),
+    .map(({ _id, name, score }) => ({ _id, name, capturePoints: score })),
 });
 
 export const myInventory = query({
