@@ -25,7 +25,7 @@ jobs:
         working-directory: integration/encounter-poller
         env:
           ENCOUNTER_DOMAIN: tech.en.cx
-          ENCOUNTER_GAME_ID: '1064'
+          ENCOUNTER_GAME_ID: '83319'
           ENCOUNTER_AUTHOR_LOGIN: ${{ secrets.ENCOUNTER_AUTHOR_LOGIN }}
           ENCOUNTER_AUTHOR_PASSWORD: ${{ secrets.ENCOUNTER_AUTHOR_PASSWORD }}
           AUTHOR_REPORT_PATH: ../../author-snapshot.json
