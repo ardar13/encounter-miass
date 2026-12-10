@@ -284,8 +284,12 @@ export default function App() {
   async function doSubmit() {
     if (!token || claimText.trim().length < 10) return;
     try {
-      await submit({ teamToken: token, claim: claimText, evidenceLootIds: (inventory || []).map((x) => x.id) });
-      setNotice("Версия расследования отправлена на сервер.");
+      const evidenceLootIds = (inventory || []).map((x) => x.id);
+      const fingerprint = JSON.stringify({claim:claimText.trim(),evidenceLootIds});
+      const pending = getPendingOperation("evidence_submit",fingerprint);
+      const result = await submit({ teamToken: token, claim: claimText, evidenceLootIds, idempotencyKey: pending.key });
+      clearPendingOperation("evidence_submit",pending.key);
+      setNotice(result.duplicate ? "Эта версия уже была принята ранее." : "Версия расследования отправлена на сервер.");
     } catch (e) { setNotice(errorText(e)); }
   }
   async function logoutPlayer() {
