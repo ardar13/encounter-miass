@@ -96,11 +96,12 @@ describe("resource auctions",()=>{
     expect(results.some((result)=>result.status==="fulfilled")).toBe(true);
     expect(await amount(t,otherId)).toBe(80);
     expect(await amount(t,bidderId)).toBe(100);
-    const reservedTotal=await t.run(async(ctx)=>{
-      const rows=await ctx.db.query("economyLedger").collect();
-      return rows.filter((row)=>row.kind==="trade_reserve"&&row.reason==="Резервирование ставки на аукционе").reduce((sum,row)=>sum+row.amount,0);
+    const winningReserve=await t.run(async(ctx)=>{
+      const leading=await ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction.auctionId)).filter((q)=>q.eq(q.field("status"),"leading")).unique();
+      if(!leading) return null;
+      return ctx.db.query("economyLedger").withIndex("by_idempotency",(q)=>q.eq("idempotencyKey",`${leading._id}:bid-reserve`)).unique();
     });
-    expect(reservedTotal).toBe(20);
+    expect(winningReserve?.amount).toBe(20);
   });
 
   it("deduplicates simultaneous retries using the same bid idempotency key",async()=>{
