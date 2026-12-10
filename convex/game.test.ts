@@ -72,6 +72,33 @@ describe("claimObject game window", () => {
       .rejects.toThrow("Игра сейчас не активна");
   });
 
+  it("awards a unique object to at most one team when claims arrive together", async () => {
+    const { t, token, fieldCode, objectId } = await setup();
+    const secondToken = "claim-test-second-team-token-000000";
+    await t.run(async (ctx) => {
+      await ctx.db.insert("teams", {
+        name: "Вторая команда", sessionToken: await hash(secondToken),
+        score: 0, createdAt: Date.now(), active: true,
+      });
+    });
+
+    const results = await Promise.allSettled([
+      t.mutation(api.game.claimObject, { teamToken: token, objectId, fieldCode }),
+      t.mutation(api.game.claimObject, { teamToken: secondToken, objectId, fieldCode }),
+    ]);
+    const fulfilled = results.filter((result) => result.status === "fulfilled");
+    expect(fulfilled).toHaveLength(1);
+
+    const state = await t.run(async (ctx) => ({
+      object: await ctx.db.get(objectId),
+      claims: await ctx.db.query("teamClaims").withIndex("by_object", (q) => q.eq("objectId", objectId)).collect(),
+      teams: await ctx.db.query("teams").collect(),
+    }));
+    expect(state.object?.status).toBe("taken");
+    expect(state.claims).toHaveLength(1);
+    expect(state.teams.reduce((sum, team) => sum + team.score, 0)).toBe(7);
+  });
+
   it("allows a valid field claim inside the live game window", async () => {
     const { t, token, fieldCode, objectId, teamId } = await setup();
     const result = await t.mutation(api.game.claimObject, { teamToken: token, objectId, fieldCode });
