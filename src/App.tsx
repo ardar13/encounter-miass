@@ -34,14 +34,6 @@ export default function App() {
   const [auctionDuration,setAuctionDuration] = useState("30");
   const [pendingAuctionRequest,setPendingAuctionRequest] = useState<any>(() => { try { const raw=localStorage.getItem("encounter_pending_auction"); return raw?JSON.parse(raw):null; } catch { return null; } });
 
-  const [bidAmounts,setBidAmounts] = useState<Record<string,string>>({});
-
-  const [auctionLotResource,setAuctionLotResource] = useState("CAPITAL");
-  const [auctionLotAmount,setAuctionLotAmount] = useState("10");
-  const [auctionBidResource,setAuctionBidResource] = useState("CAPITAL");
-  const [auctionStartingBid,setAuctionStartingBid] = useState("5");
-  const [auctionIncrement,setAuctionIncrement] = useState("1");
-  const [auctionDuration,setAuctionDuration] = useState("30");
   const [auctionBidAmounts,setAuctionBidAmounts] = useState<Record<string,string>>({});
 
   const objects = useQuery(api.game.listMapObjects, token ? { teamToken: token } : {}) as any[] | undefined;
@@ -61,10 +53,6 @@ export default function App() {
   const storeItems = useQuery(api.economy.listStoreCatalog, token ? { teamToken: token } : "skip") as any[] | undefined;
   const storeHistory = useQuery(api.economy.listMyStorePurchases, token ? { teamToken: token } : "skip") as any[] | undefined;
   const purchaseStoreItem = useMutation(api.economy.purchaseStoreItem);
-  const auctions = useQuery(api.economy.listAuctions, token ? {teamToken:token} : "skip") as any[] | undefined;
-  const createAuction = useMutation(api.economy.createAuction);
-  const placeAuctionBid = useMutation(api.economy.placeAuctionBid);
-
   const auctions = useQuery(api.economy.listAuctions, token ? {teamToken:token} : "skip") as any[] | undefined;
   const createAuction = useMutation(api.economy.createAuction);
   const placeAuctionBid = useMutation(api.economy.placeAuctionBid);
@@ -178,26 +166,6 @@ export default function App() {
       setAuctionBidAmounts(old=>({...old,[auction.id]:""}));
     } catch(e) { setNotice(errorText(e)); }
   }
-  async function doCreateAuction() {
-    if (!token) return;
-    try {
-      await createAuction({
-        teamToken:token,lotResourceCode:auctionLotCode,lotAmount:Number(auctionLotAmount),
-        bidResourceCode:auctionBidCode,startingBid:Number(auctionStartBid),minIncrement:Number(auctionMinIncrement),
-        endsAt:Date.now()+Number(auctionDuration)*60_000,idempotencyKey:crypto.randomUUID(),
-      });
-      setNotice("Лот выставлен. Ресурс зарезервирован до завершения аукциона.");
-    } catch(e) { setNotice(errorText(e)); }
-  }
-  async function doAuctionBid(auction:any) {
-    if (!token) return;
-    const amount=Number(bidAmounts[auction.id]??"");
-    try {
-      await placeAuctionBid({teamToken:token,auctionId:auction.id,amount,idempotencyKey:crypto.randomUUID()});
-      setNotice("Ставка принята. Предыдущая ведущая ставка, если была, возвращена участнику.");
-      setBidAmounts((current)=>({...current,[auction.id]:""}));
-    } catch(e) { setNotice(errorText(e)); }
-  }
   async function doPurchase(item: any) {
     if (!token || !item?.id) return;
     if (!window.confirm(`Купить «${item.title}» за ${item.price.amount} ${item.price.name}? Вы получите ${item.reward.amount} ${item.reward.name}.`)) return;
@@ -233,27 +201,6 @@ export default function App() {
       {tab==="inventory"&&<section className="panel content"><div className="eyebrow">ИНВЕНТАРЬ / 12 ЕДИНИЦ ВЕСА</div><h2>Изъятые материалы</h2><p>Занято: {weight} / 12</p>{inventory?.length?inventory.map((item)=><div className="rank" key={item.id}><b>{item.weight}</b><span><strong>{item.title}</strong><br/><small>{categoryName(item.category)} · {item.description}{item.documentLocked?" · 🔒 Нужен ключ "+item.requiredBonusKeyCode:""}{item.documentContent?" · Документ открыт":""}</small>{item.documentContent&&<p className="document-content">{item.documentContent}</p>}</span></div>):<p>Пока нет полученных предметов.</p>}</section>}
 
 
-      {tab==="auction"&&<section className="panel content">
-        <div className="eyebrow">ТОРГИ / МЕЖКОМАНДНАЯ ЭКОНОМИКА</div><h2>Аукцион</h2>
-        <p>Выставленный лот резервируется до завершения торгов. Ставка также резервируется; при перебивании предыдущая ставка возвращается автоматически.</p>
-        <h3>Выставить свой лот</h3>
-        <div className="questions">
-          <label>Что продаю<select value={auctionLotResource} onChange={e=>setAuctionLotResource(e.target.value)}>{economy?.tradeableResources?.map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
-          <label>Количество лота<input type="number" min="1" step="1" value={auctionLotAmount} onChange={e=>setAuctionLotAmount(e.target.value)}/></label>
-          <label>Валюта ставок<select value={auctionBidResource} onChange={e=>setAuctionBidResource(e.target.value)}>{economy?.tradeableResources?.map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
-          <label>Начальная ставка<input type="number" min="1" step="1" value={auctionStartingBid} onChange={e=>setAuctionStartingBid(e.target.value)}/></label>
-          <label>Минимальный шаг<input type="number" min="1" step="1" value={auctionIncrement} onChange={e=>setAuctionIncrement(e.target.value)}/></label>
-          <label>Длительность, минут<select value={auctionDuration} onChange={e=>setAuctionDuration(e.target.value)}>{["1","5","10","15","30","60","120","360","720","1440"].map(x=><option key={x} value={x}>{x}</option>)}</select></label>
-        </div>
-        <button className="primary" disabled={!economy?.tradeableResources?.length||!Number.isSafeInteger(Number(auctionLotAmount))||Number(auctionLotAmount)<=0||!Number.isSafeInteger(Number(auctionStartingBid))||Number(auctionStartingBid)<=0||!Number.isSafeInteger(Number(auctionIncrement))||Number(auctionIncrement)<=0||auctionLotResource===auctionBidResource} onClick={doCreateAuction}>Выставить лот</button>
-        <h3>Открытые торги</h3>
-        {!auctions?<p>Загрузка аукционов…</p>:auctions.filter((a:any)=>a.status==="open").length?auctions.filter((a:any)=>a.status==="open").map((a:any)=><div className="rank" key={a.id}>
-          <span><b>{a.lotAmount} {a.lotResourceCode}</b> от {a.sellerName}<br/><small>Начало: {a.startingBid} {a.bidResourceCode} · Следующая ставка: {a.highestBidAmount===null?a.startingBid:a.highestBidAmount+a.minIncrement} {a.bidResourceCode}</small><br/><small>Лидер: {a.highestBidderName??"ставок нет"} · До {new Date(a.endsAt).toLocaleTimeString()}</small></span>
-          <div>{!a.isSeller&&<><input aria-label="Ваша ставка" type="number" min={a.highestBidAmount===null?a.startingBid:a.highestBidAmount+a.minIncrement} step="1" value={auctionBidAmounts[a.id]??""} onChange={e=>setAuctionBidAmounts(old=>({...old,[a.id]:e.target.value}))}/><button disabled={a.myLeadingBid} onClick={()=>doAuctionBid(a)}>{a.myLeadingBid?"Вы лидер":"Сделать ставку"}</button></>}</div>
-        </div>):<p>Открытых лотов пока нет.</p>}
-        <h3>Завершённые торги</h3>
-        {auctions?.filter((a:any)=>a.status!=="open").map((a:any)=><div className="rank" key={a.id}><span>{a.lotAmount} {a.lotResourceCode} · {a.status==="sold"?"Продан":a.status==="no_bids"?"Без ставок":"Отменён"}<br/><small>{a.highestBidderName??"Победителя нет"} · {a.highestBidAmount??"—"} {a.bidResourceCode}</small></span></div>)}
-      </section>}
       {tab==="store"&&<section className="panel content">
         <div className="eyebrow">ТОРГОВАЯ ПЛОЩАДКА / КАТАЛОГ</div><h2>Магазин операции</h2>
         <p>Покупка списывает указанную цену и сразу зачисляет награду. Повторный сетевой запрос не создаёт вторую покупку.</p>
@@ -287,7 +234,7 @@ export default function App() {
             <small>Начало: {auction.startingBid} {auction.bidResourceCode} · шаг: {auction.minIncrement} · Текущая ставка: {auction.highestBidAmount??"нет"} {auction.bidResourceCode}</small><br/>
             <small>{auction.highestBidderName?"Лидер: "+auction.highestBidderName:"Пока нет участников"}</small>
           </span>
-          {auction.status==="open"&&!auction.isSeller?<div><input aria-label="Ваша ставка" type="number" min={auction.highestBidAmount===null?auction.startingBid:auction.highestBidAmount+auction.minIncrement} step="1" placeholder={String(auction.highestBidAmount===null?auction.startingBid:auction.highestBidAmount+auction.minIncrement)} value={bidAmounts[auction.id]??""} onChange={e=>setBidAmounts(current=>({...current,[auction.id]:e.target.value}))}/><button disabled={!Number.isSafeInteger(Number(bidAmounts[auction.id]))||Number(bidAmounts[auction.id])<(auction.highestBidAmount===null?auction.startingBid:auction.highestBidAmount+auction.minIncrement)} onClick={()=>doAuctionBid(auction)}>Сделать ставку</button></div>:auction.status==="open"?<small>Ваш лот</small>:null}
+          {auction.status==="open"&&!auction.isSeller?<div><input aria-label="Ваша ставка" type="number" min={auction.highestBidAmount===null?auction.startingBid:auction.highestBidAmount+auction.minIncrement} step="1" placeholder={String(auction.highestBidAmount===null?auction.startingBid:auction.highestBidAmount+auction.minIncrement)} value={auctionBidAmounts[auction.id]??""} onChange={e=>setAuctionBidAmounts(current=>({...current,[auction.id]:e.target.value}))}/><button disabled={!Number.isSafeInteger(Number(auctionBidAmounts[auction.id]))||Number(auctionBidAmounts[auction.id])<(auction.highestBidAmount===null?auction.startingBid:auction.highestBidAmount+auction.minIncrement)} onClick={()=>doAuctionBid(auction)}>Сделать ставку</button></div>:auction.status==="open"?<small>Ваш лот</small>:null}
         </div>):<p>Аукционов пока нет. Команды могут выставлять ресурсы во время игры.</p>}
       </section>}
       {tab==="economy"&&<section className="panel content">
