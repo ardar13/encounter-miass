@@ -77,6 +77,17 @@ describe("full game cycle integration", () => {
     });
     expect(claimRetry).toMatchObject({ ok: true, capturePoints: 7, items: 0, duplicate: true });
 
+    const evidenceArgs = {
+      teamToken: first.teamToken,
+      claim: "Проверочная версия расследования с достаточной длиной",
+      evidenceLootIds: [],
+      idempotencyKey: "full-cycle-evidence-retry-001",
+    };
+    const evidenceFirst = await t.mutation(api.game.submitEvidence, evidenceArgs);
+    expect(evidenceFirst).toMatchObject({ ok: true, duplicate: false });
+    const evidenceRetry = await t.mutation(api.game.submitEvidence, evidenceArgs);
+    expect(evidenceRetry).toMatchObject({ ok: true, duplicate: true });
+
     await t.mutation(api.admin.setTeamActive, {
       adminToken: ADMIN_TOKEN, teamId: second.teamId, active: false,
     });
