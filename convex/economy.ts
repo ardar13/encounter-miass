@@ -56,6 +56,74 @@ export const myEconomy = query({
   },
 });
 
+
+export const listTradeTargets = query({
+  args: { teamToken: v.string() },
+  handler: async (ctx, args) => {
+    const team = await requireTeam(ctx, args.teamToken);
+    return (await ctx.db.query("teams").collect())
+      .filter((other) => other.active && other._id !== team._id)
+      .map(({ _id, name }) => ({ teamId: _id, name }));
+  },
+});
+
+export const transferResource = mutation({
+  args: {
+    teamToken: v.string(), recipientTeamId: v.id("teams"),
+    resourceCode: v.string(), amount: v.number(), idempotencyKey: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const sender = await requireTeam(ctx, args.teamToken);
+    positiveInteger(args.amount, "Количество");
+    if (sender._id === args.recipientTeamId) throw new Error("Нельзя переводить ресурс своей команде");
+    const resourceCode = args.resourceCode.trim().toUpperCase();
+    const idempotencyKey = args.idempotencyKey.trim();
+    if (idempotencyKey.length < 8 || idempotencyKey.length > 120) throw new Error("Некорректный ключ операции");
+    const duplicate = await ctx.db.query("economyLedger")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", idempotencyKey)).unique();
+    if (duplicate) {
+      if (duplicate.kind !== "transfer" || duplicate.resourceCode !== resourceCode ||
+          duplicate.amount !== args.amount || duplicate.fromTeamId !== sender._id ||
+          duplicate.toTeamId !== args.recipientTeamId) {
+        throw new Error("Ключ идемпотентности уже использован для другой операции");
+      }
+      return { ok: true, duplicate: true };
+    }
+    const [recipient, resource] = await Promise.all([
+      ctx.db.get(args.recipientTeamId),
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", resourceCode)).unique(),
+    ]);
+    if (!recipient || !recipient.active) throw new Error("Команда-получатель недоступна");
+    if (!resource || !resource.active || !resource.transferable) throw new Error("Этот ресурс нельзя передавать");
+    const senderBalance = await ctx.db.query("teamBalances")
+      .withIndex("by_team_resource", (q) => q.eq("teamId", sender._id).eq("resourceCode", resourceCode)).unique();
+    if (!senderBalance || senderBalance.amount < args.amount) throw new Error("Недостаточно ресурса для перевода");
+    const recipientBalance = await ctx.db.query("teamBalances")
+      .withIndex("by_team_resource", (q) => q.eq("teamId", recipient._id).eq("resourceCode", resourceCode)).unique();
+    const now = Date.now();
+    await ctx.db.patch(senderBalance._id, { amount: senderBalance.amount - args.amount, updatedAt: now });
+    if (recipientBalance) {
+      await ctx.db.patch(recipientBalance._id, { amount: recipientBalance.amount + args.amount, updatedAt: now });
+    } else {
+      await ctx.db.insert("teamBalances", {
+        teamId: recipient._id, resourceCode, amount: args.amount, updatedAt: now,
+      });
+    }
+    await ctx.db.insert("economyLedger", {
+      kind: "transfer", resourceCode, amount: args.amount,
+      fromTeamId: sender._id, toTeamId: recipient._id,
+      actor: sender.name, reason: "Добровольная передача между командами",
+      idempotencyKey, createdAt: now,
+    });
+    await ctx.db.insert("actionLog", {
+      teamId: sender._id, action: "economy_transfer",
+      detail: `${sender.name} передала ${args.amount} ${resourceCode} команде ${recipient.name}`,
+      createdAt: now,
+    });
+    return { ok: true, duplicate: false };
+  },
+});
+
 export const createResourceType = mutation({
   args: {
     adminSecret: v.string(), code: v.string(), name: v.string(), unit: v.string(),
