@@ -1,0 +1,140 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { convexTest } from "convex-test";
+import { api } from "./_generated/api";
+import schema from "./schema";
+
+const modules = import.meta.glob("./**/*.ts");
+const ADMIN_SECRET = "settlement-test-admin-secret";
+
+async function setup(status: "setup" | "live" | "finished" = "finished") {
+  process.env.ADMIN_SECRET = ADMIN_SECRET;
+  const t = convexTest(schema, modules);
+  const now = Date.now();
+  const ids = await t.run(async (ctx) => {
+    const activeTeam = await ctx.db.insert("teams", {
+      name: "Активная", sessionToken: "active-session-hash", score: 99, createdAt: now, active: true,
+    });
+    const disabledTeam = await ctx.db.insert("teams", {
+      name: "Отключённая", sessionToken: "disabled-session-hash", score: 500, createdAt: now, active: false,
+    });
+    await ctx.db.insert("resourceTypes", {
+      code: "CAPITAL", name: "Капитал", unit: "ед.", role: "primary",
+      transferable: true, bankable: true, convertible: true, active: true,
+    });
+    await ctx.db.insert("resourceTypes", {
+      code: "INFLUENCE", name: "Влияние", unit: "ед.", role: "special",
+      transferable: false, bankable: false, convertible: false, active: true,
+    });
+    await ctx.db.insert("teamBalances", {
+      teamId: activeTeam, resourceCode: "CAPITAL", amount: 125, updatedAt: now,
+    });
+    await ctx.db.insert("teamBalances", {
+      teamId: activeTeam, resourceCode: "INFLUENCE", amount: 80, updatedAt: now,
+    });
+    await ctx.db.insert("teamBalances", {
+      teamId: disabledTeam, resourceCode: "CAPITAL", amount: 40, updatedAt: now,
+    });
+    await ctx.db.insert("teamBalances", {
+      teamId: disabledTeam, resourceCode: "INFLUENCE", amount: 999, updatedAt: now,
+    });
+    await ctx.db.insert("gameConfig", {
+      title: "Тестовая игра", status, startsAt: now - 60_000, endsAt: now,
+      inventoryLimit: 10,
+    });
+    return { activeTeam, disabledTeam };
+  });
+  return { t, ...ids };
+}
+
+async function prepareRule(t: any) {
+  await t.mutation(api.admin.createSettlementRule, {
+    adminSecret: ADMIN_SECRET, version: 1, primaryResourceCode: "CAPITAL",
+  });
+  await t.mutation(api.admin.lockSettlementRule, {
+    adminSecret: ADMIN_SECRET, version: 1,
+  });
+}
+
+describe("final settlement", () => {
+  beforeEach(() => {
+    process.env.ADMIN_SECRET = ADMIN_SECRET;
+  });
+
+  it("calculates only the remaining primary resource and includes disabled teams", async () => {
+    const { t, activeTeam, disabledTeam } = await setup();
+    await prepareRule(t);
+    const result = await t.mutation(api.admin.runSettlement, {
+      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+    });
+    expect(result).toMatchObject({ ok: true, duplicate: false, teamCount: 2, totalScore: 165 });
+
+    const rows = await t.run(async (ctx) => ctx.db.query("settlementResults").collect());
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.teamId === activeTeam)?.totalScore).toBe(125);
+    expect(rows.find((row) => row.teamId === disabledTeam)?.totalScore).toBe(40);
+    expect(rows.every((row) => row.breakdown.length === 1)).toBe(true);
+    expect(rows.every((row) => row.gameConfigId !== undefined)).toBe(true);
+  });
+
+  it("returns the immutable snapshot on repeat and ignores later balance changes", async () => {
+    const { t, activeTeam } = await setup();
+    await prepareRule(t);
+    const first = await t.mutation(api.admin.runSettlement, {
+      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+    });
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", activeTeam).eq("resourceCode", "CAPITAL"))
+        .unique();
+      if (!row) throw new Error("Missing test balance");
+      await ctx.db.patch(row._id, { amount: 1 });
+    });
+    const second = await t.mutation(api.admin.runSettlement, {
+      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+    });
+    expect(second).toMatchObject({ ok: true, duplicate: true, totalScore: first.totalScore });
+    const rows = await t.run(async (ctx) => ctx.db.query("settlementResults").collect());
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.teamId === activeTeam)?.totalScore).toBe(125);
+  });
+
+  it("refuses to settle before the game is finished", async () => {
+    const { t } = await setup("live");
+    await prepareRule(t);
+    await expect(t.mutation(api.admin.runSettlement, {
+      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+    })).rejects.toThrow("только после завершения игры");
+    const rows = await t.run(async (ctx) => ctx.db.query("settlementResults").collect());
+    expect(rows).toHaveLength(0);
+  });
+
+  it("requires an explicit primary resource and a locked rule", async () => {
+    const { t } = await setup();
+    await expect(t.mutation(api.admin.createSettlementRule, {
+      adminSecret: ADMIN_SECRET, version: 1, primaryResourceCode: "INFLUENCE",
+    })).rejects.toThrow("активный основной ресурс");
+    await t.mutation(api.admin.createSettlementRule, {
+      adminSecret: ADMIN_SECRET, version: 1, primaryResourceCode: "CAPITAL",
+    });
+    await expect(t.mutation(api.admin.runSettlement, {
+      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+    })).rejects.toThrow("заблокированные правила");
+  });
+
+  it("rejects malformed or negative primary balances without writing partial results", async () => {
+    const { t, activeTeam } = await setup();
+    await prepareRule(t);
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", activeTeam).eq("resourceCode", "CAPITAL"))
+        .unique();
+      if (!row) throw new Error("Missing test balance");
+      await ctx.db.patch(row._id, { amount: -1 });
+    });
+    await expect(t.mutation(api.admin.runSettlement, {
+      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+    })).rejects.toThrow("Некорректный остаток");
+    const rows = await t.run(async (ctx) => ctx.db.query("settlementResults").collect());
+    expect(rows).toHaveLength(0);
+  });
+});
