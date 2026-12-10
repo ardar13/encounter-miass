@@ -241,4 +241,73 @@ describe("economy trade offers", () => {
     })).rejects.toThrow("Ключ идемпотентности уже использован для другой сделки");
   });
 
+
+  it("rejects missing, short and inactive team credentials", async () => {
+    const { t, senderToken, senderId } = await setup();
+    await expect(t.query(api.economy.myEconomy, { teamToken: "short" }))
+      .rejects.toThrow("Неверный ключ команды");
+    await expect(t.query(api.economy.myEconomy, { teamToken: "unknown-token-000000000000" }))
+      .rejects.toThrow("Команда не найдена или отключена");
+    await t.run(async (ctx) => { await ctx.db.patch(senderId, { active: false }); });
+    await expect(t.query(api.economy.myEconomy, { teamToken: senderToken }))
+      .rejects.toThrow("Команда не найдена или отключена");
+  });
+
+  it("transfers resources once and records matching immutable ledger movement", async () => {
+    const { t, senderToken, senderId, recipientId } = await setup();
+    const args = {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      resourceCode: "capital", amount: 25, idempotencyKey: "transfer-test-once-10",
+    };
+    const first = await t.mutation(api.economy.transferResource, args);
+    expect(first).toMatchObject({ ok: true, duplicate: false });
+    expect(await balance(t, senderId)).toBe(75);
+    expect(await balance(t, recipientId)).toBe(75);
+
+    const repeated = await t.mutation(api.economy.transferResource, args);
+    expect(repeated).toMatchObject({ ok: true, duplicate: true });
+    expect(await balance(t, senderId)).toBe(75);
+    expect(await balance(t, recipientId)).toBe(75);
+
+    const ledger = await t.run(async (ctx) => ctx.db.query("economyLedger")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", args.idempotencyKey)).unique());
+    expect(ledger).toMatchObject({
+      kind: "transfer", resourceCode: "CAPITAL", amount: 25,
+      fromTeamId: senderId, toTeamId: recipientId,
+    });
+  });
+
+  it("rejects transfer key reuse with changed parameters without moving balances", async () => {
+    const { t, senderToken, senderId, recipientId } = await setup();
+    const args = {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      resourceCode: "CAPITAL", amount: 25, idempotencyKey: "transfer-test-key-11",
+    };
+    await t.mutation(api.economy.transferResource, args);
+    await expect(t.mutation(api.economy.transferResource, { ...args, amount: 26 }))
+      .rejects.toThrow("Ключ идемпотентности уже использован для другой операции");
+    expect(await balance(t, senderId)).toBe(75);
+    expect(await balance(t, recipientId)).toBe(75);
+  });
+
+  it("does not allow direct transfer of a non-transferable resource", async () => {
+    const { t, senderToken, senderId, recipientId } = await setup();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("resourceTypes", {
+        code: "SEALED", name: "Закрытый документ", unit: "шт.",
+        transferable: false, bankable: false, convertible: false, active: true,
+      });
+      await ctx.db.insert("teamBalances", {
+        teamId: senderId, resourceCode: "SEALED", amount: 1, updatedAt: Date.now(),
+      });
+    });
+    await expect(t.mutation(api.economy.transferResource, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      resourceCode: "SEALED", amount: 1, idempotencyKey: "transfer-test-locked-12",
+    })).rejects.toThrow("Этот ресурс нельзя передавать");
+    const sealed = await t.run(async (ctx) => ctx.db.query("teamBalances")
+      .withIndex("by_team_resource", (q) => q.eq("teamId", senderId).eq("resourceCode", "SEALED")).unique());
+    expect(sealed?.amount).toBe(1);
+  });
+
 });
