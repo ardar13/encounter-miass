@@ -19,7 +19,10 @@ async function requireTeam(ctx: any, token: string) {
 
 async function requireLiveGame(ctx: any) {
   const game = await ctx.db.query("gameConfig").first();
-  if (!game || game.status !== "live") throw new Error("Операции с экономикой доступны только во время игры");
+  const now = Date.now();
+  if (!game || game.status !== "live" || now < game.startsAt || now > game.endsAt) {
+    throw new Error("Операции с экономикой доступны только во время активной игры");
+  }
   return game;
 }
 
