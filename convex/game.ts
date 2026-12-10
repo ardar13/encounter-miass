@@ -164,7 +164,7 @@ export const claimObject = mutation({
       teamId: team._id, objectId: object._id, action: "claim_object",
       detail: `${team.name} захватила ${object.code}`, createdAt: now,
     });
-    return { ok: true, points: object.points, items: loot.length };
+    return { ok: true, capturePoints: object.points, items: loot.length };
   },
 });
 
