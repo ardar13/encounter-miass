@@ -7,7 +7,7 @@ import "./style.css";
 import "leaflet/dist/leaflet.css";
 
 const convex = new ConvexReactClient("https://trustworthy-oyster-725.eu-west-1.convex.cloud");
-const isEncounterLevel = window.location.pathname.replace(/\\/+$/, "").endsWith("/level");
+const isEncounterLevel = window.location.pathname.endsWith("/level/") || window.location.pathname.endsWith("/level");
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
