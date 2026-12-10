@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+import { convexTest } from "convex-test";
+import { api, internal } from "./_generated/api";
+import schema from "./schema";
+
+const modules = import.meta.glob("./**/*.ts");
+
+async function tokenHash(token: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function setup() {
+  const t = convexTest(schema, modules);
+  const senderToken = "sender-test-token-000000000001";
+  const recipientToken = "recipient-test-token-0000000002";
+  const now = Date.now();
+  const ids = await t.run(async (ctx) => {
+    const senderId = await ctx.db.insert("teams", {
+      name: "Отправитель", sessionToken: await tokenHash(senderToken), score: 0, createdAt: now, active: true,
+    });
+    const recipientId = await ctx.db.insert("teams", {
+      name: "Получатель", sessionToken: await tokenHash(recipientToken), score: 0, createdAt: now, active: true,
+    });
+    await ctx.db.insert("resourceTypes", {
+      code: "CAPITAL", name: "Капитал", unit: "ед.", transferable: true,
+      bankable: true, convertible: true, active: true,
+    });
+    await ctx.db.insert("teamBalances", { teamId: senderId, resourceCode: "CAPITAL", amount: 100, updatedAt: now });
+    await ctx.db.insert("teamBalances", { teamId: recipientId, resourceCode: "CAPITAL", amount: 50, updatedAt: now });
+    return { senderId, recipientId };
+  });
+  return { t, senderToken, recipientToken, ...ids };
+}
+
+async function balance(t: ReturnType<typeof convexTest>, teamId: any) {
+  return t.run(async (ctx) => {
+    const row = await ctx.db.query("teamBalances")
+      .withIndex("by_team_resource", (q) => q.eq("teamId", teamId).eq("resourceCode", "CAPITAL"))
+      .unique();
+    return row?.amount ?? 0;
+  });
+}
+
+describe("economy trade offers", () => {
+  it("reserves offered resources and exchanges both sides exactly once", async () => {
+    const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
+    const created = await t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken,
+      recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 20 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+      expiresAt: Date.now() + 60_000,
+      idempotencyKey: "trade-test-accept-01",
+    });
+    expect(created.ok).toBe(true);
+    expect(await balance(t, senderId)).toBe(80);
+    expect(await balance(t, recipientId)).toBe(50);
+
+    const accepted = await t.mutation(api.economy.respondToTradeOffer, {
+      teamToken: recipientToken, offerId: created.offerId, decision: "accept",
+    });
+    expect(accepted.status).toBe("accepted");
+    expect(await balance(t, senderId)).toBe(90);
+    expect(await balance(t, recipientId)).toBe(60);
+
+    const duplicate = await t.mutation(api.economy.respondToTradeOffer, {
+      teamToken: recipientToken, offerId: created.offerId, decision: "accept",
+    });
+    expect(duplicate.duplicate).toBe(true);
+    expect(await balance(t, senderId)).toBe(90);
+    expect(await balance(t, recipientId)).toBe(60);
+  });
+
+  it("does not partially exchange when recipient cannot pay", async () => {
+    const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
+    const created = await t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 20 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 100 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: "trade-test-funds-02",
+    });
+    await expect(t.mutation(api.economy.respondToTradeOffer, {
+      teamToken: recipientToken, offerId: created.offerId, decision: "accept",
+    })).rejects.toThrow("Недостаточно ресурса CAPITAL");
+    expect(await balance(t, senderId)).toBe(80);
+    expect(await balance(t, recipientId)).toBe(50);
+    const state = await t.run(async (ctx) => ({
+      offer: await ctx.db.get(created.offerId),
+      escrow: await ctx.db.query("tradeEscrow").withIndex("by_offer", (q) => q.eq("offerId", created.offerId)).collect(),
+    }));
+    expect(state.offer?.status).toBe("pending");
+    expect(state.escrow).toHaveLength(1);
+  });
+
+  it("returns escrow on rejection and does not return it twice", async () => {
+    const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
+    const created = await t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 20 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: "trade-test-reject-03",
+    });
+    const rejected = await t.mutation(api.economy.respondToTradeOffer, {
+      teamToken: recipientToken, offerId: created.offerId, decision: "reject",
+    });
+    expect(rejected.status).toBe("rejected");
+    expect(await balance(t, senderId)).toBe(100);
+    expect(await balance(t, recipientId)).toBe(50);
+    await expect(t.mutation(api.economy.respondToTradeOffer, {
+      teamToken: recipientToken, offerId: created.offerId, decision: "reject",
+    })).resolves.toMatchObject({ duplicate: true });
+    expect(await balance(t, senderId)).toBe(100);
+  });
+
+  it("expires pending offers and releases escrow idempotently", async () => {
+    const { t, senderToken, recipientId, senderId } = await setup();
+    const created = await t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 20 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: "trade-test-expire-04",
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(created.offerId, { expiresAt: Date.now() - 1 });
+    });
+    const first = await t.mutation(internal.economy.expireTradeOffer, { offerId: created.offerId });
+    const second = await t.mutation(internal.economy.expireTradeOffer, { offerId: created.offerId });
+    expect(first.expired).toBe(true);
+    expect(second.duplicate).toBe(true);
+    expect(await balance(t, senderId)).toBe(100);
+    const state = await t.run(async (ctx) => ({
+      offer: await ctx.db.get(created.offerId),
+      escrow: await ctx.db.query("tradeEscrow").withIndex("by_offer", (q) => q.eq("offerId", created.offerId)).collect(),
+    }));
+    expect(state.offer?.status).toBe("expired");
+    expect(state.escrow).toHaveLength(0);
+  });
+});
