@@ -20,7 +20,7 @@ Known limitation: current read methods do not enumerate all uploaded/embedded me
 
 Required environment:
 - `ENCOUNTER_DOMAIN=tech.en.cx`
-- `ENCOUNTER_GAME_ID=1064`
+- `ENCOUNTER_GAME_ID=83319`
 - `ENCOUNTER_AUTHOR_LOGIN`
 - `ENCOUNTER_AUTHOR_PASSWORD`
 - optional `AUTHOR_REPORT_PATH`
@@ -30,7 +30,7 @@ Never commit the JSON snapshot, credentials, cookies, tokens, HAR files or raw s
 
 ## Current source selected for the "12 chairs" test
 - Domain: `tech.en.cx`
-- Game ID: `1064`
+- Game ID: `83319`
 - Game title supplied by the organizer: `Ардарство`
 
-This is the TEST game on `tech.en.cx`, game ID `1064`. The original production game remains on the Miass domain and is outside the scope of this workflow. The workflow is read-only: it verifies that game 1064 appears in the organiser game list, then reads its levels and scenario data. It does not create, edit, delete, clone, deliver or launch a game. Never point this workflow at the Miass production game.
+This is the TEST game on `tech.en.cx`, game ID `83319` (verified from the organiser game list; the previously supplied `1064` is not the API game ID). The original production game remains on the Miass domain and is outside the scope of this workflow. The workflow is read-only: it verifies that game 83319 appears in the organiser game list, then reads its levels and scenario data. It does not create, edit, delete, clone, deliver or launch a game. Never point this workflow at the Miass production game.
