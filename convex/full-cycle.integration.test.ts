@@ -5,6 +5,7 @@ import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
 const ADMIN_SECRET = "full-cycle-integration-admin-secret";
+const ADMIN_TOKEN = "full-cycle-admin-session-token-00000000000000000000000000000000";
 const JOIN_CODE = "full-cycle-integration-join-code";
 
 async function hash(value: string) {
@@ -28,6 +29,9 @@ describe("full game cycle integration", () => {
     });
 
     await t.run(async (ctx) => {
+      await ctx.db.insert("adminSessions", {
+        tokenHash: await hash(ADMIN_TOKEN), createdAt: Date.now(), expiresAt: Date.now() + 60 * 60_000, lastUsedAt: Date.now(),
+      });
       await ctx.db.insert("gameConfig", {
         title: "Двенадцать стульев — интеграционный тест",
         status: "setup", startsAt, endsAt, inventoryLimit: 12,
@@ -45,10 +49,10 @@ describe("full game cycle integration", () => {
     });
 
     await t.mutation(api.admin.createSettlementRule, {
-      adminSecret: ADMIN_SECRET, version: 1, primaryResourceCode: "CAPITAL",
+      adminToken: ADMIN_TOKEN, version: 1, primaryResourceCode: "CAPITAL",
     });
     await t.mutation(api.admin.lockSettlementRule, {
-      adminSecret: ADMIN_SECRET, version: 1,
+      adminToken: ADMIN_TOKEN, version: 1,
     });
 
     const fieldCode = "MOSCOW-343-FIELD";
@@ -59,7 +63,7 @@ describe("full game cycle integration", () => {
     }));
 
     await t.mutation(api.admin.setGameStatus, {
-      adminSecret: ADMIN_SECRET, title: "Двенадцать стульев — интеграционный тест",
+      adminToken: ADMIN_TOKEN, title: "Двенадцать стульев — интеграционный тест",
       status: "live", startsAt, endsAt, inventoryLimit: 12,
     });
     const claim = await t.mutation(api.game.claimObject, {
@@ -68,20 +72,20 @@ describe("full game cycle integration", () => {
     expect(claim).toMatchObject({ ok: true, capturePoints: 7, items: 0 });
 
     await t.mutation(api.admin.setTeamActive, {
-      adminSecret: ADMIN_SECRET, teamId: second.teamId, active: false,
+      adminToken: ADMIN_TOKEN, teamId: second.teamId, active: false,
     });
     await t.mutation(api.admin.setGameStatus, {
-      adminSecret: ADMIN_SECRET, title: "Двенадцать стульев — интеграционный тест",
+      adminToken: ADMIN_TOKEN, title: "Двенадцать стульев — интеграционный тест",
       status: "finished", startsAt, endsAt, inventoryLimit: 12,
     });
 
     const settled = await t.mutation(api.admin.runSettlement, {
-      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+      adminToken: ADMIN_TOKEN, rulesVersion: 1,
     });
     expect(settled).toMatchObject({ ok: true, duplicate: false, teamCount: 2, totalScore: 165 });
 
     const retry = await t.mutation(api.admin.runSettlement, {
-      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+      adminToken: ADMIN_TOKEN, rulesVersion: 1,
     });
     expect(retry).toMatchObject({ ok: true, duplicate: true, totalScore: 165 });
 
