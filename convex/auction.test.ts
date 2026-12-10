@@ -236,6 +236,7 @@ describe("resource auctions",()=>{
   });
 
   it("allows an admin to cancel an auction with bids and refunds the leading reserve",async()=>{
+    process.env.ADMIN_SECRET="test-admin-secret";
     const {t,sellerToken,bidderToken,otherToken,sellerId,bidderId,otherId}=await setup();
     const auction=await create(t,sellerToken);
     await t.mutation(api.economy.placeAuctionBid,{
