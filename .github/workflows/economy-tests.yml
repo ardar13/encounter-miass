@@ -21,8 +21,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Update npm
+        run: npm install --global npm@latest
       - name: Install dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
       - name: Generate Convex types with an isolated anonymous local deployment
         run: npx convex dev --once --typecheck disable
         env:
