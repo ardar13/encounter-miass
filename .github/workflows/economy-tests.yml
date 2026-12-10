@@ -31,7 +31,7 @@ jobs:
       - name: Generate and commit npm lockfile if missing
         run: |
           if [ ! -f package-lock.json ]; then
-            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+            npm install --ignore-scripts --no-audit --no-fund
             git add package-lock.json
             git -c user.name="github-actions[bot]" \
                 -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
