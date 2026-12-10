@@ -5,7 +5,8 @@ const api = anyApi;
 export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void }) {
   const [secret,setSecret] = useState("");
   const [token,setToken] = useState("");
-  const [enabled,setEnabled] = useState(false);\n  const [activityTeamFilter,setActivityTeamFilter] = useState("all");
+  const [enabled,setEnabled] = useState(false);
+  const [activityTeamFilter,setActivityTeamFilter] = useState("all");
   const [code,setCode] = useState("");
   const [title,setTitle] = useState("");
   const [kind,setKind] = useState<"cache"|"complex"|"archive"|"rare">("cache");
@@ -67,7 +68,8 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const createStoreItem = useMutation(api.admin.createStoreItem);
   const setStoreItemActive = useMutation(api.admin.setStoreItemActive);
   const auctionOverview = useQuery(api.admin.auctionOverview, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
-  const liveDispatch = useQuery(api.admin.liveDispatch, enabled && token ? {adminToken:token} : "skip") as any;\n  const activityLog = useQuery(api.admin.activityLog, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
+  const liveDispatch = useQuery(api.admin.liveDispatch, enabled && token ? {adminToken:token} : "skip") as any;
+  const activityLog = useQuery(api.admin.activityLog, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
   const adminCancelAuction = useMutation(api.economy.adminCancelAuction);
 
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
