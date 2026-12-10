@@ -162,6 +162,9 @@ export const createTradeOffer = mutation({
     if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ операции");
     if (!Number.isSafeInteger(args.expiresAt) || args.expiresAt <= now) throw new Error("Срок действия предложения должен быть в будущем");
     const duplicate = await ctx.db.query("tradeOffers").withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    const ledgerCollision = await ctx.db.query("economyLedger")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    if (ledgerCollision) throw new Error("Ключ идемпотентности уже использован для другой операции");
     if (duplicate) {
       const same = duplicate.fromTeamId === sender._id && duplicate.toTeamId === recipient._id &&
         JSON.stringify(duplicate.offeredResources) === JSON.stringify(offered) &&
@@ -335,6 +338,9 @@ export const transferResource = mutation({
     if (idempotencyKey.length < 8 || idempotencyKey.length > 120) throw new Error("Некорректный ключ операции");
     const duplicate = await ctx.db.query("economyLedger")
       .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", idempotencyKey)).unique();
+    const tradeCollision = await ctx.db.query("tradeOffers")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", idempotencyKey)).unique();
+    if (tradeCollision) throw new Error("Ключ идемпотентности уже использован для другой операции");
     if (duplicate) {
       if (duplicate.kind !== "transfer" || duplicate.resourceCode !== resourceCode ||
           duplicate.amount !== args.amount || duplicate.fromTeamId !== sender._id ||
