@@ -31,6 +31,7 @@ type LevelAudit struct {
  Bonuses []BonusEntry `json:"bonuses"`
  Sectors []encx.AdminSector `json:"sectors"`
  Messages []MessageEntry `json:"messages"`
+ Teams []encx.AdminTeam `json:"teams"`
  Errors []string `json:"errors,omitempty"`
 }
 type Report struct {
@@ -46,6 +47,8 @@ type Report struct {
  Scenario any `json:"scenario"`
  LevelAudits []LevelAudit `json:"levelAudits"`
  EncounterTeams []EncounterTeam `json:"encounterTeams"`
+ ActionMonitor []encx.AdminActionMonitorEntry `json:"actionMonitor"`
+ ActionMonitorError string `json:"actionMonitorError,omitempty"`
  RosterError string `json:"rosterError,omitempty"`
  AssetEnumeration string `json:"assetEnumeration"`
  InspectionSummary string `json:"inspectionSummary"`
@@ -58,9 +61,10 @@ func required(k string) string {
 }
 
 func readLevelAudit(ctx context.Context, c *encx.Client, gameID int, l Level) LevelAudit {
- a:=LevelAudit{Number:l.Number,ID:l.ID,Name:l.Name,Tasks:[]TaskEntry{},Hints:[]HintEntry{},Bonuses:[]BonusEntry{},Sectors:[]encx.AdminSector{},Messages:[]MessageEntry{}}
+ a:=LevelAudit{Number:l.Number,ID:l.ID,Name:l.Name,Tasks:[]TaskEntry{},Hints:[]HintEntry{},Bonuses:[]BonusEntry{},Sectors:[]encx.AdminSector{},Messages:[]MessageEntry{},Teams:[]encx.AdminTeam{}}
  if n,comment,err:=c.AdminGetComment(ctx,gameID,l.Number); err!=nil { a.Errors=append(a.Errors,"comment: "+err.Error()) } else { if n!="" { a.Name=n }; a.Comment=comment }
  if v,err:=c.AdminGetLevelSettings(ctx,gameID,l.Number); err!=nil { a.Errors=append(a.Errors,"settings: "+err.Error()) } else { a.Settings=v }
+ if v,err:=c.AdminGetTeams(ctx,gameID,l.Number); err!=nil { a.Errors=append(a.Errors,"teams: "+err.Error()) } else { a.Teams=v }
 
  ids,err:=c.AdminGetTaskIds(ctx,gameID,l.Number)
  if err!=nil { a.Errors=append(a.Errors,"task IDs: "+err.Error()) } else { sort.Ints(ids); for _,id:=range ids { e:=TaskEntry{ID:id}; e.Data,err=c.AdminGetTask(ctx,gameID,l.Number,id); if err!=nil { e.Error=err.Error() }; a.Tasks=append(a.Tasks,e) } }
@@ -101,6 +105,11 @@ func main() {
  sort.Slice(levels,func(i,j int)bool{return levels[i].Number<levels[j].Number})
 
  report:=Report{GeneratedAt:time.Now().UTC(),Domain:domain,GameID:gameID,Engine:string(client.Engine()),ScenarioTitle:doc.GameTitle,Scenario:doc,EncounterTeams:[]EncounterTeam{},AssetEnumeration:"not_supported_by_current_read_methods",ExpectedLevels:len(levels)}
+ // Read the organizer action monitor. Number is retained as the source row identifier;
+ // later polling must verify whether it is stable and monotonic before ingestion.
+ if entries, monitorErr := client.AdminGetActionMonitor(ctx, gameID); monitorErr != nil {
+  report.ActionMonitorError = monitorErr.Error()
+ } else { report.ActionMonitor = entries }
  // Read the organizer roster once. It contains Encounter team IDs used for
  // an explicit one-to-one mapping in the companion application.
  participants, rosterErr := client.AdminGetPlayers(ctx, gameID)
