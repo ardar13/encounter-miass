@@ -42,6 +42,29 @@ export const overview = query({
   },
 });
 
+
+export const auctionOverview = query({
+  args: { adminSecret: v.string() },
+  handler: async (ctx,args) => {
+    requireAdmin(args.adminSecret);
+    const auctions = await ctx.db.query("auctions").collect();
+    const open = auctions.filter((auction)=>auction.status==="open").sort((a,b)=>a.endsAt-b.endsAt);
+    return await Promise.all(open.map(async(auction)=>{
+      const [seller,bidder,bids] = await Promise.all([
+        ctx.db.get(auction.sellerTeamId),
+        auction.highestBidderId ? ctx.db.get(auction.highestBidderId) : null,
+        ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction._id)).collect(),
+      ]);
+      return {
+        id:auction._id, sellerName:seller?.name??"Команда",
+        lotResourceCode:auction.lotResourceCode, lotAmount:auction.lotAmount,
+        bidResourceCode:auction.bidResourceCode, highestBidAmount:auction.highestBidAmount??null,
+        highestBidderName:bidder?.name??null, bidCount:bids.length, endsAt:auction.endsAt,
+      };
+    }));
+  },
+});
+
 export const createObject = mutation({
   args: {
     adminSecret: v.string(), code: v.string(), title: v.string(),
