@@ -32,6 +32,8 @@ export default function App() {
   const [auctionStartBid,setAuctionStartBid] = useState("10");
   const [auctionMinIncrement,setAuctionMinIncrement] = useState("1");
   const [auctionDuration,setAuctionDuration] = useState("30");
+  const [pendingAuctionRequest,setPendingAuctionRequest] = useState<any>(() => { try { const raw=localStorage.getItem("encounter_pending_auction"); return raw?JSON.parse(raw):null; } catch { return null; } });
+
   const [bidAmounts,setBidAmounts] = useState<Record<string,string>>({});
 
   const [auctionLotResource,setAuctionLotResource] = useState("CAPITAL");
@@ -145,15 +147,24 @@ export default function App() {
   }
 
   async function doCreateAuction() {
-    if(!token) return;
+    if (!token) return;
     try {
-      const result=await createAuction({
-        teamToken:token,lotResourceCode:auctionLotResource,lotAmount:Number(auctionLotAmount),
-        bidResourceCode:auctionBidResource,startingBid:Number(auctionStartingBid),
-        minIncrement:Number(auctionIncrement),endsAt:Date.now()+Number(auctionDuration)*60_000,
-        idempotencyKey:crypto.randomUUID(),
-      });
-      setNotice(result.duplicate?"Аукцион уже создан ранее.":"Лот выставлен на торги.");
+      let pending = pendingAuctionRequest;
+      if (!pending) {
+        pending = {
+          lotResourceCode:auctionLotCode,lotAmount:Number(auctionLotAmount),
+          bidResourceCode:auctionBidCode,startingBid:Number(auctionStartBid),
+          minIncrement:Number(auctionMinIncrement),endsAt:Date.now()+Number(auctionDuration)*60_000,
+          idempotencyKey:crypto.randomUUID(),
+        };
+        // Keep the exact request identity and end time if the response is lost.
+        localStorage.setItem("encounter_pending_auction",JSON.stringify(pending));
+        setPendingAuctionRequest(pending);
+      }
+      await createAuction({teamToken:token,...pending});
+      localStorage.removeItem("encounter_pending_auction");
+      setPendingAuctionRequest(null);
+      setNotice("Лот выставлен. Ресурс зарезервирован до завершения аукциона.");
     } catch(e) { setNotice(errorText(e)); }
   }
   async function doAuctionBid(auction:any) {
