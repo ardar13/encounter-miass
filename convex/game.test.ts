@@ -81,3 +81,36 @@ describe("claimObject game window", () => {
     expect(claim).not.toBeNull();
   });
 });
+
+describe("registerTeam idempotency", () => {
+  it("returns the same team when the identical registration request is retried", async () => {
+    const t = convexTest(schema, modules);
+    process.env.GAME_JOIN_CODE = "test-join-code";
+    const args = { name: "Остап Бендер", accessCode: "test-join-code", teamToken: "a".repeat(64) };
+    const first = await t.mutation(api.game.registerTeam, args);
+    const retry = await t.mutation(api.game.registerTeam, args);
+    expect(retry.teamId).toBe(first.teamId);
+    expect(retry.teamToken).toBe(first.teamToken);
+    expect(retry.duplicate).toBe(true);
+    const teams = await t.run(async (ctx) => ctx.db.query("teams").collect());
+    expect(teams).toHaveLength(1);
+  });
+
+  it("rejects reuse of a registration token with a different team name", async () => {
+    const t = convexTest(schema, modules);
+    process.env.GAME_JOIN_CODE = "test-join-code";
+    const token = "b".repeat(64);
+    await t.mutation(api.game.registerTeam, { name: "Первая команда", accessCode: "test-join-code", teamToken: token });
+    await expect(t.mutation(api.game.registerTeam, { name: "Другая команда", accessCode: "test-join-code", teamToken: token }))
+      .rejects.toThrow("Этот ключ уже связан с другой командой");
+    const teams = await t.run(async (ctx) => ctx.db.query("teams").collect());
+    expect(teams).toHaveLength(1);
+  });
+
+  it("rejects malformed client-generated registration tokens", async () => {
+    const t = convexTest(schema, modules);
+    process.env.GAME_JOIN_CODE = "test-join-code";
+    await expect(t.mutation(api.game.registerTeam, { name: "Тест", accessCode: "test-join-code", teamToken: "short" }))
+      .rejects.toThrow("Некорректный ключ регистрации команды");
+  });
+});
