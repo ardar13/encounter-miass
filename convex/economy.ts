@@ -167,11 +167,8 @@ export const awardBonusKey = mutation({
     if (prior) throw new Error("Эта команда уже получила данный бонусный ключ");
     if (key.maxAwards !== undefined) {
       const issued = await ctx.db.query("teamBonusKeys")
-        .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
-      const allIssued = await ctx.db.query("teamBonusKeys").collect();
-      const count = allIssued.filter((row) => row.bonusKeyId === key._id).length;
-      if (count >= key.maxAwards) throw new Error("Лимит выдачи этого бонусного ключа исчерпан");
-      void issued;
+        .withIndex("by_bonus_key", (q) => q.eq("bonusKeyId", key._id)).collect();
+      if (issued.length >= key.maxAwards) throw new Error("Лимит выдачи этого бонусного ключа исчерпан");
     }
     const now = Date.now();
     await ctx.db.insert("teamBonusKeys", {
