@@ -655,3 +655,96 @@ export const exchangeAtBank = mutation({
     return { ok: true, duplicate: false, amountOut, rateVersion: rate.version };
   },
 });
+
+export const listStoreCatalog = query({
+  args: { teamToken: v.string() },
+  handler: async (ctx, args) => {
+    const team = await requireTeam(ctx, args.teamToken);
+    const items = (await ctx.db.query("storeCatalog").withIndex("by_active", (q) => q.eq("active", true)).collect())
+      .sort((a, b) => a.title.localeCompare(b.title));
+    return await Promise.all(items.map(async (item) => {
+      const [price, reward, purchases] = await Promise.all([
+        ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", item.priceResourceCode)).unique(),
+        ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", item.rewardResourceCode)).unique(),
+        ctx.db.query("storePurchases").withIndex("by_team_item", (q) => q.eq("teamId", team._id).eq("catalogItemId", item._id)).collect(),
+      ]);
+      const remaining = item.stockLimit === undefined ? null : Math.max(0, item.stockLimit - item.stockSold);
+      return {
+        id: item._id, code: item.code, title: item.title, description: item.description,
+        price: { code: item.priceResourceCode, name: price?.name ?? item.priceResourceCode, amount: item.priceAmount },
+        reward: { code: item.rewardResourceCode, name: reward?.name ?? item.rewardResourceCode, amount: item.rewardAmount },
+        remaining, purchasedByTeam: purchases.length,
+        available: item.active && (!item.stockLimit || item.stockSold < item.stockLimit) &&
+          (item.perTeamLimit === undefined || purchases.length < item.perTeamLimit),
+      };
+    }));
+  },
+});
+
+export const purchaseStoreItem = mutation({
+  args: { teamToken: v.string(), catalogItemId: v.id("storeCatalog"), idempotencyKey: v.string() },
+  handler: async (ctx, args) => {
+    const team = await requireTeam(ctx, args.teamToken);
+    const key = args.idempotencyKey.trim();
+    if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ покупки");
+    const prior = await ctx.db.query("storePurchases")
+      .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    if (prior) {
+      if (prior.teamId !== team._id || prior.catalogItemId !== args.catalogItemId) {
+        throw new Error("Ключ идемпотентности уже использован для другой покупки");
+      }
+      return { ok: true, duplicate: true, purchaseId: prior._id, rewardAmount: prior.rewardAmount };
+    }
+    const game = await ctx.db.query("gameConfig").first();
+    if (!game || game.status !== "live") throw new Error("Покупки доступны только во время игры");
+    const item = await ctx.db.get(args.catalogItemId);
+    if (!item || !item.active) throw new Error("Товар отсутствует или снят с продажи");
+    if (item.stockLimit !== undefined && item.stockSold >= item.stockLimit) throw new Error("Товар закончился");
+    const priorTeamPurchases = await ctx.db.query("storePurchases")
+      .withIndex("by_team_item", (q) => q.eq("teamId", team._id).eq("catalogItemId", item._id)).collect();
+    if (item.perTeamLimit !== undefined && priorTeamPurchases.length >= item.perTeamLimit) {
+      throw new Error("Командный лимит покупок исчерпан");
+    }
+    const [priceResource, rewardResource] = await Promise.all([
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", item.priceResourceCode)).unique(),
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", item.rewardResourceCode)).unique(),
+    ]);
+    if (!priceResource?.active || !rewardResource?.active) throw new Error("Ресурс покупки или награды недоступен");
+    const priceBalance = await ctx.db.query("teamBalances")
+      .withIndex("by_team_resource", (q) => q.eq("teamId", team._id).eq("resourceCode", item.priceResourceCode)).unique();
+    if (!priceBalance || priceBalance.amount < item.priceAmount) throw new Error("Недостаточно средств для покупки");
+    validStoredBalance(priceBalance.amount, "покупателя");
+    const rewardBalance = await ctx.db.query("teamBalances")
+      .withIndex("by_team_resource", (q) => q.eq("teamId", team._id).eq("resourceCode", item.rewardResourceCode)).unique();
+    if (rewardBalance) validStoredBalance(rewardBalance.amount, "награды");
+    const nextReward = (rewardBalance?.amount ?? 0) + item.rewardAmount;
+    if (!Number.isSafeInteger(nextReward)) throw new Error("Превышен допустимый диапазон баланса награды");
+    const now = Date.now();
+    await ctx.db.patch(priceBalance._id, { amount: priceBalance.amount - item.priceAmount, updatedAt: now });
+    if (rewardBalance) await ctx.db.patch(rewardBalance._id, { amount: nextReward, updatedAt: now });
+    else await ctx.db.insert("teamBalances", { teamId: team._id, resourceCode: item.rewardResourceCode, amount: nextReward, updatedAt: now });
+    await ctx.db.patch(item._id, { stockSold: item.stockSold + 1 });
+    const purchaseId = await ctx.db.insert("storePurchases", {
+      teamId: team._id, catalogItemId: item._id, idempotencyKey: key,
+      priceResourceCode: item.priceResourceCode, priceAmount: item.priceAmount,
+      rewardResourceCode: item.rewardResourceCode, rewardAmount: item.rewardAmount, purchasedAt: now,
+    });
+    await ctx.db.insert("economyLedger", {
+      kind: "purchase", resourceCode: item.priceResourceCode, amount: item.priceAmount,
+      fromTeamId: team._id, actor: team.name, reason: `Покупка: ${item.title}`,
+      idempotencyKey: `${key}:debit`, createdAt: now, metadata: item.code,
+    });
+    await ctx.db.insert("economyLedger", {
+      kind: "purchase", resourceCode: item.rewardResourceCode, amount: item.rewardAmount,
+      toTeamId: team._id, actor: "store", reason: `Получено за покупку: ${item.title}`,
+      idempotencyKey: `${key}:credit`, createdAt: now, metadata: item.code,
+    });
+    await ctx.db.insert("actionLog", {
+      teamId: team._id, action: "store_purchase",
+      detail: `${team.name} купила «${item.title}» за ${item.priceAmount} ${item.priceResourceCode}`,
+      createdAt: now,
+    });
+    return { ok: true, duplicate: false, purchaseId, rewardAmount: item.rewardAmount };
+  },
+});
+
