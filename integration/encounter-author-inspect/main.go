@@ -82,6 +82,15 @@ func main() {
  loginResp,err:=client.Login(ctx,login,password)
  if err!=nil { fatal("author login",err,login,password) }
  if loginResp==nil||loginResp.Error!=0 { if loginResp==nil { fatal("author login",errors.New("empty login response"),login,password) }; fatal("author login",fmt.Errorf("Encounter login error %d: %s",loginResp.Error,encx.LoginErrorText(loginResp.Error)),login,password) }
+ games,err:=client.AdminGetGames(ctx)
+ if err!=nil { fatal("enumerate organiser games",err,login,password) }
+ targetFound:=false
+ for _,g:=range games { if g.ID==gameID { targetFound=true; fmt.Printf("TARGET_GAME_FOUND id=%d title=%q number=%d\\n",g.ID,g.Title,g.Number); break } }
+ if !targetFound {
+  visible:=make([]string,0,len(games))
+  for _,g:=range games { visible=append(visible,fmt.Sprintf("%d:%s",g.ID,g.Title)) }
+  fatal("validate test game access",fmt.Errorf("game %d is not in the organiser game list; visible games=%v",gameID,visible),login,password)
+ }
  levels,err:=client.AdminGetLevels(ctx,gameID); if err!=nil { fatal("read admin level list",err,login,password) }
  doc,err:=client.GetGameScenario(ctx,gameID); if err!=nil { fatal("read author scenario export",err,login,password) }
  if doc==nil { fatal("read author scenario export",errors.New("empty scenario document"),login,password) }
