@@ -4,19 +4,11 @@
  * All values are modelling assumptions, NOT approved game settings.
  * Run: node scripts/economy-simulation.mjs
  */
-import { randomInt } from "node:crypto";
-
 const RUNS = 10_000;
 const POINTS = 60;
 const TEAMS_MIN = 6;
 const TEAMS_MAX = 10;
 const START = 100;
-const PURCHASES = [
-  { code: "BUY-01", cost: 12, cap: 2 },
-  { code: "BUY-02", cost: 18, cap: 2 },
-  { code: "BUY-03", cost: 22, cap: 2 },
-  { code: "BUY-06", cost: 8, cap: 3 },
-];
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 const mean = (xs) => sum(xs) / Math.max(1, xs.length);
 const quantile = (xs, q) => [...xs].sort((a,b)=>a-b)[Math.min(xs.length-1, Math.floor((xs.length-1)*q))];
@@ -48,8 +40,8 @@ function simulate(seed) {
     id:i, reward: rand() < 0.12 ? int(12,20) : int(5,10),
   }));
   // Random order and allocation model an assault game, not a linear level sequence.
-  for (const point of claims.sort(()=>rand()-0.5)) {
-    const eligible = teams.filter(t=>t.id !== -1);
+  for (const point of claims) {
+    const eligible = teams;
     const claimant = eligible[int(0, eligible.length-1)];
     claimant.balance += point.reward;
     claimant.earned += point.reward;
@@ -60,7 +52,7 @@ function simulate(seed) {
       // High-spending strategy: purchase the most expensive available information twice.
       spend(t, 18); spend(t, 12);
     } else if (t.strategy === "trader") {
-      // Trade strategy: no capital creation; small voluntary transfers in both directions.
+      // Trade strategy: no capital creation; a small voluntary transfer to a partner.
       const partner = teams[(t.id+1)%teams.length];
       if (partner.strategy !== "trader") transfer(t, partner, Math.min(5, Math.max(0,t.balance-20)));
     } else if (t.strategy === "outsider") {
