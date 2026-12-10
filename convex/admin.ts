@@ -138,3 +138,170 @@ export const setTeamActive = mutation({
     return { ok: true };
   },
 });
+
+// Settlement rules are versioned and immutable after locking.
+export const createSettlementRule = mutation({
+  args: {
+    adminSecret: v.string(),
+    version: v.number(),
+    primaryResourceCode: v.string(),
+  },
+  handler: async (ctx, args) => {
+    requireAdmin(args.adminSecret);
+    if (!Number.isSafeInteger(args.version) || args.version <= 0) {
+      throw new Error("Версия правил должна быть положительным целым числом");
+    }
+    const code = args.primaryResourceCode.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{2,24}$/.test(code)) throw new Error("Некорректный код основного ресурса");
+    const existing = await ctx.db.query("settlementRules")
+      .withIndex("by_version", (q) => q.eq("version", args.version)).unique();
+    if (existing) throw new Error("Такая версия правил уже существует");
+    const resource = await ctx.db.query("resourceTypes")
+      .withIndex("by_code", (q) => q.eq("code", code)).unique();
+    if (!resource || !resource.active || resource.role !== "primary") {
+      throw new Error("Выбранный ресурс не отмечен как активный основной ресурс");
+    }
+    const primaryResources = (await ctx.db.query("resourceTypes").collect())
+      .filter((item) => item.active && item.role === "primary");
+    if (primaryResources.length !== 1 || primaryResources[0].code !== code) {
+      throw new Error("В системе должен быть ровно один активный основной ресурс");
+    }
+    const now = Date.now();
+    const ruleId = await ctx.db.insert("settlementRules", {
+      version: args.version,
+      status: "draft",
+      primaryResourceCode: code,
+      resourceValues: [{ resourceCode: code, numerator: 1, denominator: 1 }],
+      effectiveAt: now,
+      createdAt: now,
+    });
+    await ctx.db.insert("actionLog", {
+      action: "settlement_rule_created",
+      detail: `Создан черновик правил итогового расчёта v${args.version}, ресурс ${code}, коэффициент 1:1`,
+      createdAt: now,
+    });
+    return { ok: true, ruleId, version: args.version, status: "draft" as const };
+  },
+});
+
+export const lockSettlementRule = mutation({
+  args: { adminSecret: v.string(), version: v.number() },
+  handler: async (ctx, args) => {
+    requireAdmin(args.adminSecret);
+    const rule = await ctx.db.query("settlementRules")
+      .withIndex("by_version", (q) => q.eq("version", args.version)).unique();
+    if (!rule) throw new Error("Правило расчёта не найдено");
+    if (rule.status === "locked") return { ok: true, duplicate: true, status: "locked" as const };
+    if (rule.status !== "draft") throw new Error("Заблокировать можно только черновик правил");
+    if (!rule.primaryResourceCode || rule.resourceValues.length !== 1) {
+      throw new Error("Правило должно содержать ровно один явно выбранный основной ресурс");
+    }
+    const value = rule.resourceValues[0];
+    if (value.resourceCode !== rule.primaryResourceCode || value.numerator !== 1 || value.denominator !== 1) {
+      throw new Error("Для первой версии разрешён только основной ресурс с коэффициентом 1:1");
+    }
+    const resource = await ctx.db.query("resourceTypes")
+      .withIndex("by_code", (q) => q.eq("code", rule.primaryResourceCode)).unique();
+    if (!resource || !resource.active || resource.role !== "primary") {
+      throw new Error("Основной ресурс отсутствует, отключён или имеет неверную роль");
+    }
+    const primaryResources = (await ctx.db.query("resourceTypes").collect())
+      .filter((item) => item.active && item.role === "primary");
+    if (primaryResources.length !== 1 || primaryResources[0].code !== rule.primaryResourceCode) {
+      throw new Error("В системе должен быть ровно один активный основной ресурс");
+    }
+    await ctx.db.patch(rule._id, { status: "locked" });
+    await ctx.db.insert("actionLog", {
+      action: "settlement_rule_locked",
+      detail: `Правила итогового расчёта v${args.version} заблокированы; ресурс ${rule.primaryResourceCode}, коэффициент 1:1`,
+      createdAt: Date.now(),
+    });
+    return { ok: true, duplicate: false, status: "locked" as const };
+  },
+});
+
+export const runSettlement = mutation({
+  args: { adminSecret: v.string(), rulesVersion: v.number() },
+  handler: async (ctx, args) => {
+    requireAdmin(args.adminSecret);
+    const configs = await ctx.db.query("gameConfig").collect();
+    if (configs.length !== 1) throw new Error("Для расчёта должна существовать ровно одна игровая сессия");
+    const game = configs[0];
+    if (game.status !== "finished") throw new Error("Итоговый расчёт разрешён только после завершения игры");
+
+    const rule = await ctx.db.query("settlementRules")
+      .withIndex("by_version", (q) => q.eq("version", args.rulesVersion)).unique();
+    if (!rule || rule.status !== "locked") throw new Error("Для расчёта нужны существующие заблокированные правила");
+    if (!rule.primaryResourceCode || rule.resourceValues.length !== 1) {
+      throw new Error("Правило расчёта не содержит ровно один основной ресурс");
+    }
+    const value = rule.resourceValues[0];
+    if (value.resourceCode !== rule.primaryResourceCode || value.numerator !== 1 || value.denominator !== 1) {
+      throw new Error("Недопустимая конфигурация правила: разрешён только расчёт 1:1");
+    }
+    const resource = await ctx.db.query("resourceTypes")
+      .withIndex("by_code", (q) => q.eq("code", rule.primaryResourceCode)).unique();
+    if (!resource || resource.role !== "primary") throw new Error("Ресурс правила не является основным");
+
+    const teams = await ctx.db.query("teams").collect();
+    const existing = await ctx.db.query("settlementResults")
+      .withIndex("by_game_team_version", (q) => q.eq("gameConfigId", game._id).eq("rulesVersion", args.rulesVersion))
+      .collect();
+    if (existing.length > 0) {
+      if (existing.length !== teams.length) {
+        throw new Error("Обнаружен неполный ранее созданный расчёт; требуется аудит, повторная запись запрещена");
+      }
+      const existingTeamIds = new Set(existing.map((row) => row.teamId));
+      if (teams.some((team) => !existingTeamIds.has(team._id))) {
+        throw new Error("Состав команд изменился после фиксации итогов; повторный расчёт запрещён");
+      }
+      return {
+        ok: true, duplicate: true, rulesVersion: args.rulesVersion,
+        gameConfigId: game._id, teamCount: existing.length,
+        totalScore: existing.reduce((sum, row) => sum + row.totalScore, 0),
+        settledAt: Math.max(...existing.map((row) => row.settledAt)),
+      };
+    }
+
+    const now = Date.now();
+    const results: Array<{ teamId: typeof teams[number]["_id"]; totalScore: number; balance: number }> = [];
+    for (const team of teams) {
+      const balance = await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", team._id).eq("resourceCode", rule.primaryResourceCode!))
+        .unique();
+      const amount = balance?.amount ?? 0;
+      if (!Number.isSafeInteger(amount) || amount < 0) {
+        throw new Error(`Некорректный остаток основного ресурса у команды «${team.name}»`);
+      }
+      // The approved first-version formula is exactly 1:1, with no rounding or bonuses.
+      results.push({ teamId: team._id, totalScore: amount, balance: amount });
+    }
+
+    for (const result of results) {
+      await ctx.db.insert("settlementResults", {
+        teamId: result.teamId,
+        gameConfigId: game._id,
+        rulesVersion: args.rulesVersion,
+        totalScore: result.totalScore,
+        breakdown: [{
+          label: `Остаток основного ресурса ${rule.primaryResourceCode}`,
+          quantity: result.balance,
+          points: result.totalScore,
+        }],
+        settledAt: now,
+      });
+    }
+    await ctx.db.insert("actionLog", {
+      action: "settlement_completed",
+      detail: `Зафиксированы итоги игры «${game.title}»: версия правил v${args.rulesVersion}; команд ${results.length}; сумма результата ${results.reduce((sum, row) => sum + row.totalScore, 0)}`,
+      createdAt: now,
+    });
+    return {
+      ok: true, duplicate: false, rulesVersion: args.rulesVersion,
+      gameConfigId: game._id, teamCount: results.length,
+      totalScore: results.reduce((sum, row) => sum + row.totalScore, 0),
+      settledAt: now,
+    };
+  },
+});
+
