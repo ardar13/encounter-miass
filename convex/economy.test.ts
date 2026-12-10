@@ -697,10 +697,6 @@ describe("one-way bank exchange", () => {
 describe("store purchases", () => {
   async function addStoreFixture(t: any, senderId: any) {
     return await t.run(async (ctx: any) => {
-      await ctx.db.insert("gameConfig", {
-        title: "Тест магазина", status: "live", startsAt: Date.now() - 1000,
-        endsAt: Date.now() + 60_000, inventoryLimit: 12,
-      });
       return await ctx.db.insert("storeCatalog", {
         code: "CLUE_PACK", title: "Пакет подсказок", description: "Тестовый товар",
         priceResourceCode: "CAPITAL", priceAmount: 20,
