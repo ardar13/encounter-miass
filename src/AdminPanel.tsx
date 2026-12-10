@@ -111,7 +111,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       </div>
       <button className="primary" disabled={!primaryResourceCode||!bankToResource||!Number.isSafeInteger(Number(bankVersion))||Number(bankVersion)<1||!Number.isSafeInteger(Number(bankNumerator))||Number(bankNumerator)<1||!Number.isSafeInteger(Number(bankDenominator))||Number(bankDenominator)<1} onClick={()=>run(()=>createBankRate({adminSecret:secret,version:Number(bankVersion),fromResource:primaryResourceCode,toResource:bankToResource,rateNumerator:Number(bankNumerator),rateDenominator:Number(bankDenominator),effectiveFrom:Date.now()+60000}),"Курс банка создан и начнёт действовать через минуту")}>Создать курс (старт через 1 минуту)</button>
       {settlementData.bankRates.map((rate:any)=><div className="rank" key={rate._id}>
-        <span><b>Курс v{rate.version}</b> · {rate.fromResource} → {rate.toResource}<br/><small>{rate.rateNumerator}/{rate.rateDenominator} · комиссия {rate.feeBasisPoints/100}% · {rate.active?"активен":"закрыт"}</small></span>
+        <span><b>Курс v{rate.version}</b> · {rate.fromResource} → {rate.toResource}<br/><small>{rate.rateNumerator}/{rate.rateDenominator} · комиссия {rate.feeBasisPoints/100}% · {rate.effectiveTo!==undefined?"назначено закрытие":"активен"}</small></span>
         {rate.active&&rate.effectiveTo===undefined&&<button onClick={()=>run(()=>closeBankRate({adminSecret:secret,version:rate.version,effectiveTo:Date.now()+60000}),"Курс будет закрыт через минуту")}>Закрыть через минуту</button>}
       </div>)}
     </>}
