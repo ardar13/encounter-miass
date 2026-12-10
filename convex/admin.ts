@@ -694,7 +694,7 @@ export const liveDispatch = query({
     await requireAdmin(ctx, args.adminToken);
     const config = await ctx.db.query("gameConfig").first();
     const now = Date.now();
-    if (!config || config.status !== "live" || now < config.startsAt || now > config.endsAt) {
+    if (!config || config.status !== "live" || now < config.startsAt || now >= config.endsAt) {
       return { active: false, gameTitle: config?.title ?? null, players: [] };
     }
     // A manually shared point is considered current for ten minutes only.
