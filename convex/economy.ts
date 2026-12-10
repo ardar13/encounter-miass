@@ -42,6 +42,9 @@ export const myEconomy = query({
         .withIndex("by_code", (q) => q.eq("code", balance.resourceCode)).unique();
       return type ? { code: type.code, name: type.name, unit: type.unit, amount: balance.amount } : null;
     }));
+    const tradeableResources = (await ctx.db.query("resourceTypes").collect())
+      .filter((type) => type.active && type.transferable)
+      .map(({ code, name, unit }) => ({ code, name, unit }));
     const keys = await Promise.all(ownedKeys.map(async (owned) => {
       const key = await ctx.db.get(owned.bonusKeyId);
       return key ? { code: key.code, title: key.title, description: key.description, acquiredAt: owned.acquiredAt } : null;
@@ -54,7 +57,7 @@ export const myEconomy = query({
         direction: toTeamId === team._id ? "in" : "out",
         reason, createdAt,
       }));
-    return { team: team.name, resources: resources.filter(Boolean), bonusKeys: keys.filter(Boolean), ledger };
+    return { team: team.name, resources: resources.filter(Boolean), tradeableResources, bonusKeys: keys.filter(Boolean), ledger };
   },
 });
 
