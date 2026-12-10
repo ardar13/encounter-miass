@@ -1,1 +1,28 @@
-{"name":"encounter-miass","private":true,"version":"0.2.0","type":"module","scripts":{"dev":"vite","build":"tsc -b && vite build","preview":"vite preview","dev:convex":"convex dev"},"dependencies":{"convex":"^1.31.0","react":"^19.1.0","react-dom":"^19.1.0"},"devDependencies":{"@types/react":"^19.1.8","@types/react-dom":"^19.1.7","@vitejs/plugin-react":"^4.7.0","typescript":"~5.8.3","vite":"^6.3.5"}}
+{
+  "name": "encounter-miass",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "dev:convex": "convex dev",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "convex": "^1.31.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "typescript": "~5.8.3",
+    "vite": "^6.3.5",
+    "convex-test": "^0.0.38",
+    "vitest": "^3.2.4"
+  }
+}
