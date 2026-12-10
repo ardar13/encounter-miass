@@ -332,13 +332,13 @@ export const settlementOverview = query({
       gameCount: games.length,
       resources,
       rules: rules.sort((a, b) => b.version - a.version),
-      results: gameResults.map((result) => ({
+      results: (await Promise.all(gameResults.map(async (result) => ({
         teamId: result.teamId,
         teamName: (await ctx.db.get(result.teamId))?.name ?? "Команда удалена",
         totalScore: result.totalScore,
         rulesVersion: result.rulesVersion,
         settledAt: result.settledAt,
-      })).sort((a, b) => b.totalScore - a.totalScore),
+      })))).sort((a, b) => b.totalScore - a.totalScore),
     };
   },
 });
