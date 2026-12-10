@@ -713,8 +713,7 @@ export const purchaseStoreItem = mutation({
       }
       return { ok: true, duplicate: true, purchaseId: prior._id, rewardAmount: prior.rewardAmount };
     }
-    const game = await ctx.db.query("gameConfig").first();
-    if (!game || game.status !== "live") throw new Error("Покупки доступны только во время игры");
+    await requireLiveGame(ctx);
     const item = await ctx.db.get(args.catalogItemId);
     if (!item || !item.active) throw new Error("Товар отсутствует или снят с продажи");
     // Catalog rows are normally created by the admin mutation, but validate persisted values
@@ -849,8 +848,7 @@ export const createAuction = mutation({
       if(!same) throw new Error("Ключ аукциона уже использован для другого лота");
       return {ok:true,duplicate:true,auctionId:prior._id};
     }
-    const game=await ctx.db.query("gameConfig").first();
-    if(!game||game.status!=="live") throw new Error("Аукционы доступны только во время игры");
+    const game=await requireLiveGame(ctx);
     if(!Number.isSafeInteger(args.endsAt)||args.endsAt<=now+5_000||args.endsAt>now+24*60*60_000||args.endsAt>game.endsAt)
       throw new Error("Аукцион должен завершаться не ранее чем через 5 секунд, не позднее чем через 24 часа и до окончания игры");
     const [lotType,bidType]=await Promise.all([
