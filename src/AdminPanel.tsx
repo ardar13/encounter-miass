@@ -120,7 +120,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
     </label>
     {!activityLog ? <p>Загрузка журнала…</p> : activityLog.filter((event:any)=>activityTeamFilter==="all" || event.teamId===activityTeamFilter).length===0 ? <p>Записанных событий нет.</p> :
       activityLog.filter((event:any)=>activityTeamFilter==="all" || event.teamId===activityTeamFilter).map((event:any)=><div className="rank" key={event.id}>
-        <span><b>{event.teamName || "Система"}</b>{event.objectCode ? " · "+event.objectCode : ""}<br/><small>{event.detail}</small></span>
+        <span><b>{event.teamName || "Система"}</b>{event.objectCode ? " · "+event.objectCode : ""}<br/><small>{event.action} · {event.detail}</small></span>
         <small>{new Date(event.createdAt).toLocaleString()}</small>
       </div>)}
 
