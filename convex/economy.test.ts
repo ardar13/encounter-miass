@@ -825,6 +825,35 @@ describe("store purchases", () => {
     expect((state.sender?.amount ?? 0) + (state.recipient?.amount ?? 0)).toBe(130);
   });
 
+  it("blocks store purchases before start and after game end", async () => {
+    const { t, senderToken, senderId } = await setup();
+    const itemId = await addStoreFixture(t, senderId);
+    const gameId = await t.run(async (ctx) => {
+      const game = await ctx.db.query("gameConfig").first();
+      if (!game) throw new Error("missing game");
+      await ctx.db.patch(game._id, { startsAt: Date.now() + 60_000 });
+      return game._id;
+    });
+    await expect(t.mutation(api.economy.purchaseStoreItem, {
+      teamToken: senderToken, catalogItemId: itemId, idempotencyKey: "store-before-start-01",
+    })).rejects.toThrow("только во время игры");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(gameId, { startsAt: Date.now() - 120_000, endsAt: Date.now() - 60_000 });
+    });
+    await expect(t.mutation(api.economy.purchaseStoreItem, {
+      teamToken: senderToken, catalogItemId: itemId, idempotencyKey: "store-after-end-01",
+    })).rejects.toThrow("только во время игры");
+    const state = await t.run(async (ctx) => ({
+      balance: await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", senderId).eq("resourceCode", "CAPITAL")).unique(),
+      item: await ctx.db.get(itemId),
+      purchases: await ctx.db.query("storePurchases").collect(),
+    }));
+    expect(state.balance?.amount).toBe(100);
+    expect(state.item?.stockSold).toBe(0);
+    expect(state.purchases).toHaveLength(0);
+  });
+
   it("rejects purchase when game is not live", async () => {
     const { t, senderToken, senderId } = await setup();
     const itemId = await addStoreFixture(t, senderId);
