@@ -26,6 +26,16 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [bankToResource,setBankToResource] = useState("");
   const [bankNumerator,setBankNumerator] = useState("1");
   const [bankDenominator,setBankDenominator] = useState("1");
+  const [resourceCode,setResourceCode] = useState("");
+  const [resourceName,setResourceName] = useState("");
+  const [resourceUnit,setResourceUnit] = useState("ед.");
+  const [resourceRole,setResourceRole] = useState<"primary"|"special">("primary");
+  const [resourceTransferable,setResourceTransferable] = useState(true);
+  const [resourceBankable,setResourceBankable] = useState(true);
+  const [resourceConvertible,setResourceConvertible] = useState(false);
+  const [initialTeamId,setInitialTeamId] = useState("");
+  const [initialResourceCode,setInitialResourceCode] = useState("");
+  const [initialAmount,setInitialAmount] = useState("100");
   const verify = useMutation(api.admin.verify);
   const data = useQuery(api.admin.overview, enabled && secret ? {adminSecret:secret} : "skip") as any;
   const create = useMutation(api.admin.createObject);
@@ -39,6 +49,8 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const runSettlement = useMutation(api.admin.runSettlement);
   const createBankRate = useMutation(api.admin.createBankRate);
   const closeBankRate = useMutation(api.admin.closeBankRate);
+  const createResource = useMutation(api.admin.createResource);
+  const setInitialBalance = useMutation(api.admin.setInitialBalance);
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
   if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={async()=>{try{await verify({adminSecret:secret});setEnabled(true);}catch(e){onNotice(e instanceof Error?e.message:"Ошибка проверки ключа");}}}>Открыть панель</button></section>;
   if (!data) return <section className="panel content"><h2>Загрузка панели…</h2><button onClick={()=>{setEnabled(false);setSecret("");}}>Закрыть</button></section>;
@@ -65,6 +77,27 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
     <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
     <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
     <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
+
+    <h3>Настройка ресурсов и стартовых балансов</h3>
+    {!settlementData ? <p>Загрузка конфигурации…</p> : <>
+      <div className="questions">
+        <label>Код ресурса<input value={resourceCode} onChange={e=>setResourceCode(e.target.value)} placeholder="CAPITAL / INFLUENCE"/></label>
+        <label>Название<input value={resourceName} onChange={e=>setResourceName(e.target.value)} placeholder="Капитал / Влияние"/></label>
+        <label>Единица<input value={resourceUnit} onChange={e=>setResourceUnit(e.target.value)}/></label>
+        <label>Роль<select value={resourceRole} onChange={e=>{const role=e.target.value as "primary"|"special";setResourceRole(role);if(role==="special")setResourceBankable(false);}}><option value="primary">Основной</option><option value="special">Специальный</option></select></label>
+        <label><input type="checkbox" checked={resourceTransferable} onChange={e=>setResourceTransferable(e.target.checked)}/> Можно передавать</label>
+        <label><input type="checkbox" checked={resourceBankable} onChange={e=>setResourceBankable(e.target.checked)}/> Доступен для банка</label>
+        <label><input type="checkbox" checked={resourceConvertible} onChange={e=>setResourceConvertible(e.target.checked)}/> Разрешена конвертация</label>
+      </div>
+      <button className="primary" disabled={!resourceCode.trim()||resourceName.trim().length<2||!resourceUnit.trim()||(resourceRole==="primary"&&!resourceBankable)} onClick={()=>run(async()=>{await createResource({adminSecret:secret,code:resourceCode,name:resourceName,unit:resourceUnit,role:resourceRole,transferable:resourceTransferable,bankable:resourceBankable,convertible:resourceConvertible});setResourceCode("");setResourceName("");}, "Ресурс создан")}>Создать ресурс</button>
+      <h4>Стартовый баланс (только до запуска)</h4>
+      <div className="questions">
+        <label>Команда<select value={initialTeamId} onChange={e=>setInitialTeamId(e.target.value)}><option value="">Выбери команду</option>{settlementData.teams.filter((t:any)=>t.active).map((t:any)=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+        <label>Ресурс<select value={initialResourceCode} onChange={e=>setInitialResourceCode(e.target.value)}><option value="">Выбери ресурс</option>{[...settlementData.resources,...settlementData.specialResources].map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
+        <label>Количество<input type="number" min="0" step="1" value={initialAmount} onChange={e=>setInitialAmount(e.target.value)}/></label>
+      </div>
+      <button className="primary" disabled={settlementData.game?.status!=="setup"||!initialTeamId||!initialResourceCode||!Number.isSafeInteger(Number(initialAmount))||Number(initialAmount)<0} onClick={()=>run(()=>setInitialBalance({adminSecret:secret,teamId:initialTeamId as any,resourceCode:initialResourceCode,amount:Number(initialAmount),idempotencyKey:crypto.randomUUID()}),"Стартовый баланс установлен")}>Установить стартовый баланс</button>
+    </>}
 
     <h3>Банк и курс обмена</h3>
     <p>Разрешено только направление: основной ресурс → специальный ресурс. Обратный обмен и комиссия отключены. Курс после создания не редактируется — для изменения создаётся новая версия.</p>
