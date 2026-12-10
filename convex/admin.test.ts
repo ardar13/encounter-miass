@@ -81,4 +81,67 @@ describe("organizer sessions", () => {
       else process.env.ADMIN_SECRET = previous;
     }
   });
+
+  it("exposes voluntarily shared latest coordinates only to a valid organizer during a live game", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      const adminLogin = await t.mutation(api.admin.login, { adminSecret: secret });
+      const { teamId, playerId, playerToken } = await t.run(async (ctx) => {
+        const teamId = await ctx.db.insert("teams", {
+          name: "Команда GPS", score: 0, active: true, createdAt: Date.now(), sessionToken: "team-session",
+        });
+        const playerId = await ctx.db.insert("players", {
+          teamId, displayName: "Игрок 1", normalizedName: "игрок 1", createdAt: Date.now(), active: true,
+        });
+        const playerToken = "9".repeat(64);
+        await ctx.db.insert("playerSessions", {
+          playerId, tokenHash: await hash(playerToken), createdAt: Date.now(), lastUsedAt: Date.now(),
+        });
+        await ctx.db.insert("playerLocations", {
+          playerId, teamId, latitude: 55.05, longitude: 60.1, accuracy: 12,
+          measuredAt: Date.now(), receivedAt: Date.now(), consentAt: Date.now(),
+        });
+        await ctx.db.insert("gameConfig", {
+          title: "Ночная игра", status: "live", startsAt: Date.now() - 60_000,
+          endsAt: Date.now() + 60_000, inventoryLimit: 10,
+        });
+        return { teamId, playerId, playerToken };
+      });
+      const result = await t.query(api.admin.liveDispatch, { adminToken: adminLogin.token });
+      expect(result.active).toBe(true);
+      expect(result.players).toHaveLength(1);
+      expect(result.players[0]).toMatchObject({
+        playerId, teamId, playerName: "Игрок 1", teamName: "Команда GPS",
+        latitude: 55.05, longitude: 60.1, accuracy: 12,
+      });
+      await expect(t.query(api.admin.liveDispatch, { adminToken: "x".repeat(64) }))
+        .rejects.toThrow("Административная сессия истекла или отозвана");
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
+  it("does not expose dispatch coordinates outside the active game window", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      const login = await t.mutation(api.admin.login, { adminSecret: secret });
+      await t.run(async (ctx) => {
+        await ctx.db.insert("gameConfig", {
+          title: "Подготовка", status: "setup", startsAt: Date.now() + 60_000,
+          endsAt: Date.now() + 120_000, inventoryLimit: 10,
+        });
+      });
+      expect(await t.query(api.admin.liveDispatch, { adminToken: login.token }))
+        .toMatchObject({ active: false, players: [] });
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
 });
