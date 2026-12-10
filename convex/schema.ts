@@ -2,6 +2,14 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 export default defineSchema({
+  adminSessions: defineTable({
+    tokenHash: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    lastUsedAt: v.number(),
+    revokedAt: v.optional(v.number()),
+  }).index("by_token_hash", ["tokenHash"]).index("by_expiry", ["expiresAt"]),
+
   teams: defineTable({
     name: v.string(),
     sessionToken: v.string(),
