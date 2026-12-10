@@ -129,6 +129,26 @@ describe("individual player identity", () => {
   });
 
 
+  it("rejects GPS sharing when game configuration is missing or duplicated", async () => {
+    const { t, teamToken } = await setup();
+    const playerToken = "7".repeat(64);
+    await t.mutation(api.players.registerPlayer, { teamToken, displayName: "GPS config", playerToken });
+    await expect(t.mutation(api.players.shareMyLocation, {
+      playerToken, latitude: 55, longitude: 60, accuracy: 10, measuredAt: Date.now(),
+    })).rejects.toThrow("Игровая конфигурация не настроена однозначно");
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      for (let i = 0; i < 2; i++) await ctx.db.insert("gameConfig", {
+        title: `Дублирующая игра ${i}`, status: "live",
+        startsAt: now - 60_000, endsAt: now + 60_000, inventoryLimit: 10,
+      });
+    });
+    await expect(t.mutation(api.players.shareMyLocation, {
+      playerToken, latitude: 55, longitude: 60, accuracy: 10, measuredAt: Date.now(),
+    })).rejects.toThrow("Игровая конфигурация не настроена однозначно");
+    expect(await t.run(async (ctx) => ctx.db.query("playerLocations").collect())).toHaveLength(0);
+  });
+
   it("shares one explicit current location during a live game and allows deletion", async () => {
     const { t, teamToken, teamId } = await setup();
     const playerToken = "4".repeat(64);
