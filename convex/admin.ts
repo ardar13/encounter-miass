@@ -245,7 +245,7 @@ export const runSettlement = mutation({
 
     const teams = await ctx.db.query("teams").collect();
     const existing = await ctx.db.query("settlementResults")
-      .withIndex("by_game_team_version", (q) => q.eq("gameConfigId", game._id).eq("rulesVersion", args.rulesVersion))
+      .withIndex("by_game_version_team", (q) => q.eq("gameConfigId", game._id).eq("rulesVersion", args.rulesVersion))
       .collect();
     if (existing.length > 0) {
       if (existing.length !== teams.length) {
