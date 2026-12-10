@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { anyApi } from "convex/server";
 import { useMutation, useQuery } from "convex/react";
 
-type Tab = "map" | "inventory" | "economy" | "dossier" | "ranking" | "team" | "admin";
+type Tab = "map" | "inventory" | "store" | "economy" | "dossier" | "ranking" | "team" | "admin";
 const api = anyApi;
 const TOKEN_KEY = "encounter_team_token";
 const NAME_KEY = "encounter_team_name";
@@ -40,6 +40,9 @@ export default function App() {
   const respondTrade = useMutation(api.economy.respondToTradeOffer);
   const cancelTrade = useMutation(api.economy.cancelTradeOffer);
   const exchangeBank = useMutation(api.economy.exchangeAtBank);
+  const storeItems = useQuery(api.economy.listStoreCatalog, token ? { teamToken: token } : "skip") as any[] | undefined;
+  const storeHistory = useQuery(api.economy.listMyStorePurchases, token ? { teamToken: token } : "skip") as any[] | undefined;
+  const purchaseStoreItem = useMutation(api.economy.purchaseStoreItem);
 
   const active = objects?.find((o) => o._id === selected);
   const score = ranking?.find((t) => t.name === teamName)?.capturePoints ?? 0;
@@ -117,6 +120,16 @@ export default function App() {
       setNotice(`Обмен выполнен: получено ${result.amountOut}. ${result.duplicate ? "Повтор запроса не создал новую операцию." : ""}`);
     } catch (e) { setNotice(errorText(e)); }
   }
+  async function doPurchase(item: any) {
+    if (!token || !item?.id) return;
+    if (!window.confirm(`Купить «${item.title}» за ${item.price.amount} ${item.price.name}? Вы получите ${item.reward.amount} ${item.reward.name}.`)) return;
+    try {
+      const result = await purchaseStoreItem({
+        teamToken: token, catalogItemId: item.id, idempotencyKey: crypto.randomUUID(),
+      });
+      setNotice(result.duplicate ? "Покупка уже была обработана ранее." : `Покупка выполнена: получено ${result.rewardAmount} ${item.reward.name}.`);
+    } catch (e) { setNotice(errorText(e)); }
+  }
   async function doSubmit() {
     if (!token || claimText.trim().length < 10) return;
     try {
@@ -135,11 +148,24 @@ export default function App() {
   return <main className="shell">
     <header><div className="eyebrow">ENCOUNTER • ОПЕРАЦИЯ «МОСКВА»</div><h1>Двенадцать стульев</h1><p>Общий игровой мир. Уникальную улику забирает только одна команда.</p><span className="pill">● СЕРВЕРНОЕ ПОДКЛЮЧЕНИЕ</span></header>
     <section className="brief"><b>{teamName || "КОМАНДА НЕ АВТОРИЗОВАНА"}</b><span>Предметов: {inventory?.length ?? "—"} · Вес: {weight}/12 · Стат. очки захватов: {score}</span></section>
-    <nav>{([["map","Карта"],["inventory","Инвентарь"],["economy","Экономика"],["dossier","Досье"],["ranking","Рейтинг"],["team","Команда"],["admin","Админ"]] as [Tab,string][]).map(([id,label])=><button className={tab===id?"active":""} key={id} onClick={()=>setTab(id)}>{label}</button>)}</nav>
+    <nav>{([["map","Карта"],["inventory","Инвентарь"],["store","Магазин"],["economy","Экономика"],["dossier","Досье"],["ranking","Рейтинг"],["team","Команда"],["admin","Админ"]] as [Tab,string][]).map(([id,label])=><button className={tab===id?"active":""} key={id} onClick={()=>setTab(id)}>{label}</button>)}</nav>
     {!token && tab !== "admin" ? <section className="panel content"><div className="eyebrow">ДОСТУП К ОПЕРАЦИИ</div><h2>Регистрация команды</h2><p>Введите название команды и код доступа, выданный организатором.</p><div className="questions"><label>Название команды<input value={registerName} onChange={e=>setRegisterName(e.target.value)} placeholder="Например, Остап Бендер"/></label><label>Код доступа<input value={accessCode} onChange={e=>setAccessCode(e.target.value)} type="password" placeholder="Код игры"/></label></div><button className="primary" disabled={registerName.trim().length<2||!accessCode} onClick={doRegister}>Зарегистрировать команду</button></section> :
     <>
       {tab==="map"&&<section className="layout"><div className="panel"><div className="eyebrow">ОБЩАЯ КАРТА / {objects?.length ?? "…"} ОБЪЕКТОВ</div><div className="map"><span className="district d1">СТАРЫЙ ГОРОД</span><span className="district d2">ЦЕНТР</span><span className="district d3">МАШГОРОДОК</span><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 42L24 34L38 43L59 36L80 48L100 42M18 0L28 25L23 48L38 72L34 100M62 0L58 25L69 52L64 75L82 100M0 82L25 70L48 78L72 66L100 79"/></svg>{objects?.map((o,i)=><button key={o._id} className={`marker ${o.status} ${selected===o._id?"selected":""}`} style={{left:o.x+"%",top:o.y+"%"}} onClick={()=>setSelected(o._id)}>{i+1}</button>)}</div><div className="legend">🟡 Доступно　⚪ Изъято　🟠 Закрыто</div>{!objects?.length&&<p>На карте пока нет размещённых объектов. Их добавит организатор.</p>}</div><aside className="panel side"><div className="eyebrow">ОБЪЕКТ РАЗВЕДКИ</div>{active?<><small>{kindName(active.kind)} · {active.code}</small><h2>{active.status==="taken"?(active.claimedByYou?"Находка ваша":"Объект изъят"):active.unique?"Уникальная находка":"Общая находка"}</h2><p>{active.status==="available"?"Найдите физическую точку и введите код, размещённый организатором на месте.":active.status==="taken"?(active.claimedByYou?"Ваша команда первой обнаружила и получила эту улику. Она закреплена за вами.":"Эту уникальную находку раньше вас получила другая команда. Повторный захват невозможен."):"Доступ закрыт. Нужна предварительная зацепка."}</p>{active.status==="available"&&<label>Полевой код<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)} placeholder="Код с места"/></label>}<div className="meta">{active.points} стат. очков · {active.unique?"Только одной команде":"Доступна каждой команде один раз"}</div><button className="primary" disabled={active.status!=="available"||fieldCode.trim().length<4} onClick={doClaim}>Подтвердить код и получить находку</button></>:<div className="empty"><h2>Выберите метку</h2><p>Нажмите на объект на карте.</p></div>}<div className="team"><small>ВАША КОМАНДА</small><b>{teamName}</b><span>{inventory?.length ?? 0} предметов · {score} стат. очков захватов</span></div></aside></section>}
       {tab==="inventory"&&<section className="panel content"><div className="eyebrow">ИНВЕНТАРЬ / 12 ЕДИНИЦ ВЕСА</div><h2>Изъятые материалы</h2><p>Занято: {weight} / 12</p>{inventory?.length?inventory.map((item)=><div className="rank" key={item.id}><b>{item.weight}</b><span><strong>{item.title}</strong><br/><small>{categoryName(item.category)} · {item.description}{item.documentLocked?" · 🔒 Нужен ключ "+item.requiredBonusKeyCode:""}{item.documentContent?" · Документ открыт":""}</small>{item.documentContent&&<p className="document-content">{item.documentContent}</p>}</span></div>):<p>Пока нет полученных предметов.</p>}</section>}
+
+      {tab==="store"&&<section className="panel content">
+        <div className="eyebrow">ТОРГОВАЯ ПЛОЩАДКА / КАТАЛОГ</div><h2>Магазин операции</h2>
+        <p>Покупка списывает указанную цену и сразу зачисляет награду. Повторный сетевой запрос не создаёт вторую покупку.</p>
+        {!storeItems?<p>Загрузка каталога…</p>:storeItems.length?storeItems.map((item:any)=><div className="rank" key={item.id}>
+          <span><b>{item.title}</b><br/><small>{item.description}</small><br/><small>Цена: {item.price.amount} {item.price.name} · Награда: {item.reward.amount} {item.reward.name}</small><br/><small>{item.remaining===null?"Без ограничения запаса":`Остаток: ${item.remaining}`} · Ваши покупки: {item.purchasedByTeam}</small></span>
+          <button className="primary" disabled={!item.available} onClick={()=>doPurchase(item)}>{!item.available?"Недоступно":"Купить"}</button>
+        </div>):<p>Каталог пока пуст. Организатор добавит товары до начала игры.</p>}
+        <h3>История покупок</h3>
+        {storeHistory?.length?storeHistory.map((purchase:any)=><div className="rank" key={purchase.id}>
+          <span><b>{purchase.title}</b><br/><small>{new Date(purchase.purchasedAt).toLocaleString()}</small><br/><small>Списано: {purchase.priceAmount} {purchase.priceResourceCode} · Получено: {purchase.rewardAmount} {purchase.rewardResourceCode}</small></span>
+        </div>):<p>Покупок пока нет.</p>}
+      </section>}
       {tab==="economy"&&<section className="panel content">
         <div className="eyebrow">ЭКОНОМИКА / БАЛАНСЫ И ОПЕРАЦИИ</div><h2>Ресурсы команды</h2>
         {!economy?<p>Загрузка балансов…</p>:economy.resources.map((r:any)=><div className="rank" key={r.code}><span><b>{r.name}</b><br/><small>{r.code} · {r.unit}</small></span><strong>{r.amount}</strong></div>)}
