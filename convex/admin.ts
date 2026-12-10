@@ -25,6 +25,10 @@ export const login = mutation({
     const bytes = crypto.getRandomValues(new Uint8Array(32));
     const token = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
     const now = Date.now();
+    const expiredSessions = await ctx.db.query("adminSessions")
+      .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
+      .collect();
+    for (const session of expiredSessions) await ctx.db.delete(session._id);
     await ctx.db.insert("adminSessions", {
       tokenHash: await digest(token), createdAt: now, expiresAt: now + 8 * 60 * 60_000, lastUsedAt: now,
     });
