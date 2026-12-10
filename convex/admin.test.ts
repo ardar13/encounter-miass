@@ -114,7 +114,12 @@ describe("organizer sessions", () => {
       expect(result.players).toHaveLength(1);
       expect(result.players[0]).toMatchObject({
         playerId, teamId, playerName: "Игрок 1", teamName: "Команда GPS",
-        latitude: 55.05, longitude: 60.1, accuracy: 12,
+        latitude: 55.05, longitude: 60.1, accuracy: 12, signalStatus: "fresh",
+      });
+      expect(result.teams).toHaveLength(1);
+      expect(result.teams[0]).toMatchObject({
+        teamId, teamName: "Команда GPS", activePlayerCount: 1,
+        sharingPlayerCount: 1, signalStatus: "fresh",
       });
       await expect(t.query(api.admin.liveDispatch, { adminToken: "x".repeat(64) }))
         .rejects.toThrow("Административная сессия истекла или отозвана");
