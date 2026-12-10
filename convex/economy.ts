@@ -20,6 +20,12 @@ function positiveInteger(value: number, label: string) {
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${label}: требуется положительное целое число`);
 }
 
+function validStoredBalance(value: number, label: string) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`Повреждён баланс ресурса: ${label}`);
+  }
+}
+
 export const myEconomy = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
@@ -92,9 +98,12 @@ export const transferResource = mutation({
     if (!resource || !resource.active || !resource.transferable) throw new Error("Этот ресурс нельзя передавать");
     const senderBalance = await ctx.db.query("teamBalances")
       .withIndex("by_team_resource", (q) => q.eq("teamId", sender._id).eq("resourceCode", resourceCode)).unique();
-    if (!senderBalance || senderBalance.amount < args.amount) throw new Error("Недостаточно ресурса для перевода");
+    if (!senderBalance) throw new Error("Недостаточно ресурса для перевода");
+    validStoredBalance(senderBalance.amount, "отправителя");
+    if (senderBalance.amount < args.amount) throw new Error("Недостаточно ресурса для перевода");
     const recipientBalance = await ctx.db.query("teamBalances")
       .withIndex("by_team_resource", (q) => q.eq("teamId", recipient._id).eq("resourceCode", resourceCode)).unique();
+    if (recipientBalance) validStoredBalance(recipientBalance.amount, "получателя");
     const nextRecipientAmount = (recipientBalance?.amount ?? 0) + args.amount;
     if (!Number.isSafeInteger(nextRecipientAmount)) throw new Error("Превышен допустимый диапазон баланса получателя");
     const now = Date.now();
@@ -176,6 +185,7 @@ export const grantResource = internalMutation({
     if (!resource || !resource.active) throw new Error("Активный ресурс не найден");
     const balance = await ctx.db.query("teamBalances")
       .withIndex("by_team_resource", (q) => q.eq("teamId", team._id).eq("resourceCode", resourceCode)).unique();
+    if (balance) validStoredBalance(balance.amount, "команды");
     const nextAmount = (balance?.amount ?? 0) + args.amount;
     if (!Number.isSafeInteger(nextAmount)) throw new Error("Превышен допустимый диапазон баланса");
     const now = Date.now();
