@@ -133,7 +133,11 @@ export const setGameStatus = mutation({
       }
       const settled = await ctx.db.query("settlementResults").collect();
       if (settled.some((row) => row.gameConfigId === current._id) &&
-          (args.status !== "finished" || args.title.trim() !== current.title)) {
+          (value.title !== current.title ||
+           value.status !== current.status ||
+           value.startsAt !== current.startsAt ||
+           value.endsAt !== current.endsAt ||
+           value.inventoryLimit !== current.inventoryLimit)) {
         throw new Error("Игровая сессия с зафиксированными итогами неизменяема");
       }
       await ctx.db.patch(current._id, value);
@@ -266,7 +270,9 @@ export const runSettlement = mutation({
     }
     const resource = await ctx.db.query("resourceTypes")
       .withIndex("by_code", (q) => q.eq("code", rule.primaryResourceCode)).unique();
-    if (!resource || resource.role !== "primary") throw new Error("Ресурс правила не является основным");
+    if (!resource || !resource.active || resource.role !== "primary") {
+      throw new Error("Основной ресурс правила отсутствует, отключён или имеет неверную роль");
+    }
 
     const teams = await ctx.db.query("teams").collect();
     const existing = await ctx.db.query("settlementResults")
