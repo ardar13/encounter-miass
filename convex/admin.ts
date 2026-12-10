@@ -449,3 +449,81 @@ export const closeBankRate = mutation({
     return { ok: true };
   },
 });
+
+
+export const createResource = mutation({
+  args: {
+    adminSecret: v.string(), code: v.string(), name: v.string(), unit: v.string(),
+    role: v.union(v.literal("primary"), v.literal("special")),
+    transferable: v.boolean(), bankable: v.boolean(), convertible: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    requireAdmin(args.adminSecret);
+    const game = await ctx.db.query("gameConfig").first();
+    if (!game || game.status !== "setup") throw new Error("Создавать ресурсы можно только до старта игры");
+    const code = args.code.trim().toUpperCase(), name = args.name.trim(), unit = args.unit.trim();
+    if (!/^[A-Z0-9_-]{2,24}$/.test(code) || name.length < 2 || unit.length < 1) {
+      throw new Error("Проверьте код, название и единицу ресурса");
+    }
+    const duplicate = await ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", code)).unique();
+    if (duplicate) throw new Error("Ресурс с таким кодом уже существует");
+    if (args.role === "primary") {
+      const currentPrimary = (await ctx.db.query("resourceTypes").collect())
+        .some((resource) => resource.active && resource.role === "primary");
+      if (currentPrimary) throw new Error("Основной ресурс уже существует; в системе должен быть один");
+      if (!args.bankable) throw new Error("Основной ресурс должен быть доступен для банка");
+    }
+    const resourceId = await ctx.db.insert("resourceTypes", {
+      code, name, unit, role: args.role, transferable: args.transferable,
+      bankable: args.bankable, convertible: args.convertible, active: true,
+    });
+    await ctx.db.insert("actionLog", {
+      action: "resource_created", detail: `Создан ресурс ${code} с ролью ${args.role}`, createdAt: Date.now(),
+    });
+    return { ok: true, resourceId };
+  },
+});
+
+export const setInitialBalance = mutation({
+  args: {
+    adminSecret: v.string(), teamId: v.id("teams"), resourceCode: v.string(),
+    amount: v.number(), idempotencyKey: v.string(),
+  },
+  handler: async (ctx, args) => {
+    requireAdmin(args.adminSecret);
+    const game = await ctx.db.query("gameConfig").first();
+    if (!game || game.status !== "setup") throw new Error("Стартовые балансы можно задавать только до старта игры");
+    if (!Number.isSafeInteger(args.amount) || args.amount < 0) throw new Error("Стартовый баланс должен быть целым неотрицательным числом");
+    const key = args.idempotencyKey.trim();
+    if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ операции");
+    const code = args.resourceCode.trim().toUpperCase();
+    const [team, resource] = await Promise.all([
+      ctx.db.get(args.teamId),
+      ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", code)).unique(),
+    ]);
+    if (!team || !team.active || !resource || !resource.active) throw new Error("Команда или ресурс не найдены/отключены");
+    const prior = await ctx.db.query("economyLedger").withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
+    if (prior) {
+      if (prior.kind !== "admin_adjustment" || prior.toTeamId !== team._id ||
+          prior.resourceCode !== code || prior.amount !== args.amount) {
+        throw new Error("Ключ идемпотентности уже использован для другой операции");
+      }
+      return { ok: true, duplicate: true };
+    }
+    const balance = await ctx.db.query("teamBalances")
+      .withIndex("by_team_resource", (q) => q.eq("teamId", team._id).eq("resourceCode", code)).unique();
+    if (balance) throw new Error("Стартовый баланс уже задан; перезапись запрещена");
+    const now = Date.now();
+    await ctx.db.insert("teamBalances", { teamId: team._id, resourceCode: code, amount: args.amount, updatedAt: now });
+    await ctx.db.insert("economyLedger", {
+      kind: "admin_adjustment", resourceCode: code, amount: args.amount,
+      toTeamId: team._id, actor: "admin", reason: "Начальный баланс до старта игры",
+      idempotencyKey: key, createdAt: now,
+    });
+    await ctx.db.insert("actionLog", {
+      teamId: team._id, action: "initial_balance_set",
+      detail: `Установлен стартовый баланс ${args.amount} ${code}`, createdAt: now,
+    });
+    return { ok: true, duplicate: false };
+  },
+});
