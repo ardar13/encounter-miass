@@ -583,3 +583,39 @@ export const createStoreItem = mutation({
   },
 });
 
+
+export const storeCatalogOverview = query({
+  args: { adminSecret: v.string() },
+  handler: async (ctx, args) => {
+    requireAdmin(args.adminSecret);
+    const items = await ctx.db.query("storeCatalog").collect();
+    return await Promise.all(items.sort((a,b)=>a.title.localeCompare(b.title)).map(async (item) => {
+      const [price, reward] = await Promise.all([
+        ctx.db.query("resourceTypes").withIndex("by_code", (q)=>q.eq("code",item.priceResourceCode)).unique(),
+        ctx.db.query("resourceTypes").withIndex("by_code", (q)=>q.eq("code",item.rewardResourceCode)).unique(),
+      ]);
+      return {
+        ...item, remaining: item.stockLimit === undefined ? null : Math.max(0,item.stockLimit-item.stockSold),
+        priceResourceName: price?.name ?? item.priceResourceCode,
+        rewardResourceName: reward?.name ?? item.rewardResourceCode,
+      };
+    }));
+  },
+});
+
+export const setStoreItemActive = mutation({
+  args: { adminSecret: v.string(), itemId: v.id("storeCatalog"), active: v.boolean() },
+  handler: async (ctx,args) => {
+    requireAdmin(args.adminSecret);
+    const game = await ctx.db.query("gameConfig").first();
+    if (!game || game.status !== "setup") throw new Error("Каталог можно менять только до старта игры");
+    const item = await ctx.db.get(args.itemId);
+    if (!item) throw new Error("Товар не найден");
+    await ctx.db.patch(item._id,{active:args.active});
+    await ctx.db.insert("actionLog",{
+      action:"store_item_status",detail:`Товар ${item.code}: ${args.active?"в продаже":"снят с продажи"}`,createdAt:Date.now(),
+    });
+    return {ok:true};
+  },
+});
+
