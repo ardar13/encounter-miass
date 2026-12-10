@@ -151,8 +151,10 @@ export const createSettlementRule = mutation({
     if (!Number.isSafeInteger(args.version) || args.version <= 0) {
       throw new Error("Версия правил должна быть положительным целым числом");
     }
-    const game = await ctx.db.query("gameConfig").first();
-    if (game && game.status !== "setup") throw new Error("Правила итогового расчёта можно создавать только до начала игры");
+    const games = await ctx.db.query("gameConfig").collect();
+    if (games.length !== 1 || games[0].status !== "setup") {
+      throw new Error("Правила итогового расчёта можно создавать только при одной игре в статусе setup");
+    }
     const code = args.primaryResourceCode.trim().toUpperCase();
     if (!/^[A-Z0-9_-]{2,24}$/.test(code)) throw new Error("Некорректный код основного ресурса");
     const existing = await ctx.db.query("settlementRules")
@@ -195,8 +197,10 @@ export const lockSettlementRule = mutation({
     if (!rule) throw new Error("Правило расчёта не найдено");
     if (rule.status === "locked") return { ok: true, duplicate: true, status: "locked" as const };
     if (rule.status !== "draft") throw new Error("Заблокировать можно только черновик правил");
-    const game = await ctx.db.query("gameConfig").first();
-    if (game && game.status !== "setup") throw new Error("Правила итогового расчёта нужно заблокировать до начала игры");
+    const games = await ctx.db.query("gameConfig").collect();
+    if (games.length !== 1 || games[0].status !== "setup") {
+      throw new Error("Правила итогового расчёта нужно заблокировать до начала игры");
+    }
     if (!rule.primaryResourceCode || rule.resourceValues.length !== 1) {
       throw new Error("Правило должно содержать ровно один явно выбранный основной ресурс");
     }
