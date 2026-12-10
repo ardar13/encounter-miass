@@ -72,8 +72,16 @@ function simulate(seed) {
   const poolAfter = sum(teams.map(t=>t.balance));
   const earned = sum(teams.map(t=>t.earned));
   const spent = sum(teams.map(t=>t.spent));
+  const sent = sum(teams.map(t=>t.sent));
+  const received = sum(teams.map(t=>t.received));
   const invariant = poolAfter === poolBefore + earned - spent;
-  return { teams, poolBefore, poolAfter, earned, spent, invariant };
+  const teamLedgerInvariant = teams.every(t =>
+    t.balance === START + t.earned + t.received - t.sent - t.spent
+  );
+  const transferInvariant = sent === received;
+  const nonNegativeBalances = teams.every(t => Number.isSafeInteger(t.balance) && t.balance >= 0);
+  return { teams, poolBefore, poolAfter, earned, spent, invariant,
+    teamLedgerInvariant, transferInvariant, nonNegativeBalances };
 }
 
 const all = Array.from({length:RUNS}, (_,i)=>simulate(0x343000+i));
@@ -85,12 +93,16 @@ const strategyRows = ["leader","saver","trader","outsider"].map(strategy=>{
     avgEarned:mean(rows.map(t=>t.earned)), avgPurchases:mean(rows.map(t=>t.purchases))};
 });
 const failures=all.filter(x=>!x.invariant).length;
+const teamLedgerFailures=all.filter(x=>!x.teamLedgerInvariant).length;
+const transferFailures=all.filter(x=>!x.transferInvariant).length;
+const invalidBalances=all.filter(x=>!x.nonNegativeBalances).length;
 const report={
   status:"SYNTHETIC_MODEL_NOT_GAME_BALANCE_APPROVAL",
   assumptions:{runs:RUNS, pointsPerRun:POINTS, teams:"6–10", startingBalancePerTeam:START,
     rewardPerClaim:"5–10 units; 12% of point events use 12–20 units",
     purchaseBehavior:"leader buys 18+12; outsider buys 8 if affordable; saver buys none; trader transfers; final three teams pool assets"},
-  aggregate:{invariantFailures:failures, averageTotalEarned:mean(all.map(x=>x.earned)),
+  aggregate:{invariantFailures:failures, teamLedgerFailures, transferConservationFailures:transferFailures,
+    negativeOrUnsafeBalances:invalidBalances, averageTotalEarned:mean(all.map(x=>x.earned)),
     averageTotalSpent:mean(all.map(x=>x.spent)), averageFinalPool:mean(finalPools),
     minFinalPool:Math.min(...finalPools), maxFinalPool:Math.max(...finalPools),
     teamBalanceP10:quantile(teamBalances,.10), teamBalanceMedian:quantile(teamBalances,.50),
@@ -104,4 +116,4 @@ const report={
   ]
 };
 console.log(JSON.stringify(report,null,2));
-if (failures) process.exitCode=1;
+if (failures || teamLedgerFailures || transferFailures || invalidBalances) process.exitCode=1;
