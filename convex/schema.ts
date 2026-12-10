@@ -185,6 +185,6 @@ export default defineSchema({
     settledAt: v.number(),
   }).index("by_team", ["teamId"])
     .index("by_score", ["totalScore"])
-    .index("by_game_team_version", ["gameConfigId", "teamId", "rulesVersion"]),
+    .index("by_game_version_team", ["gameConfigId", "rulesVersion", "teamId"]),
 
 });
