@@ -191,6 +191,76 @@ describe("economy trade offers", () => {
     expect(await balance(t, senderId) + await balance(t, recipientId)).toBe(150);
   });
 
+  it("keeps a single settlement when acceptance races automatic expiry", async () => {
+    const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
+    const created = await t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 20 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: "trade-test-race-accept-expire-14",
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(created.offerId, { expiresAt: Date.now() - 1 });
+    });
+
+    await Promise.allSettled([
+      t.mutation(api.economy.respondToTradeOffer, {
+        teamToken: recipientToken, offerId: created.offerId, decision: "accept",
+      }),
+      t.mutation(internal.economy.expireTradeOffer, { offerId: created.offerId }),
+    ]);
+
+    const state = await t.run(async (ctx) => ({
+      offer: await ctx.db.get(created.offerId),
+      escrow: await ctx.db.query("tradeEscrow")
+        .withIndex("by_offer", (q) => q.eq("offerId", created.offerId)).collect(),
+      ledger: await ctx.db.query("economyLedger").collect(),
+    }));
+    expect(["accepted", "expired"]).toContain(state.offer?.status);
+    expect(state.escrow).toHaveLength(0);
+    expect(state.ledger.filter((row) => row.kind === "trade_release")).toHaveLength(
+      state.offer?.status === "expired" ? 1 : 0,
+    );
+    expect(state.ledger.filter((row) => row.kind === "transfer")).toHaveLength(
+      state.offer?.status === "accepted" ? 2 : 0,
+    );
+    expect(await balance(t, senderId) + await balance(t, recipientId)).toBe(150);
+  });
+
+  it("does not settle the same offer twice when two acceptances race", async () => {
+    const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
+    const created = await t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 20 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: "trade-test-race-double-accept-15",
+    });
+
+    const results = await Promise.allSettled([
+      t.mutation(api.economy.respondToTradeOffer, {
+        teamToken: recipientToken, offerId: created.offerId, decision: "accept",
+      }),
+      t.mutation(api.economy.respondToTradeOffer, {
+        teamToken: recipientToken, offerId: created.offerId, decision: "accept",
+      }),
+    ]);
+    expect(results.some((result) => result.status === "fulfilled")).toBe(true);
+
+    const state = await t.run(async (ctx) => ({
+      offer: await ctx.db.get(created.offerId),
+      escrow: await ctx.db.query("tradeEscrow")
+        .withIndex("by_offer", (q) => q.eq("offerId", created.offerId)).collect(),
+      ledger: await ctx.db.query("economyLedger").collect(),
+    }));
+    expect(state.offer?.status).toBe("accepted");
+    expect(state.escrow).toHaveLength(0);
+    expect(state.ledger.filter((row) => row.kind === "trade_reserve")).toHaveLength(1);
+    expect(state.ledger.filter((row) => row.kind === "transfer")).toHaveLength(2);
+    expect(state.ledger.filter((row) => row.kind === "trade_release")).toHaveLength(0);
+    expect(await balance(t, senderId)).toBe(90);
+    expect(await balance(t, recipientId)).toBe(60);
+  });
+
   it("expires pending offers and releases escrow idempotently", async () => {
     const { t, senderToken, recipientId, senderId } = await setup();
     const created = await t.mutation(api.economy.createTradeOffer, {
