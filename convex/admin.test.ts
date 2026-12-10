@@ -183,4 +183,38 @@ describe("organizer sessions", () => {
     }
   });
 
+
+  it("returns the latest persisted action events only to an authenticated organizer", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      const login = await t.mutation(api.admin.login, { adminSecret: secret });
+      const { teamId, objectId } = await t.run(async (ctx) => {
+        const teamId = await ctx.db.insert("teams", {
+          name: "Команда журнала", score: 0, active: true, createdAt: Date.now(), sessionToken: "audit-team",
+        });
+        const objectId = await ctx.db.insert("mapObjects", {
+          code: "M-17", title: "Точка", kind: "cache", x: 10, y: 20,
+          status: "taken", unique: true, points: 5, createdAt: Date.now(),
+        });
+        await ctx.db.insert("actionLog", {
+          teamId, objectId, action: "claim_object", detail: "Команда захватила M-17", createdAt: Date.now(),
+        });
+        return { teamId, objectId };
+      });
+      const events = await t.query(api.admin.activityLog, { adminToken: login.token });
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        teamId, teamName: "Команда журнала", objectCode: "M-17",
+        action: "claim_object", detail: "Команда захватила M-17",
+      });
+      await expect(t.query(api.admin.activityLog, { adminToken: "x".repeat(64) }))
+        .rejects.toThrow("Административная сессия истекла или отозвана");
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
 });
