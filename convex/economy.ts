@@ -166,6 +166,7 @@ export const createTradeOffer = mutation({
     const key = args.idempotencyKey.trim(), now = Date.now();
     if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ операции");
     if (!Number.isSafeInteger(args.expiresAt) || args.expiresAt <= now) throw new Error("Срок действия предложения должен быть в будущем");
+    if (args.expiresAt > now + 15 * 60_000) throw new Error("Срок действия предложения не может превышать 15 минут");
     const duplicate = await ctx.db.query("tradeOffers").withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
     const ledgerCollision = await ctx.db.query("economyLedger")
       .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
