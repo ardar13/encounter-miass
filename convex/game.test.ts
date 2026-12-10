@@ -43,6 +43,28 @@ async function setup(options: {
   return { t, token, fieldCode, ...ids };
 }
 
+describe("public game data access", () => {
+  it("does not expose the field map without a valid team session", async () => {
+    const { t } = await setup();
+    await expect(t.query(api.game.listMapObjects, { teamToken: "invalid-token-that-is-long-enough" }))
+      .rejects.toThrow("Команда не найдена или отключена");
+  });
+
+  it("hides map and capture ranking until the game is live", async () => {
+    const { t, token } = await setup({ status: "setup" });
+    expect(await t.query(api.game.listMapObjects, { teamToken: token })).toEqual([]);
+    expect(await t.query(api.game.captureStats, { teamToken: token })).toEqual([]);
+  });
+
+  it("serves map and capture ranking only to an authenticated team during the live window", async () => {
+    const { t, token, objectId } = await setup();
+    const map = await t.query(api.game.listMapObjects, { teamToken: token });
+    expect(map).toHaveLength(1);
+    expect(map[0]._id).toBe(objectId);
+    expect(await t.query(api.game.captureStats, { teamToken: token })).toHaveLength(1);
+  });
+});
+
 describe("claimObject game window", () => {
   it("rejects claims when no unique game configuration exists", async () => {
     const { t, token, fieldCode, objectId } = await setup({ config: false });
