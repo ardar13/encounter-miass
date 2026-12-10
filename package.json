@@ -14,7 +14,9 @@
   "dependencies": {
     "convex": "^1.51.2",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "leaflet": "^1.9.4",
+    "react-leaflet": "^5.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.1.8",
@@ -23,6 +25,7 @@
     "typescript": "~5.8.3",
     "vite": "^6.3.5",
     "convex-test": "^0.0.38",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "@types/leaflet": "^1.9.20"
   }
 }
