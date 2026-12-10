@@ -17,6 +17,12 @@ async function requireTeam(ctx: any, token: string) {
   return team;
 }
 
+async function requireLiveGame(ctx: any) {
+  const game = await ctx.db.query("gameConfig").first();
+  if (!game || game.status !== "live") throw new Error("Операции с экономикой доступны только во время игры");
+  return game;
+}
+
 function positiveInteger(value: number, label: string) {
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${label}: требуется положительное целое число`);
 }
@@ -158,6 +164,7 @@ export const createTradeOffer = mutation({
   },
   handler: async (ctx, args) => {
     const sender = await requireTeam(ctx, args.teamToken);
+    await requireLiveGame(ctx);
     if (sender._id === args.recipientTeamId) throw new Error("Нельзя предложить сделку своей команде");
     const recipient = await ctx.db.get(args.recipientTeamId);
     if (!recipient || !recipient.active) throw new Error("Команда-получатель недоступна");
@@ -249,6 +256,7 @@ export const respondToTradeOffer = mutation({
       await ctx.db.insert("actionLog", { teamId: team._id, action: "trade_offer_rejected", detail: "Торговое предложение отклонено", createdAt: now });
       return { ok: true, duplicate: false, status: "rejected" as const };
     }
+    await requireLiveGame(ctx);
     for (const line of offer.requestedResources) {
       const balance = await tradeBalance(ctx, team._id, line.resourceCode);
       if (!balance) throw new Error(`Недостаточно ресурса ${line.resourceCode}`);
@@ -337,6 +345,7 @@ export const transferResource = mutation({
   },
   handler: async (ctx, args) => {
     const sender = await requireTeam(ctx, args.teamToken);
+    await requireLiveGame(ctx);
     positiveInteger(args.amount, "Количество");
     if (sender._id === args.recipientTeamId) throw new Error("Нельзя переводить ресурс своей команде");
     const resourceCode = args.resourceCode.trim().toUpperCase();
@@ -569,6 +578,7 @@ export const exchangeAtBank = mutation({
   },
   handler: async (ctx, args) => {
     const team = await requireTeam(ctx, args.teamToken);
+    await requireLiveGame(ctx);
     positiveInteger(args.amountIn, "Количество для обмена");
     const key = args.idempotencyKey.trim();
     if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ операции");
@@ -856,6 +866,7 @@ export const placeAuctionBid = mutation({
   args:{teamToken:v.string(),auctionId:v.id("auctions"),amount:v.number(),idempotencyKey:v.string()},
   handler:async(ctx,args)=>{
     const bidder=await requireTeam(ctx,args.teamToken);
+    await requireLiveGame(ctx);
     positiveInteger(args.amount,"Ставка");
     const key=args.idempotencyKey.trim();
     if(key.length<8||key.length>120) throw new Error("Некорректный ключ ставки");
