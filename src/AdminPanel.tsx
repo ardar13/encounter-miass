@@ -67,6 +67,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const createStoreItem = useMutation(api.admin.createStoreItem);
   const setStoreItemActive = useMutation(api.admin.setStoreItemActive);
   const auctionOverview = useQuery(api.admin.auctionOverview, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
+  const liveDispatch = useQuery(api.admin.liveDispatch, enabled && token ? {adminToken:token} : "skip") as any;
   const adminCancelAuction = useMutation(api.economy.adminCancelAuction);
 
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
@@ -96,6 +97,16 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
     <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
     <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
 
+
+    <h3>Диспетчерская: геопозиции игроков</h3>
+    <p>Показываются только последние точки, которые игроки отправили вручную. Фоновое отслеживание не используется. Данные доступны только организатору во время активной игры.</p>
+    {!liveDispatch ? <p>Загрузка геопозиций…</p> : !liveDispatch.active ? <p>Игра не активна. Геопозиции скрыты.</p> : liveDispatch.players.length === 0 ? <p>Пока нет игроков, добровольно передавших координаты.</p> : <>
+      <div className="rank"><span>Игроков с координатами</span><b>{liveDispatch.players.length}</b></div>
+      {liveDispatch.players.map((player:any)=><div className="rank" key={player.playerId}>
+        <span><b>{player.teamName}</b> · {player.playerName}<br/><small>Точность ±{Math.round(player.accuracy)} м · получено {new Date(player.receivedAt).toLocaleTimeString()}</small></span>
+        <a href={`https://www.openstreetmap.org/?mlat=${player.latitude}&mlon=${player.longitude}#map=17/${player.latitude}/${player.longitude}`} target="_blank" rel="noreferrer">Открыть карту</a>
+      </div>)}
+    </>}
 
     <h3>Активные аукционы</h3>
     <p>Принудительная отмена возвращает лот продавцу и все действующие резервы ставок участникам. Перебитые ставки уже возвращены ранее.</p>
