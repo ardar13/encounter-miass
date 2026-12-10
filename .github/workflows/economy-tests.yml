@@ -23,7 +23,9 @@ jobs:
           node-version: 20
       - name: Install dependencies
         run: npm install
-      - name: Generate Convex types
-        run: npx convex codegen --typecheck disable
+      - name: Generate Convex types with an isolated anonymous local deployment
+        run: npx convex dev --once --typecheck disable
+        env:
+          CONVEX_AGENT_MODE: anonymous
       - name: Run tests
         run: npm test
