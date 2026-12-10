@@ -13,6 +13,9 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("map");
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || "");
   const [teamName, setTeamName] = useState(() => localStorage.getItem(NAME_KEY) || "");
+  const [playerToken, setPlayerToken] = useState(() => localStorage.getItem("encounter_player_token") || "");
+  const [playerName, setPlayerName] = useState(() => localStorage.getItem("encounter_player_name") || "");
+  const [newPlayerName, setNewPlayerName] = useState("");
   const [registerName, setRegisterName] = useState("");
   const [accessCode, setAccessCode] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -40,6 +43,9 @@ export default function App() {
   const ranking = useQuery(api.game.captureStats, token ? { teamToken: token } : "skip") as any[] | undefined;
   const inventory = useQuery(api.game.myInventory, token ? { teamToken: token } : "skip") as any[] | undefined;
   const register = useMutation(api.game.registerTeam);
+  const registerPlayer = useMutation(api.players.registerPlayer);
+  const revokePlayerSession = useMutation(api.players.revokeMySession);
+  const playerProfile = useQuery(api.players.myProfile, playerToken ? { playerToken } : "skip") as any;
   const claim = useMutation(api.game.claimObject);
   const submit = useMutation(api.game.submitEvidence);
   const economy = useQuery(api.economy.myEconomy, token ? { teamToken: token } : "skip") as any;
@@ -93,6 +99,30 @@ export default function App() {
       setTab("map");
     } catch (e) { setNotice(errorText(e)); }
   }
+  async function doRegisterPlayer() {
+    if (!token) return;
+    try {
+      const displayName = newPlayerName.trim();
+      if (displayName.length < 2 || displayName.length > 32) throw new Error("Имя или позывной: от 2 до 32 символов");
+      let pendingToken = localStorage.getItem("encounter_pending_player_token");
+      if (!pendingToken) {
+        const bytes = new Uint8Array(32);
+        crypto.getRandomValues(bytes);
+        pendingToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+        // Persist before the request so a timeout can be retried with the same identity.
+        localStorage.setItem("encounter_pending_player_token", pendingToken);
+      }
+      const result = await registerPlayer({ teamToken: token, displayName, playerToken: pendingToken });
+      localStorage.setItem("encounter_player_token", result.playerToken);
+      localStorage.setItem("encounter_player_name", result.displayName);
+      localStorage.removeItem("encounter_pending_player_token");
+      setPlayerToken(result.playerToken);
+      setPlayerName(result.displayName);
+      setNewPlayerName("");
+      setNotice(result.duplicate ? "Личный профиль подтверждён повторно." : "Личный профиль создан и привязан к команде.");
+    } catch (e) { setNotice(errorText(e)); }
+  }
+
   async function doClaim() {
     if (!active || !token) return;
     try {
@@ -192,7 +222,24 @@ export default function App() {
       setNotice("Версия расследования отправлена на сервер.");
     } catch (e) { setNotice(errorText(e)); }
   }
+  async function logoutPlayer() {
+    if (playerToken) {
+      try { await revokePlayerSession({ playerToken }); } catch { /* Local sign-out must remain available offline. */ }
+    }
+    localStorage.removeItem("encounter_player_token");
+    localStorage.removeItem("encounter_player_name");
+    localStorage.removeItem("encounter_pending_player_token");
+    setPlayerToken("");
+    setPlayerName("");
+    setNotice("Личный профиль удалён с этого устройства. Серверная сессия отозвана, если устройство было онлайн.");
+  }
+
   function logout() {
+    localStorage.removeItem("encounter_player_token");
+    localStorage.removeItem("encounter_player_name");
+    localStorage.removeItem("encounter_pending_player_token");
+    setPlayerToken("");
+    setPlayerName("");
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(NAME_KEY);
     setToken("");
@@ -289,7 +336,7 @@ export default function App() {
       </section>}
       {tab==="dossier"&&<section className="panel content"><div className="eyebrow">СЛЕДСТВЕННОЕ ДОСЬЕ</div><h2>Кто провернул махинацию?</h2><p>Изложите версию расследования. К отправке будут приложены ваши найденные улики.</p><textarea value={claimText} onChange={e=>setClaimText(e.target.value)} placeholder="Организатор, подставной покупатель, движение денег, законный наследник…" rows={7}/><button className="primary" disabled={claimText.trim().length<10} onClick={doSubmit}>Отправить версию</button></section>}
       {tab==="ranking"&&<section className="panel content"><div className="eyebrow">СТАТИСТИКА ЗАХВАТОВ · НЕ ФИНАЛЬНЫЙ РЕЙТИНГ</div><h2>Команды по очкам захватов</h2>{ranking?.map((t,i)=><div className="rank" key={t._id}><b>{String(i+1).padStart(2,"0")}</b><span>{t.name}</span><strong>{t.capturePoints} стат. очков</strong></div>)}</section>}
-      {tab==="team"&&<section className="panel content"><div className="eyebrow">УЧАСТИЕ / КОМАНДА</div><h2>{teamName}</h2><p>Ключ команды хранится только на этом устройстве. Не очищайте данные браузера, пока идёт игра.</p><button className="primary" onClick={logout}>Выйти из команды на этом устройстве</button></section>}
+      {tab==="team"&&<section className="panel content"><div className="eyebrow">УЧАСТИЕ / КОМАНДА И ИГРОКИ</div><h2>{teamName}</h2><p>Ключ команды хранится только на этом устройстве. Не очищайте данные браузера, пока идёт игра.</p><div className="rank"><span><b>Личный профиль</b><br/><small>{playerProfile?.displayName || playerName || (playerToken ? "Проверка сессии…" : "Не зарегистрирован")}</small></span><strong>{playerProfile ? "Активен" : playerToken ? "Проверка" : "Нет профиля"}</strong></div>{!playerToken ? <><p>Каждый участник регистрирует собственный профиль на своём устройстве. Командный ключ используется только для первичной привязки.</p><label>Имя или позывной игрока<input value={newPlayerName} onChange={e=>setNewPlayerName(e.target.value)} maxLength={32} placeholder="Например, Штурман"/></label><button className="primary" disabled={newPlayerName.trim().length<2} onClick={doRegisterPlayer}>Создать личный профиль</button></> : <><p>Профиль привязан к команде. Личный ключ хранится на этом устройстве отдельно от командного.</p><button onClick={logoutPlayer}>Выйти из личного профиля на этом устройстве</button></>}<div className="divider"/><button className="primary" onClick={logout}>Выйти из команды на этом устройстве</button></section>}
       {tab==="admin"&&<AdminPanel onNotice={setNotice}/>}
     </>}
     {notice&&<div className="notice" role="status" aria-live="polite" style={noticeKind === "duplicate" ? { background:"#3b171b", border:"2px solid #e0525b", color:"#ffb8bd", padding:"18px 20px", borderRadius:"12px", fontWeight:700, whiteSpace:"pre-line", boxShadow:"0 0 0 1px rgba(224,82,91,.18)" } : undefined}>{notice}</div>}<footer>ENCOUNTER / BUILD 0.3.0 <span>ДАННЫЕ КАРТЫ И РЕЙТИНГА С СЕРВЕРА</span></footer>
