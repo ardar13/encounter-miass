@@ -1,6 +1,5 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { internal } from "./_generated/api";
 
 async function digest(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
@@ -121,8 +120,11 @@ export const myProfile = query({
 export const revokeMySession = mutation({
   args: { playerToken: v.string() },
   handler: async (ctx, args) => {
-    const { session } = await requirePlayer(ctx, args.playerToken);
-    await ctx.db.patch(session._id, { revokedAt: Date.now() });
+    const { player, session } = await requirePlayer(ctx, args.playerToken);
+    const location = await ctx.db.query("playerLocations")
+      .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
+    if (location) await ctx.db.delete(location._id);
+    await ctx.db.patch(session._id, { revokedAt: Date.now(), consentAt: undefined });
     return { ok: true };
   },
 });
