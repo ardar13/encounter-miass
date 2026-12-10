@@ -33,12 +33,13 @@ function playerIcon(player: DispatchPlayer) {
 
 function FitPoints({ players }: { players: DispatchPlayer[] }) {
   const map = useMap();
+  const pointSignature = players.map((p) => `${p.playerId}:${p.latitude}:${p.longitude}`).join("|");
   useEffect(() => {
     if (!players.length) return;
     const bounds = L.latLngBounds(players.map((p) => [p.latitude, p.longitude] as [number, number]));
     if (players.length === 1) map.setView(bounds.getCenter(), 16);
     else map.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
-  }, [map, players]);
+  }, [map, pointSignature]);
   return null;
 }
 
