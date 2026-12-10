@@ -136,9 +136,9 @@ export default function App() {
         <p>Предложение резервирует только предлагаемый ресурс. Сделка завершается после принятия второй командой; отклонение, отмена или истечение срока возвращает резерв.</p>
         <div className="questions">
           <label>Команда-получатель<select value={recipientTeamId} onChange={e=>setRecipientTeamId(e.target.value)}><option value="">Выберите команду</option>{tradeTargets?.map((t:any)=><option key={t.teamId} value={t.teamId}>{t.name}</option>)}</select></label>
-          <label>Предлагаю ресурс<select value={offerResource} onChange={e=>setOfferResource(e.target.value)}>{economy?.resources?.map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
+          <label>Предлагаю ресурс<select value={offerResource} onChange={e=>setOfferResource(e.target.value)}>{economy?.tradeableResources?.map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
           <label>Количество<input type="number" min="1" step="1" value={offerAmount} onChange={e=>setOfferAmount(e.target.value)}/></label>
-          <label>Запрашиваю ресурс<select value={requestResource} onChange={e=>setRequestResource(e.target.value)}>{economy?.resources?.map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
+          <label>Запрашиваю ресурс<select value={requestResource} onChange={e=>setRequestResource(e.target.value)}>{economy?.tradeableResources?.map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
           <label>Количество<input type="number" min="1" step="1" value={requestAmount} onChange={e=>setRequestAmount(e.target.value)}/></label>
         </div>
         <button className="primary" disabled={!recipientTeamId||!Number.isSafeInteger(Number(offerAmount))||Number(offerAmount)<=0||!Number.isSafeInteger(Number(requestAmount))||Number(requestAmount)<=0} onClick={doCreateTrade}>Отправить предложение на 15 минут</button>
