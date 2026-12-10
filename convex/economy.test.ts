@@ -155,6 +155,42 @@ describe("economy trade offers", () => {
     expect(state.escrow[0].amount).toBe(19);
   });
 
+  it("keeps balances and escrow consistent when acceptance races cancellation", async () => {
+    const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
+    const created = await t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 20 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: "trade-test-race-accept-cancel-13",
+    });
+
+    const results = await Promise.allSettled([
+      t.mutation(api.economy.respondToTradeOffer, {
+        teamToken: recipientToken, offerId: created.offerId, decision: "accept",
+      }),
+      t.mutation(api.economy.cancelTradeOffer, {
+        teamToken: senderToken, offerId: created.offerId,
+      }),
+    ]);
+    expect(results.some((result) => result.status === "fulfilled")).toBe(true);
+
+    const state = await t.run(async (ctx) => ({
+      offer: await ctx.db.get(created.offerId),
+      escrow: await ctx.db.query("tradeEscrow")
+        .withIndex("by_offer", (q) => q.eq("offerId", created.offerId)).collect(),
+      ledger: await ctx.db.query("economyLedger").collect(),
+    }));
+    expect(["accepted", "cancelled"]).toContain(state.offer?.status);
+    expect(state.escrow).toHaveLength(0);
+    expect(state.ledger.filter((row) => row.kind === "trade_release")).toHaveLength(
+      state.offer?.status === "cancelled" ? 1 : 0,
+    );
+    expect(state.ledger.filter((row) => row.kind === "transfer")).toHaveLength(
+      state.offer?.status === "accepted" ? 2 : 0,
+    );
+    expect(await balance(t, senderId) + await balance(t, recipientId)).toBe(150);
+  });
+
   it("expires pending offers and releases escrow idempotently", async () => {
     const { t, senderToken, recipientId, senderId } = await setup();
     const created = await t.mutation(api.economy.createTradeOffer, {
