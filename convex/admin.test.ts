@@ -33,6 +33,31 @@ describe("organizer sessions", () => {
     }
   });
 
+  it("removes expired session records when a new organizer logs in", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      await t.run(async (ctx) => {
+        const now = Date.now();
+        await ctx.db.insert("adminSessions", {
+          tokenHash: "expired-session-hash", createdAt: now - 20_000, expiresAt: now - 1, lastUsedAt: now - 20_000,
+        });
+        await ctx.db.insert("adminSessions", {
+          tokenHash: "active-session-hash", createdAt: now, expiresAt: now + 60_000, lastUsedAt: now,
+        });
+      });
+      await t.mutation(api.admin.login, { adminSecret: secret });
+      const sessions = await t.run((ctx) => ctx.db.query("adminSessions").collect());
+      expect(sessions.map((session) => session.tokenHash)).toContain("active-session-hash");
+      expect(sessions.map((session) => session.tokenHash)).not.toContain("expired-session-hash");
+      expect(sessions).toHaveLength(2);
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
   it("rejects expired sessions and revokes a session on logout", async () => {
     const previous = process.env.ADMIN_SECRET;
     process.env.ADMIN_SECRET = secret;
