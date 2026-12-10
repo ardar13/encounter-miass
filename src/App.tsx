@@ -36,8 +36,8 @@ export default function App() {
 
   const [auctionBidAmounts,setAuctionBidAmounts] = useState<Record<string,string>>({});
 
-  const objects = useQuery(api.game.listMapObjects, token ? { teamToken: token } : {}) as any[] | undefined;
-  const ranking = useQuery(api.game.captureStats) as any[] | undefined;
+  const objects = useQuery(api.game.listMapObjects, token ? { teamToken: token } : "skip") as any[] | undefined;
+  const ranking = useQuery(api.game.captureStats, token ? { teamToken: token } : "skip") as any[] | undefined;
   const inventory = useQuery(api.game.myInventory, token ? { teamToken: token } : "skip") as any[] | undefined;
   const register = useMutation(api.game.registerTeam);
   const claim = useMutation(api.game.claimObject);
