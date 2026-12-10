@@ -113,4 +113,19 @@ describe("individual player identity", () => {
       teamToken, displayName: "Игрок", playerToken: "3".repeat(64),
     })).rejects.toThrow("Команда не найдена или отключена");
   });
+  it("deletes the last location when the player revokes their session", async () => {
+    const { t, teamToken } = await setup();
+    const playerToken = "8".repeat(64);
+    await t.mutation(api.players.registerPlayer, { teamToken, displayName: "Отзыв GPS", playerToken });
+    await t.run(async (ctx) => ctx.db.insert("gameConfig", {
+      title: "Тест", status: "live", startsAt: Date.now() - 60_000,
+      endsAt: Date.now() + 60_000, inventoryLimit: 10,
+    }));
+    await t.mutation(api.players.shareMyLocation, {
+      playerToken, latitude: 55, longitude: 60, accuracy: 10, measuredAt: Date.now(),
+    });
+    await t.mutation(api.players.revokeMySession, { playerToken });
+    expect(await t.run(async (ctx) => ctx.db.query("playerLocations").collect())).toHaveLength(0);
+  });
+
 });
