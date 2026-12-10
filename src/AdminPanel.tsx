@@ -1,5 +1,5 @@
-import { useState } from "react";
-import DispatchMap from "./DispatchMap";
+import { lazy, Suspense, useState } from "react";
+const DispatchMap = lazy(() => import("./DispatchMap"));
 import { anyApi } from "convex/server";
 import { useMutation, useQuery } from "convex/react";
 const api = anyApi;
@@ -122,7 +122,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       {(() => {
         const points = liveDispatch.players.filter((p:any)=>dispatchTeamFilter==="all" || p.teamId===dispatchTeamFilter);
         return points.length
-          ? <DispatchMap players={points} />
+          ? <Suspense fallback={<p>Загружаем карту…</p>}><DispatchMap players={points} /></Suspense>
           : <p>Для выбранной команды нет актуальных координат.</p>;
       })()}
       <p><small>Карта показывает только последние добровольно отправленные координаты. История перемещений не собирается; точки старше 10 минут скрываются.</small></p>
