@@ -248,7 +248,7 @@ describe("resource auctions",()=>{
     await expect(t.mutation(api.economy.adminCancelAuction,{
       adminSecret:"not-the-secret",auctionId:auction.auctionId,
     })).rejects.toThrow("Неверный административный ключ");
-    const result=await t.withIdentity({subject:"admin"}).mutation(api.economy.adminCancelAuction,{
+    const result=await t.mutation(api.economy.adminCancelAuction,{
       adminSecret:"test-admin-secret",auctionId:auction.auctionId,
     });
     expect(result).toMatchObject({ok:true,duplicate:false,status:"cancelled",refundedBids:1});
