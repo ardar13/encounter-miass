@@ -166,6 +166,22 @@ export default defineSchema({
     lootId: v.optional(v.id("lootItems")), createdAt: v.number(),
   }).index("by_offer", ["offerId"]),
 
+
+  storeCatalog: defineTable({
+    code: v.string(), title: v.string(), description: v.string(),
+    priceResourceCode: v.string(), priceAmount: v.number(),
+    rewardResourceCode: v.string(), rewardAmount: v.number(),
+    stockLimit: v.optional(v.number()), stockSold: v.number(),
+    perTeamLimit: v.optional(v.number()), active: v.boolean(),
+    createdAt: v.number(),
+  }).index("by_code", ["code"]).index("by_active", ["active"]),
+  storePurchases: defineTable({
+    teamId: v.id("teams"), catalogItemId: v.id("storeCatalog"),
+    idempotencyKey: v.string(), priceResourceCode: v.string(), priceAmount: v.number(),
+    rewardResourceCode: v.string(), rewardAmount: v.number(), purchasedAt: v.number(),
+  }).index("by_idempotency", ["idempotencyKey"])
+    .index("by_team", ["teamId"]).index("by_team_item", ["teamId", "catalogItemId"]),
+
   settlementRules: defineTable({
     version: v.number(), status: v.union(v.literal("draft"), v.literal("active"), v.literal("locked")),
     // Explicitly selects the one resource that defines the final score.
