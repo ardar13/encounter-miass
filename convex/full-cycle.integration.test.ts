@@ -77,6 +77,15 @@ describe("full game cycle integration", () => {
     });
     expect(claimRetry).toMatchObject({ ok: true, capturePoints: 7, items: 0, duplicate: true });
 
+    // Concurrent duplicate taps/requests must converge to one committed claim.
+    const concurrent = await Promise.all([
+      t.mutation(api.game.claimObject, { teamToken: first.teamToken, objectId, fieldCode }),
+      t.mutation(api.game.claimObject, { teamToken: first.teamToken, objectId, fieldCode }),
+    ]);
+    expect(concurrent.every((result) => result.ok && result.duplicate)).toBe(true);
+    const claimRowsAfterConcurrentRetry = await t.run(async (ctx) => ctx.db.query("teamClaims").collect());
+    expect(claimRowsAfterConcurrentRetry).toHaveLength(1);
+
     const evidenceArgs = {
       teamToken: first.teamToken,
       claim: "Проверочная версия расследования с достаточной длиной",
