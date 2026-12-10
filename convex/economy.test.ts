@@ -113,6 +113,35 @@ describe("economy trade offers", () => {
     expect(await balance(t, senderId)).toBe(100);
   });
 
+
+  it("refuses to release a corrupted escrow instead of silently losing resources", async () => {
+    const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
+    const created = await t.mutation(api.economy.createTradeOffer, {
+      teamToken: senderToken, recipientTeamId: recipientId,
+      offeredResources: [{ resourceCode: "CAPITAL", amount: 20 }],
+      requestedResources: [{ resourceCode: "CAPITAL", amount: 10 }],
+      expiresAt: Date.now() + 60_000, idempotencyKey: "trade-test-corrupt-05",
+    });
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("tradeEscrow")
+        .withIndex("by_offer", (q) => q.eq("offerId", created.offerId)).unique();
+      if (!row) throw new Error("Test setup failed: escrow missing");
+      await ctx.db.patch(row._id, { amount: 19 });
+    });
+    await expect(t.mutation(api.economy.respondToTradeOffer, {
+      teamToken: recipientToken, offerId: created.offerId, decision: "reject",
+    })).rejects.toThrow("Резерв сделки повреждён");
+    expect(await balance(t, senderId)).toBe(80);
+    expect(await balance(t, recipientId)).toBe(50);
+    const state = await t.run(async (ctx) => ({
+      offer: await ctx.db.get(created.offerId),
+      escrow: await ctx.db.query("tradeEscrow").withIndex("by_offer", (q) => q.eq("offerId", created.offerId)).collect(),
+    }));
+    expect(state.offer?.status).toBe("pending");
+    expect(state.escrow).toHaveLength(1);
+    expect(state.escrow[0].amount).toBe(19);
+  });
+
   it("expires pending offers and releases escrow idempotently", async () => {
     const { t, senderToken, recipientId, senderId } = await setup();
     const created = await t.mutation(api.economy.createTradeOffer, {
