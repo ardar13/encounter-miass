@@ -48,6 +48,31 @@ async function create(t:any,sellerToken:string,endsAt=Date.now()+60_000) {
 }
 
 describe("resource auctions",()=>{
+
+  it("returns an existing auction on retry after auction expiry and game end",async()=>{
+    const {t,sellerToken,sellerId}=await setup();
+    const endsAt=Date.now()+60_000;
+    const args={
+      teamToken:sellerToken,lotResourceCode:"CAPITAL",lotAmount:20,
+      bidResourceCode:"CAPITAL",startingBid:10,minIncrement:5,
+      endsAt,idempotencyKey:"auction-expired-retry-001",
+    };
+    const first=await t.mutation(api.economy.createAuction,args);
+    expect(first.duplicate).toBe(false);
+    await t.run(async(ctx)=>{
+      const game=await ctx.db.query("gameConfig").first();
+      const auction=await ctx.db.get(first.auctionId);
+      if(!game||!auction) throw new Error("missing fixture");
+      await ctx.db.patch(game._id,{status:"finished"});
+      await ctx.db.patch(auction._id,{endsAt:Date.now()-1});
+    });
+    const retry=await t.mutation(api.economy.createAuction,args);
+    expect(retry).toMatchObject({ok:true,duplicate:true,auctionId:first.auctionId});
+    expect(await amount(t,sellerId)).toBe(80);
+    const auctions=await t.run(async(ctx)=>ctx.db.query("auctions").collect());
+    expect(auctions).toHaveLength(1);
+  });
+
   it("reserves lot, accepts bid and settles transfer exactly once",async()=>{
     const {t,sellerToken,bidderToken,sellerId,bidderId}=await setup();
     const auction=await create(t,sellerToken);
