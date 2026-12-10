@@ -232,7 +232,14 @@ export default function App() {
           <span><b>{auction.lotAmount} {auction.lotResourceCode}</b> · продавец: {auction.sellerName}<br/>
             <small>{auction.status==="open"?"До "+new Date(auction.endsAt).toLocaleTimeString():auction.status==="sold"?"Продано":auction.status==="no_bids"?"Нет ставок":"Отменено"}</small><br/>
             <small>Начало: {auction.startingBid} {auction.bidResourceCode} · шаг: {auction.minIncrement} · Текущая ставка: {auction.highestBidAmount??"нет"} {auction.bidResourceCode}</small><br/>
-            <small>{auction.highestBidderName?"Лидер: "+auction.highestBidderName:"Пока нет участников"}</small>
+            <small>{auction.highestBidderName?"Лидер: "+auction.highestBidderName:"Пока нет участников"}</small><br/>
+            {auction.myBids?.some((bid:any)=>bid.status==="outbid")&&<small className="warning">Ваша ставка перебита. Средства возвращены на баланс.</small>}
+            {auction.myLeadingBid&&<small className="success">Вы лидируете в торгах.</small>}
+            {auction.status!=="open"&&auction.myBids?.some((bid:any)=>bid.status==="won")&&<small className="success">Вы выиграли этот аукцион.</small>}
+            {auction.status!=="open"&&auction.myBids?.some((bid:any)=>bid.status==="refunded")&&<small>Ставка возвращена.</small>}
+            {auction.recentBids?.length>0&&<details><summary>История ставок ({auction.myBidCount} ваших)</summary>
+              {auction.recentBids.map((bid:any)=><div key={bid.id}><small>{bid.bidderName}: {bid.amount} {auction.bidResourceCode} · {new Date(bid.createdAt).toLocaleTimeString()} · {bid.status==="leading"?"лидер":bid.status==="outbid"?"перебита":bid.status==="won"?"победа":"возврат"}{bid.isMine?" · ваша ставка":""}</small></div>)}
+            </details>}
           </span>
           {auction.status==="open"&&!auction.isSeller?<div><input aria-label="Ваша ставка" type="number" min={auction.highestBidAmount===null?auction.startingBid:auction.highestBidAmount+auction.minIncrement} step="1" placeholder={String(auction.highestBidAmount===null?auction.startingBid:auction.highestBidAmount+auction.minIncrement)} value={auctionBidAmounts[auction.id]??""} onChange={e=>setAuctionBidAmounts(current=>({...current,[auction.id]:e.target.value}))}/><button disabled={!Number.isSafeInteger(Number(auctionBidAmounts[auction.id]))||Number(auctionBidAmounts[auction.id])<(auction.highestBidAmount===null?auction.startingBid:auction.highestBidAmount+auction.minIncrement)} onClick={()=>doAuctionBid(auction)}>Сделать ставку</button></div>:auction.status==="open"?<small>Ваш лот</small>:null}
         </div>):<p>Аукционов пока нет. Команды могут выставлять ресурсы во время игры.</p>}
