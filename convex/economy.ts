@@ -1,4 +1,5 @@
 import { internalMutation, mutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
 import { v } from "convex/values";
 
 async function digest(value: string): Promise<string> {
@@ -146,6 +147,8 @@ export const createTradeOffer = mutation({
     for (const line of offered) await ctx.db.insert("tradeEscrow", {
       offerId, teamId: sender._id, assetType: "resource", resourceCode: line.resourceCode, amount: line.amount, createdAt: now,
     });
+    // The scheduled internal mutation releases escrow even if neither team opens the offer.
+    await ctx.scheduler.runAt(args.expiresAt, internal.economy.expireTradeOffer, { offerId });
     await ctx.db.insert("actionLog", { teamId: sender._id, action: "trade_offer_created",
       detail: `Создано торговое предложение команде ${recipient.name}`, createdAt: now });
     return { ok: true, duplicate: false, offerId, status: "pending" as const };
@@ -233,6 +236,36 @@ export const respondToTradeOffer = mutation({
     await ctx.db.insert("actionLog", { teamId: offer.fromTeamId, action: "trade_offer_completed",
       detail: "Ваша торговая сделка подтверждена", createdAt: now });
     return { ok: true, duplicate: false, status: "accepted" as const };
+  },
+});
+
+export const expireTradeOffer = internalMutation({
+  args: { offerId: v.id("tradeOffers") },
+  handler: async (ctx, args) => {
+    const offer = await ctx.db.get(args.offerId);
+    if (!offer || offer.status !== "pending") return { ok: true, duplicate: true };
+    const now = Date.now();
+    // Protect against an early scheduler invocation or clock skew.
+    if (offer.expiresAt > now) {
+      await ctx.scheduler.runAt(offer.expiresAt, internal.economy.expireTradeOffer, { offerId: offer._id });
+      return { ok: true, rescheduled: true };
+    }
+    const escrow = await ctx.db.query("tradeEscrow")
+      .withIndex("by_offer", (q) => q.eq("offerId", offer._id)).collect();
+    for (const item of escrow) {
+      if (item.assetType === "resource" && item.resourceCode && item.amount !== undefined) {
+        await tradeChange(ctx, offer.fromTeamId, item.resourceCode, item.amount, now);
+      }
+      await ctx.db.delete(item._id);
+    }
+    await ctx.db.patch(offer._id, { status: "expired", completedAt: now });
+    await ctx.db.insert("actionLog", {
+      teamId: offer.fromTeamId,
+      action: "trade_offer_expired",
+      detail: "Срок торгового предложения истёк; резерв возвращён инициатору",
+      createdAt: now,
+    });
+    return { ok: true, expired: true };
   },
 });
 
