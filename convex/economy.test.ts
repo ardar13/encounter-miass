@@ -728,6 +728,59 @@ describe("store purchases", () => {
     })).rejects.toThrow("Товар закончился");
   });
 
+  it("rejects corrupted persisted catalog values before changing balances or stock", async () => {
+    const { t, senderToken, senderId } = await setup();
+    const itemId = await addStoreFixture(t, senderId);
+    await t.run(async (ctx) => {
+      const item = await ctx.db.get(itemId);
+      if (!item) throw new Error("missing item");
+      await ctx.db.patch(item._id, { priceAmount: 0 });
+    });
+    await expect(t.mutation(api.economy.purchaseStoreItem, {
+      teamToken: senderToken, catalogItemId: itemId, idempotencyKey: "store-purchase-corrupt-01",
+    })).rejects.toThrow("Данные товара повреждены");
+    const state = await t.run(async (ctx) => ({
+      balance: await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", senderId).eq("resourceCode", "CAPITAL")).unique(),
+      item: await ctx.db.get(itemId),
+      purchases: await ctx.db.query("storePurchases").collect(),
+    }));
+    expect(state.balance?.amount).toBe(100);
+    expect(state.item?.stockSold).toBe(0);
+    expect(state.purchases).toHaveLength(0);
+  });
+
+  it("allows only one team to buy the final unit during concurrent requests", async () => {
+    const { t, senderToken, recipientToken, senderId, recipientId } = await setup();
+    const itemId = await addStoreFixture(t, senderId);
+    await t.run(async (ctx) => {
+      const item = await ctx.db.get(itemId);
+      if (!item) throw new Error("missing item");
+      await ctx.db.patch(item._id, { stockLimit: 1, perTeamLimit: undefined });
+    });
+    const results = await Promise.allSettled([
+      t.mutation(api.economy.purchaseStoreItem, {
+        teamToken: senderToken, catalogItemId: itemId, idempotencyKey: "store-race-team-a-01",
+      }),
+      t.mutation(api.economy.purchaseStoreItem, {
+        teamToken: recipientToken, catalogItemId: itemId, idempotencyKey: "store-race-team-b-01",
+      }),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const state = await t.run(async (ctx) => ({
+      item: await ctx.db.get(itemId),
+      purchases: await ctx.db.query("storePurchases").collect(),
+      sender: await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", senderId).eq("resourceCode", "CAPITAL")).unique(),
+      recipient: await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", recipientId).eq("resourceCode", "CAPITAL")).unique(),
+    }));
+    expect(state.item?.stockSold).toBe(1);
+    expect(state.purchases).toHaveLength(1);
+    expect((state.sender?.amount ?? 0) + (state.recipient?.amount ?? 0)).toBe(130);
+  });
+
   it("rejects purchase when game is not live", async () => {
     const { t, senderToken, senderId } = await setup();
     const itemId = await addStoreFixture(t, senderId);
