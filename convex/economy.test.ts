@@ -62,7 +62,7 @@ describe("economy trade offers", () => {
     await expect(t.mutation(api.economy.transferResource, {
       teamToken: senderToken, recipientTeamId: recipientId, resourceCode: "CAPITAL",
       amount: 5, idempotencyKey: "transfer-before-start-01",
-    })).rejects.toThrow("только во время активной игры");
+    })).rejects.toThrow("только во время игры");
     await t.run(async (ctx) => {
       await ctx.db.patch(gameId, { startsAt: Date.now() - 120_000, endsAt: Date.now() - 60_000 });
     });
