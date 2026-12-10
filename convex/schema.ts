@@ -87,4 +87,89 @@ export default defineSchema({
     detail: v.string(),
     createdAt: v.number(),
   }).index("by_created", ["createdAt"]),
+
+  // Economy foundation: balances are changed only together with an immutable ledger entry.
+  resourceTypes: defineTable({
+    code: v.string(), name: v.string(), unit: v.string(),
+    transferable: v.boolean(), bankable: v.boolean(), convertible: v.boolean(), active: v.boolean(),
+  }).index("by_code", ["code"]),
+
+  teamBalances: defineTable({
+    teamId: v.id("teams"), resourceCode: v.string(), amount: v.number(), updatedAt: v.number(),
+  }).index("by_team_resource", ["teamId", "resourceCode"]).index("by_team", ["teamId"]),
+
+  economyLedger: defineTable({
+    kind: v.union(v.literal("reward"), v.literal("transfer"), v.literal("bank_deposit"),
+      v.literal("bank_withdraw"), v.literal("exchange"), v.literal("purchase"),
+      v.literal("sale"), v.literal("final_conversion"), v.literal("admin_adjustment")),
+    resourceCode: v.string(), amount: v.number(),
+    fromTeamId: v.optional(v.id("teams")), toTeamId: v.optional(v.id("teams")),
+    actor: v.string(), reason: v.string(), idempotencyKey: v.string(),
+    createdAt: v.number(), metadata: v.optional(v.string()),
+  }).index("by_idempotency", ["idempotencyKey"]).index("by_from_team", ["fromTeamId"])
+    .index("by_to_team", ["toTeamId"]).index("by_created", ["createdAt"]),
+
+  bonusKeys: defineTable({
+    code: v.string(), title: v.string(), description: v.string(), effectCode: v.string(),
+    active: v.boolean(), maxAwards: v.optional(v.number()),
+  }).index("by_code", ["code"]),
+
+  teamBonusKeys: defineTable({
+    teamId: v.id("teams"), bonusKeyId: v.id("bonusKeys"),
+    sourceEventId: v.string(), acquiredAt: v.number(),
+  }).index("by_team_key", ["teamId", "bonusKeyId"])
+    .index("by_source_event", ["sourceEventId"]).index("by_team", ["teamId"]),
+
+  encounterTeamLinks: defineTable({
+    encounterGameId: v.string(), encounterTeamId: v.string(), teamId: v.id("teams"),
+    status: v.union(v.literal("pending"), v.literal("verified"), v.literal("revoked")),
+    linkedAt: v.number(), verifiedAt: v.optional(v.number()),
+  }).index("by_game_team", ["encounterGameId", "encounterTeamId"]).index("by_team", ["teamId"]),
+
+  bankRates: defineTable({
+    version: v.number(), fromResource: v.string(), toResource: v.string(),
+    rateNumerator: v.number(), rateDenominator: v.number(), feeBasisPoints: v.number(),
+    effectiveFrom: v.number(), effectiveTo: v.optional(v.number()), active: v.boolean(),
+  }).index("by_pair_active", ["fromResource", "toResource", "active"])
+    .index("by_version", ["version"]),
+
+  bankOperations: defineTable({
+    teamId: v.id("teams"),
+    kind: v.union(v.literal("deposit"), v.literal("withdraw"), v.literal("exchange")),
+    fromResource: v.string(), toResource: v.optional(v.string()),
+    amountIn: v.number(), amountOut: v.number(), rateVersion: v.optional(v.number()),
+    idempotencyKey: v.string(), createdAt: v.number(),
+  }).index("by_team", ["teamId"]).index("by_idempotency", ["idempotencyKey"]),
+
+  tradeOffers: defineTable({
+    fromTeamId: v.id("teams"), toTeamId: v.id("teams"),
+    offeredResources: v.array(v.object({ resourceCode: v.string(), amount: v.number() })),
+    requestedResources: v.array(v.object({ resourceCode: v.string(), amount: v.number() })),
+    offeredLootIds: v.array(v.id("lootItems")), requestedLootIds: v.array(v.id("lootItems")),
+    status: v.union(v.literal("pending"), v.literal("accepted"), v.literal("rejected"),
+      v.literal("cancelled"), v.literal("expired")),
+    expiresAt: v.number(), idempotencyKey: v.string(), createdAt: v.number(),
+    completedAt: v.optional(v.number()),
+  }).index("by_recipient_status", ["toTeamId", "status"]).index("by_sender", ["fromTeamId"])
+    .index("by_idempotency", ["idempotencyKey"]),
+
+  tradeEscrow: defineTable({
+    offerId: v.id("tradeOffers"), teamId: v.id("teams"),
+    assetType: v.union(v.literal("resource"), v.literal("item")),
+    resourceCode: v.optional(v.string()), amount: v.optional(v.number()),
+    lootId: v.optional(v.id("lootItems")), createdAt: v.number(),
+  }).index("by_offer", ["offerId"]),
+
+  settlementRules: defineTable({
+    version: v.number(), status: v.union(v.literal("draft"), v.literal("active"), v.literal("locked")),
+    resourceValues: v.array(v.object({ resourceCode: v.string(), numerator: v.number(), denominator: v.number() })),
+    effectiveAt: v.number(), createdAt: v.number(),
+  }).index("by_version", ["version"]),
+
+  settlementResults: defineTable({
+    teamId: v.id("teams"), rulesVersion: v.number(), totalScore: v.number(),
+    breakdown: v.array(v.object({ label: v.string(), quantity: v.number(), points: v.number() })),
+    settledAt: v.number(),
+  }).index("by_team", ["teamId"]).index("by_score", ["totalScore"]),
+
 });
