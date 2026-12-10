@@ -63,6 +63,13 @@ describe("economy trade offers", () => {
     expect(accepted.status).toBe("accepted");
     expect(await balance(t, senderId)).toBe(90);
     expect(await balance(t, recipientId)).toBe(60);
+    const ledger = await t.run(async (ctx) => ctx.db.query("economyLedger").collect());
+    expect(ledger.filter((row) => row.kind === "trade_reserve")).toHaveLength(1);
+    expect(ledger.filter((row) => row.kind === "transfer")).toHaveLength(2);
+    expect(ledger.filter((row) => row.kind === "trade_release")).toHaveLength(0);
+    const remainingEscrow = await t.run(async (ctx) => ctx.db.query("tradeEscrow")
+      .withIndex("by_offer", (q) => q.eq("offerId", created.offerId)).collect());
+    expect(remainingEscrow).toHaveLength(0);
 
     const duplicate = await t.mutation(api.economy.respondToTradeOffer, {
       teamToken: recipientToken, offerId: created.offerId, decision: "accept",
@@ -188,6 +195,8 @@ describe("economy trade offers", () => {
     expect(first.status).toBe("cancelled");
     expect(second.duplicate).toBe(true);
     expect(await balance(t, senderId)).toBe(100);
+    const auditRows = await t.run(async (ctx) => ctx.db.query("economyLedger").collect());
+    expect(auditRows.filter((row) => row.kind === "trade_release")).toHaveLength(1);
     const escrow = await t.run(async (ctx) => ctx.db.query("tradeEscrow")
       .withIndex("by_offer", (q) => q.eq("offerId", created.offerId)).collect());
     expect(escrow).toHaveLength(0);
