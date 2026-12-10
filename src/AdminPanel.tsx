@@ -7,6 +7,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [token,setToken] = useState("");
   const [enabled,setEnabled] = useState(false);
   const [activityTeamFilter,setActivityTeamFilter] = useState("all");
+  const [dispatchTeamFilter,setDispatchTeamFilter] = useState("all");
   const [code,setCode] = useState("");
   const [title,setTitle] = useState("");
   const [kind,setKind] = useState<"cache"|"complex"|"archive"|"rare">("cache");
@@ -110,8 +111,45 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
           {team.lastReceivedAt ? ` · последняя: ${new Date(team.lastReceivedAt).toLocaleTimeString()}` : " · координат нет"}</small></span>
         <b>{team.signalStatus === "fresh" ? "Сигнал свежий" : team.signalStatus === "aging" ? "Сигнал устаревает" : "Нет сигнала"}</b>
       </div>)}
+      <h4>Карта последних точек</h4>
+      <label>Показать команду
+        <select value={dispatchTeamFilter} onChange={e=>setDispatchTeamFilter(e.target.value)}>
+          <option value="all">Все команды</option>
+          {liveDispatch.teams.map((team:any)=><option key={team.teamId} value={team.teamId}>{team.teamName}</option>)}
+        </select>
+      </label>
+      {(() => {
+        const points = liveDispatch.players.filter((p:any)=>dispatchTeamFilter==="all" || p.teamId===dispatchTeamFilter);
+        if (!points.length) return <p>Для выбранной команды нет актуальных координат.</p>;
+        const minLon=Math.min(...points.map((p:any)=>p.longitude)), maxLon=Math.max(...points.map((p:any)=>p.longitude));
+        const minLat=Math.min(...points.map((p:any)=>p.latitude)), maxLat=Math.max(...points.map((p:any)=>p.latitude));
+        const lonSpan=Math.max(maxLon-minLon,0.0001), latSpan=Math.max(maxLat-minLat,0.0001);
+        const colorFor=(name:string) => {
+          let hash=0; for(let i=0;i<name.length;i++) hash=(hash*31+name.charCodeAt(i))|0;
+          return `hsl(${Math.abs(hash)%360} 68% 62%)`;
+        };
+        return <div className="map" style={{minHeight:360,marginTop:12}}>
+          <svg viewBox="0 0 1000 600" role="img" aria-label="Схема расположения последних добровольно переданных координат">
+            {Array.from({length:9},(_,i)=><line key={`v${i}`} x1={50+i*112.5} y1="35" x2={50+i*112.5} y2="565" stroke="#38504b" strokeWidth="1" strokeDasharray="3 8"/>)}
+            {Array.from({length:5},(_,i)=><line key={`h${i}`} x1="50" y1={35+i*132.5} x2="950" y2={35+i*132.5} stroke="#38504b" strokeWidth="1" strokeDasharray="3 8"/>)}
+            <text x="65" y="25" fill="#9eb0a7" fontSize="16">СЕВЕР ↑</text>
+            {points.map((p:any)=>{
+              const x=50+(p.longitude-minLon)/lonSpan*900;
+              const y=35+(maxLat-p.latitude)/latSpan*530;
+              const color=colorFor(p.teamName);
+              return <g key={p.playerId}>
+                <circle cx={x} cy={y} r="18" fill={color} fillOpacity=".22" stroke={color} strokeWidth="3"/>
+                <circle cx={x} cy={y} r="6" fill={color}/>
+                <text x={x+13} y={y-13} fill="#f2f4ed" fontSize="17" stroke="#142126" strokeWidth="4" paintOrder="stroke">{p.teamName}</text>
+                <title>{p.teamName} · {p.playerName} · {p.signalStatus==="fresh"?"свежая точка":"точка старше 2 минут"}</title>
+              </g>;
+            })}
+          </svg>
+        </div>;
+      })()}
+      <p><small>Это схема взаимного расположения координат, не дорожная карта и не трек движения. Цвет команды стабилен по её названию. Для просмотра адресного контекста откройте точку в OpenStreetMap.</small></p>
       <h4>Последние координаты</h4>
-      {liveDispatch.players.length === 0 ? <p>Пока нет игроков, добровольно передавших координаты.</p> : liveDispatch.players.map((player:any)=><div className="rank" key={player.playerId}>
+      {liveDispatch.players.filter((p:any)=>dispatchTeamFilter==="all" || p.teamId===dispatchTeamFilter).length === 0 ? <p>Пока нет игроков, добровольно передавших координаты.</p> : liveDispatch.players.filter((p:any)=>dispatchTeamFilter==="all" || p.teamId===dispatchTeamFilter).map((player:any)=><div className="rank" key={player.playerId}>
         <span><b>{player.teamName}</b> · {player.playerName}<br/><small>{player.signalStatus === "fresh" ? "Свежая точка" : "Точка старше 2 минут"} · точность ±{Math.round(player.accuracy)} м · получено {new Date(player.receivedAt).toLocaleTimeString()}</small></span>
         <a href={`https://www.openstreetmap.org/?mlat=${player.latitude}&mlon=${player.longitude}#map=17/${player.latitude}/${player.longitude}`} target="_blank" rel="noreferrer">Открыть карту</a>
       </div>)}
