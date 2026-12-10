@@ -69,7 +69,7 @@ describe("economy trade offers", () => {
     await expect(t.mutation(api.economy.transferResource, {
       teamToken: senderToken, recipientTeamId: recipientId, resourceCode: "CAPITAL",
       amount: 5, idempotencyKey: "transfer-after-end-01",
-    })).rejects.toThrow("только во время активной игры");
+    })).rejects.toThrow("только во время игры");
     expect(await balance(t, senderId)).toBe(100);
   });
 
