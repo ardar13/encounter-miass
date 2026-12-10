@@ -575,3 +575,97 @@ describe("one-way bank exchange", () => {
     })).rejects.toThrow("основной ресурс на активный специальный ресурс");
   });
 });
+
+describe("store purchases", () => {
+  async function addStoreFixture(t: any, senderId: any) {
+    return await t.run(async (ctx: any) => {
+      await ctx.db.insert("gameConfig", {
+        title: "Тест магазина", status: "live", startsAt: Date.now() - 1000,
+        endsAt: Date.now() + 60_000, inventoryLimit: 12,
+      });
+      return await ctx.db.insert("storeCatalog", {
+        code: "CLUE_PACK", title: "Пакет подсказок", description: "Тестовый товар",
+        priceResourceCode: "CAPITAL", priceAmount: 20,
+        rewardResourceCode: "INFLUENCE", rewardAmount: 5,
+        stockLimit: 3, stockSold: 0, perTeamLimit: 1, active: true, createdAt: Date.now(),
+      });
+    });
+  }
+
+  it("debits payment, grants reward, decrements stock and is idempotent", async () => {
+    const { t, senderToken, senderId } = await setup();
+    const itemId = await addStoreFixture(t, senderId);
+    const args = { teamToken: senderToken, catalogItemId: itemId, idempotencyKey: "store-purchase-test-01" };
+    const first = await t.mutation(api.economy.purchaseStoreItem, args);
+    expect(first).toMatchObject({ ok: true, duplicate: false, rewardAmount: 5 });
+    const retry = await t.mutation(api.economy.purchaseStoreItem, args);
+    expect(retry).toMatchObject({ ok: true, duplicate: true, rewardAmount: 5 });
+    const rows = await t.run(async (ctx) => ({
+      balances: await ctx.db.query("teamBalances").withIndex("by_team", (q) => q.eq("teamId", senderId)).collect(),
+      item: await ctx.db.get(itemId),
+      purchases: await ctx.db.query("storePurchases").collect(),
+      ledger: await ctx.db.query("economyLedger").collect(),
+    }));
+    expect(rows.balances.find((x: any) => x.resourceCode === "CAPITAL")?.amount).toBe(80);
+    expect(rows.balances.find((x: any) => x.resourceCode === "INFLUENCE")?.amount).toBe(5);
+    expect(rows.item?.stockSold).toBe(1);
+    expect(rows.purchases).toHaveLength(1);
+    expect(rows.ledger.filter((x: any) => x.kind === "purchase")).toHaveLength(2);
+  });
+
+  it("rejects insufficient funds without partial stock or balance changes", async () => {
+    const { t, senderToken, senderId } = await setup();
+    const itemId = await addStoreFixture(t, senderId);
+    await t.run(async (ctx) => {
+      const balance = await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", senderId).eq("resourceCode", "CAPITAL")).unique();
+      if (!balance) throw new Error("missing balance");
+      await ctx.db.patch(balance._id, { amount: 10 });
+    });
+    await expect(t.mutation(api.economy.purchaseStoreItem, {
+      teamToken: senderToken, catalogItemId: itemId, idempotencyKey: "store-purchase-test-02",
+    })).rejects.toThrow("Недостаточно средств");
+    const state = await t.run(async (ctx) => ({
+      balance: await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", senderId).eq("resourceCode", "CAPITAL")).unique(),
+      item: await ctx.db.get(itemId),
+      purchases: await ctx.db.query("storePurchases").collect(),
+    }));
+    expect(state.balance?.amount).toBe(10);
+    expect(state.item?.stockSold).toBe(0);
+    expect(state.purchases).toHaveLength(0);
+  });
+
+  it("enforces stock and per-team purchase limits", async () => {
+    const { t, senderToken, senderId, recipientToken } = await setup();
+    const itemId = await addStoreFixture(t, senderId);
+    await t.mutation(api.economy.purchaseStoreItem, {
+      teamToken: senderToken, catalogItemId: itemId, idempotencyKey: "store-purchase-test-03",
+    });
+    await expect(t.mutation(api.economy.purchaseStoreItem, {
+      teamToken: senderToken, catalogItemId: itemId, idempotencyKey: "store-purchase-test-04",
+    })).rejects.toThrow("Командный лимит");
+    await t.run(async (ctx) => {
+      const item = await ctx.db.get(itemId);
+      if (!item) throw new Error("missing item");
+      await ctx.db.patch(item._id, { stockSold: 3 });
+    });
+    await expect(t.mutation(api.economy.purchaseStoreItem, {
+      teamToken: recipientToken, catalogItemId: itemId, idempotencyKey: "store-purchase-test-05",
+    })).rejects.toThrow("Товар закончился");
+  });
+
+  it("rejects purchase when game is not live", async () => {
+    const { t, senderToken, senderId } = await setup();
+    const itemId = await addStoreFixture(t, senderId);
+    await t.run(async (ctx) => {
+      const game = await ctx.db.query("gameConfig").first();
+      if (!game) throw new Error("missing game");
+      await ctx.db.patch(game._id, { status: "finished" });
+    });
+    await expect(t.mutation(api.economy.purchaseStoreItem, {
+      teamToken: senderToken, catalogItemId: itemId, idempotencyKey: "store-purchase-test-06",
+    })).rejects.toThrow("только во время игры");
+  });
+});
+
