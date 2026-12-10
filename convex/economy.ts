@@ -164,7 +164,6 @@ export const createTradeOffer = mutation({
   },
   handler: async (ctx, args) => {
     const sender = await requireTeam(ctx, args.teamToken);
-    await requireLiveGame(ctx);
     if (sender._id === args.recipientTeamId) throw new Error("Нельзя предложить сделку своей команде");
     const recipient = await ctx.db.get(args.recipientTeamId);
     if (!recipient || !recipient.active) throw new Error("Команда-получатель недоступна");
@@ -185,6 +184,7 @@ export const createTradeOffer = mutation({
       if (!same) throw new Error("Ключ идемпотентности уже использован для другой сделки");
       return { ok: true, duplicate: true, offerId: duplicate._id, status: duplicate.status };
     }
+    await requireLiveGame(ctx);
     for (const line of [...offered, ...requested]) await assertTradeable(ctx, line.resourceCode);
     for (const line of offered) {
       const balance = await tradeBalance(ctx, sender._id, line.resourceCode);
@@ -345,7 +345,6 @@ export const transferResource = mutation({
   },
   handler: async (ctx, args) => {
     const sender = await requireTeam(ctx, args.teamToken);
-    await requireLiveGame(ctx);
     positiveInteger(args.amount, "Количество");
     if (sender._id === args.recipientTeamId) throw new Error("Нельзя переводить ресурс своей команде");
     const resourceCode = args.resourceCode.trim().toUpperCase();
@@ -364,6 +363,7 @@ export const transferResource = mutation({
       }
       return { ok: true, duplicate: true };
     }
+    await requireLiveGame(ctx);
     const [recipient, resource] = await Promise.all([
       ctx.db.get(args.recipientTeamId),
       ctx.db.query("resourceTypes").withIndex("by_code", (q) => q.eq("code", resourceCode)).unique(),
@@ -578,7 +578,6 @@ export const exchangeAtBank = mutation({
   },
   handler: async (ctx, args) => {
     const team = await requireTeam(ctx, args.teamToken);
-    await requireLiveGame(ctx);
     positiveInteger(args.amountIn, "Количество для обмена");
     const key = args.idempotencyKey.trim();
     if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ операции");
@@ -597,6 +596,7 @@ export const exchangeAtBank = mutation({
       return { ok: true, duplicate: true, amountOut: prior.amountOut, rateVersion: prior.rateVersion };
     }
     if (ledgerPrior) throw new Error("Ключ идемпотентности уже использован для другой операции");
+    await requireLiveGame(ctx);
     const rate = await ctx.db.query("bankRates")
       .withIndex("by_version", (q) => q.eq("version", args.rateVersion)).unique();
     if (!rate || !rate.active || rate.effectiveFrom > Date.now() ||
@@ -866,7 +866,6 @@ export const placeAuctionBid = mutation({
   args:{teamToken:v.string(),auctionId:v.id("auctions"),amount:v.number(),idempotencyKey:v.string()},
   handler:async(ctx,args)=>{
     const bidder=await requireTeam(ctx,args.teamToken);
-    await requireLiveGame(ctx);
     positiveInteger(args.amount,"Ставка");
     const key=args.idempotencyKey.trim();
     if(key.length<8||key.length>120) throw new Error("Некорректный ключ ставки");
@@ -877,6 +876,7 @@ export const placeAuctionBid = mutation({
         throw new Error("Ключ ставки уже использован для другой операции");
       return {ok:true,duplicate:true,bidId:duplicate._id};
     }
+    await requireLiveGame(ctx);
     const auction=await ctx.db.get(args.auctionId);
     if(!auction||auction.status!=="open") throw new Error("Аукцион уже закрыт или не найден");
     if(auction.sellerTeamId===bidder._id) throw new Error("Продавец не может делать ставки на собственный лот");
