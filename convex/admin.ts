@@ -692,7 +692,8 @@ export const liveDispatch = query({
   args: { adminToken: v.string() },
   handler: async (ctx, args) => {
     await requireAdmin(ctx, args.adminToken);
-    const config = await ctx.db.query("gameConfig").first();
+    const configs = await ctx.db.query("gameConfig").collect();
+    const config = configs.length === 1 ? configs[0] : null;
     const now = Date.now();
     if (!config || config.status !== "live" || now < config.startsAt || now >= config.endsAt) {
       return { active: false, gameTitle: config?.title ?? null, players: [] };
