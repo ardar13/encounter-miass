@@ -9,7 +9,7 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -17,6 +17,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: '1.27.0'
+          cache: false
       - name: Read author-side scenario (read-only)
         working-directory: integration/encounter-poller
         env:
@@ -28,8 +29,6 @@ jobs:
         run: |
           test -n "$ENCOUNTER_AUTHOR_LOGIN" || (echo "Missing ENCOUNTER_AUTHOR_LOGIN secret" && exit 2)
           test -n "$ENCOUNTER_AUTHOR_PASSWORD" || (echo "Missing ENCOUNTER_AUTHOR_PASSWORD secret" && exit 2)
-          # Keep the declared dependency: tidy would drop it because the inspector
-          # source is intentionally outside this module directory.
           go mod download github.com/skrashevich/encx-cli
           go run -mod=mod ../encounter-author-inspect/main.go
       - name: Upload private scenario snapshot
