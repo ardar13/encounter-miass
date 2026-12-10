@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { anyApi } from "convex/server";
 import { useMutation, useQuery } from "convex/react";
 import { getPendingOperation, clearPendingOperation } from "./pendingOperations";
+import { isPersistentStorageAvailable, readStoredValue, removeStoredValue, writeStoredValue } from "./storage";
 
 type Tab = "map" | "inventory" | "store" | "auction" | "economy" | "dossier" | "ranking" | "team" | "admin";
 const api = anyApi;
@@ -14,10 +15,11 @@ const PENDING_REGISTRATION_KEY = "encounter_pending_registration";
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("map");
-  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || "");
-  const [teamName, setTeamName] = useState(() => localStorage.getItem(NAME_KEY) || "");
-  const [playerToken, setPlayerToken] = useState(() => localStorage.getItem("encounter_player_token") || "");
-  const [playerName, setPlayerName] = useState(() => localStorage.getItem("encounter_player_name") || "");
+  const [storageAvailable] = useState(() => isPersistentStorageAvailable());
+  const [token, setToken] = useState(() => readStoredValue(TOKEN_KEY) || "");
+  const [teamName, setTeamName] = useState(() => readStoredValue(NAME_KEY) || "");
+  const [playerToken, setPlayerToken] = useState(() => readStoredValue("encounter_player_token") || "");
+  const [playerName, setPlayerName] = useState(() => readStoredValue("encounter_player_name") || "");
   const [newPlayerName, setNewPlayerName] = useState("");
   const [registerName, setRegisterName] = useState("");
   const [accessCode, setAccessCode] = useState("");
@@ -38,7 +40,7 @@ export default function App() {
   const [auctionStartBid,setAuctionStartBid] = useState("10");
   const [auctionMinIncrement,setAuctionMinIncrement] = useState("1");
   const [auctionDuration,setAuctionDuration] = useState("30");
-  const [pendingAuctionRequest,setPendingAuctionRequest] = useState<any>(() => { try { const raw=localStorage.getItem("encounter_pending_auction"); return raw?JSON.parse(raw):null; } catch { return null; } });
+  const [pendingAuctionRequest,setPendingAuctionRequest] = useState<any>(() => { try { const raw=readStoredValue("encounter_pending_auction"); return raw?JSON.parse(raw):null; } catch { return null; } });
 
   const [auctionBidAmounts,setAuctionBidAmounts] = useState<Record<string,string>>({});
 
@@ -78,7 +80,7 @@ export default function App() {
     try {
       const name = registerName.trim();
       if (name.length < 2 || name.length > 40) throw new Error("Название команды: от 2 до 40 символов");
-      const pendingRaw = localStorage.getItem(PENDING_REGISTRATION_KEY);
+      const pendingRaw = readStoredValue(PENDING_REGISTRATION_KEY);
       let pending: { name: string; token: string } | null = pendingRaw ? JSON.parse(pendingRaw) : null;
       if (pending && pending.name !== name) {
         throw new Error("На этом устройстве уже начата регистрация команды «" + pending.name + "». Повторите её с первоначальным названием, чтобы не создать дубликат.");
@@ -89,12 +91,16 @@ export default function App() {
         const teamToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
         pending = { name, token: teamToken };
         // Persist before the network call so a retry after a timeout uses the same identity.
-        localStorage.setItem(PENDING_REGISTRATION_KEY, JSON.stringify(pending));
+        if (!writeStoredValue(PENDING_REGISTRATION_KEY, JSON.stringify(pending))) {
+          throw new Error("Браузер не позволяет сохранить ключ регистрации. Разрешите хранение данных сайта и повторите попытку; запрос на сервер не отправлялся.");
+        }
       }
       const result = await register({ name, accessCode, teamToken: pending.token });
-      localStorage.setItem(TOKEN_KEY, result.teamToken);
-      localStorage.setItem(NAME_KEY, result.name);
-      localStorage.removeItem(PENDING_REGISTRATION_KEY);
+      if (!writeStoredValue(TOKEN_KEY, result.teamToken) || !writeStoredValue(NAME_KEY, result.name)) {
+        removeStoredValue(TOKEN_KEY);
+        throw new Error("Команда создана на сервере, но браузер не сохранил сессию. Не очищайте данные сайта; повторите регистрацию с тем же названием и кодом доступа.");
+      }
+      removeStoredValue(PENDING_REGISTRATION_KEY);
       setToken(result.teamToken);
       setTeamName(result.name);
       setRegisterName("");
@@ -110,18 +116,22 @@ export default function App() {
     try {
       const displayName = newPlayerName.trim();
       if (displayName.length < 2 || displayName.length > 32) throw new Error("Имя или позывной: от 2 до 32 символов");
-      let pendingToken = localStorage.getItem("encounter_pending_player_token");
+      let pendingToken = readStoredValue("encounter_pending_player_token");
       if (!pendingToken) {
         const bytes = new Uint8Array(32);
         crypto.getRandomValues(bytes);
         pendingToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
         // Persist before the request so a timeout can be retried with the same identity.
-        localStorage.setItem("encounter_pending_player_token", pendingToken);
+        if (!writeStoredValue("encounter_pending_player_token", pendingToken)) {
+          throw new Error("Браузер не позволяет сохранить личную сессию. Разрешите хранение данных сайта и повторите попытку; запрос не отправлялся.");
+        }
       }
       const result = await registerPlayer({ teamToken: token, displayName, playerToken: pendingToken });
-      localStorage.setItem("encounter_player_token", result.playerToken);
-      localStorage.setItem("encounter_player_name", result.displayName);
-      localStorage.removeItem("encounter_pending_player_token");
+      if (!writeStoredValue("encounter_player_token", result.playerToken) || !writeStoredValue("encounter_player_name", result.displayName)) {
+        removeStoredValue("encounter_player_token");
+        throw new Error("Профиль создан на сервере, но браузер не сохранил личную сессию. Повторите создание профиля с тем же именем.");
+      }
+      removeStoredValue("encounter_pending_player_token");
       setPlayerToken(result.playerToken);
       setPlayerName(result.displayName);
       setNewPlayerName("");
@@ -223,11 +233,11 @@ export default function App() {
           idempotencyKey:crypto.randomUUID(),
         };
         // Keep the exact request identity and end time if the response is lost.
-        localStorage.setItem("encounter_pending_auction",JSON.stringify(pending));
+        writeStoredValue("encounter_pending_auction",JSON.stringify(pending));
         setPendingAuctionRequest(pending);
       }
       await createAuction({teamToken:token,...pending});
-      localStorage.removeItem("encounter_pending_auction");
+      removeStoredValue("encounter_pending_auction");
       setPendingAuctionRequest(null);
       setNotice("Лот выставлен. Ресурс зарезервирован до завершения аукциона.");
     } catch(e) { setNotice(errorText(e)); }
@@ -280,22 +290,22 @@ export default function App() {
     if (playerToken) {
       try { await revokePlayerSession({ playerToken }); } catch { /* Local sign-out must remain available offline. */ }
     }
-    localStorage.removeItem("encounter_player_token");
-    localStorage.removeItem("encounter_player_name");
-    localStorage.removeItem("encounter_pending_player_token");
+    removeStoredValue("encounter_player_token");
+    removeStoredValue("encounter_player_name");
+    removeStoredValue("encounter_pending_player_token");
     setPlayerToken("");
     setPlayerName("");
     setNotice("Личный профиль удалён с этого устройства. Серверная сессия отозвана, если устройство было онлайн.");
   }
 
   function logout() {
-    localStorage.removeItem("encounter_player_token");
-    localStorage.removeItem("encounter_player_name");
-    localStorage.removeItem("encounter_pending_player_token");
+    removeStoredValue("encounter_player_token");
+    removeStoredValue("encounter_player_name");
+    removeStoredValue("encounter_pending_player_token");
     setPlayerToken("");
     setPlayerName("");
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(NAME_KEY);
+    removeStoredValue(TOKEN_KEY);
+    removeStoredValue(NAME_KEY);
     setToken("");
     setTeamName("");
     setNotice("Ключ команды удалён с этого устройства.");
@@ -303,9 +313,10 @@ export default function App() {
 
   return <main className="shell">
     <header><div className="eyebrow">ENCOUNTER • ОПЕРАЦИЯ «МОСКВА»</div><h1>Двенадцать стульев</h1><p>Общий игровой мир. Уникальную улику забирает только одна команда.</p><span className="pill">● СЕРВЕРНОЕ ПОДКЛЮЧЕНИЕ</span></header>
+    {!storageAvailable && <div className="notice" role="alert"><b>Внимание: нет надёжного локального хранилища.</b> Браузер блокирует сохранение данных сайта. Не начинайте регистрацию и финансовые операции: после перезагрузки устройства ключи и незавершённые запросы могут быть потеряны. Разрешите хранение данных сайта в настройках браузера.</div>}
     <section className="brief"><b>{teamName || "КОМАНДА НЕ АВТОРИЗОВАНА"}</b><span>Предметов: {inventory?.length ?? "—"} · Вес: {weight}/12 · Стат. очки захватов: {score}</span></section>
     <nav>{([["map","Карта"],["inventory","Инвентарь"],["store","Магазин"],["auction","Аукцион"],["economy","Экономика"],["dossier","Досье"],["ranking","Рейтинг"],["team","Команда"],["admin","Админ"]] as [Tab,string][]).map(([id,label])=><button className={tab===id?"active":""} key={id} onClick={()=>setTab(id)}>{label}</button>)}</nav>
-    {!token && tab !== "admin" ? <section className="panel content"><div className="eyebrow">ДОСТУП К ОПЕРАЦИИ</div><h2>Регистрация команды</h2><p>Введите название команды и код доступа, выданный организатором.</p><div className="questions"><label>Название команды<input value={registerName} onChange={e=>setRegisterName(e.target.value)} placeholder="Например, Остап Бендер"/></label><label>Код доступа<input value={accessCode} onChange={e=>setAccessCode(e.target.value)} type="password" placeholder="Код игры"/></label></div><button className="primary" disabled={registerName.trim().length<2||!accessCode} onClick={doRegister}>Зарегистрировать команду</button></section> :
+    {!token && tab !== "admin" ? <section className="panel content"><div className="eyebrow">ДОСТУП К ОПЕРАЦИИ</div><h2>Регистрация команды</h2><p>Введите название команды и код доступа, выданный организатором.</p><div className="questions"><label>Название команды<input value={registerName} onChange={e=>setRegisterName(e.target.value)} placeholder="Например, Остап Бендер"/></label><label>Код доступа<input value={accessCode} onChange={e=>setAccessCode(e.target.value)} type="password" placeholder="Код игры"/></label></div><button className="primary" disabled={!storageAvailable||registerName.trim().length<2||!accessCode} onClick={doRegister}>Зарегистрировать команду</button></section> :
     <>
       {tab==="map"&&<section className="layout"><div className="panel"><div className="eyebrow">ОБЩАЯ КАРТА / {objects?.length ?? "…"} ОБЪЕКТОВ</div><div className="map"><span className="district d1">СТАРЫЙ ГОРОД</span><span className="district d2">ЦЕНТР</span><span className="district d3">МАШГОРОДОК</span><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 42L24 34L38 43L59 36L80 48L100 42M18 0L28 25L23 48L38 72L34 100M62 0L58 25L69 52L64 75L82 100M0 82L25 70L48 78L72 66L100 79"/></svg>{objects?.map((o,i)=><button key={o._id} className={`marker ${o.status} ${selected===o._id?"selected":""}`} style={{left:o.x+"%",top:o.y+"%"}} onClick={()=>setSelected(o._id)}>{i+1}</button>)}</div><div className="legend">🟡 Доступно　⚪ Изъято　🟠 Закрыто</div>{!objects?.length&&<p>На карте пока нет размещённых объектов. Их добавит организатор.</p>}</div><aside className="panel side"><div className="eyebrow">ОБЪЕКТ РАЗВЕДКИ</div>{active?<><small>{kindName(active.kind)} · {active.code}</small><h2>{active.status==="taken"?(active.claimedByYou?"Находка ваша":"Объект изъят"):active.unique?"Уникальная находка":"Общая находка"}</h2><p>{active.status==="available"?"Найдите физическую точку и введите код, размещённый организатором на месте.":active.status==="taken"?(active.claimedByYou?"Ваша команда первой обнаружила и получила эту улику. Она закреплена за вами.":"Эту уникальную находку раньше вас получила другая команда. Повторный захват невозможен."):"Доступ закрыт. Нужна предварительная зацепка."}</p>{active.status==="available"&&<label>Полевой код<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)} placeholder="Код с места"/></label>}<div className="meta">{active.points} стат. очков · {active.unique?"Только одной команде":"Доступна каждой команде один раз"}</div><button className="primary" disabled={active.status!=="available"||fieldCode.trim().length<4} onClick={doClaim}>Подтвердить код и получить находку</button></>:<div className="empty"><h2>Выберите метку</h2><p>Нажмите на объект на карте.</p></div>}<div className="team"><small>ВАША КОМАНДА</small><b>{teamName}</b><span>{inventory?.length ?? 0} предметов · {score} стат. очков захватов</span></div></aside></section>}
       {tab==="inventory"&&<section className="panel content"><div className="eyebrow">ИНВЕНТАРЬ / 12 ЕДИНИЦ ВЕСА</div><h2>Изъятые материалы</h2><p>Занято: {weight} / 12</p>{inventory?.length?inventory.map((item)=><div className="rank" key={item.id}><b>{item.weight}</b><span><strong>{item.title}</strong><br/><small>{categoryName(item.category)} · {item.description}{item.documentLocked?" · 🔒 Нужен ключ "+item.requiredBonusKeyCode:""}{item.documentContent?" · Документ открыт":""}</small>{item.documentContent&&<p className="document-content">{item.documentContent}</p>}</span></div>):<p>Пока нет полученных предметов.</p>}</section>}
