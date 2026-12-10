@@ -820,16 +820,12 @@ export const createAuction = mutation({
   },
   handler:async(ctx,args)=>{
     const seller=await requireTeam(ctx,args.teamToken);
-    const game=await ctx.db.query("gameConfig").first();
-    if(!game||game.status!=="live") throw new Error("Аукционы доступны только во время игры");
     const lotCode=args.lotResourceCode.trim().toUpperCase(), bidCode=args.bidResourceCode.trim().toUpperCase();
     positiveInteger(args.lotAmount,"Размер лота");
     positiveInteger(args.startingBid,"Начальная ставка");
     positiveInteger(args.minIncrement,"Минимальный шаг");
     const now=Date.now(), key=args.idempotencyKey.trim();
     if(key.length<8||key.length>120) throw new Error("Некорректный ключ аукциона");
-    if(!Number.isSafeInteger(args.endsAt)||args.endsAt<=now+5_000||args.endsAt>now+24*60*60_000||args.endsAt>game.endsAt)
-      throw new Error("Аукцион должен завершаться не ранее чем через 5 секунд, не позднее чем через 24 часа и до окончания игры");
     const prior=await ctx.db.query("auctions").withIndex("by_idempotency",(q)=>q.eq("idempotencyKey",key)).unique();
     if(prior){
       const same=prior.sellerTeamId===seller._id&&prior.lotResourceCode===lotCode&&prior.lotAmount===args.lotAmount&&
@@ -837,6 +833,10 @@ export const createAuction = mutation({
       if(!same) throw new Error("Ключ аукциона уже использован для другого лота");
       return {ok:true,duplicate:true,auctionId:prior._id};
     }
+    const game=await ctx.db.query("gameConfig").first();
+    if(!game||game.status!=="live") throw new Error("Аукционы доступны только во время игры");
+    if(!Number.isSafeInteger(args.endsAt)||args.endsAt<=now+5_000||args.endsAt>now+24*60*60_000||args.endsAt>game.endsAt)
+      throw new Error("Аукцион должен завершаться не ранее чем через 5 секунд, не позднее чем через 24 часа и до окончания игры");
     const [lotType,bidType]=await Promise.all([
       ctx.db.query("resourceTypes").withIndex("by_code",(q)=>q.eq("code",lotCode)).unique(),
       ctx.db.query("resourceTypes").withIndex("by_code",(q)=>q.eq("code",bidCode)).unique(),
