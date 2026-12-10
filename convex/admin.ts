@@ -726,3 +726,28 @@ export const liveDispatch = query({
     };
   },
 });
+
+
+// Organizer-only audit feed. It reports persisted actions, not inferred activity.
+export const activityLog = query({
+  args: { adminToken: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const rows = await ctx.db.query("actionLog").withIndex("by_created").order("desc").take(100);
+    return await Promise.all(rows.map(async (row) => {
+      const [team, object] = await Promise.all([
+        row.teamId ? ctx.db.get(row.teamId) : null,
+        row.objectId ? ctx.db.get(row.objectId) : null,
+      ]);
+      return {
+        id: row._id,
+        action: row.action,
+        detail: row.detail,
+        createdAt: row.createdAt,
+        teamId: row.teamId ?? null,
+        teamName: team?.name ?? null,
+        objectCode: object?.code ?? null,
+      };
+    }));
+  },
+});
