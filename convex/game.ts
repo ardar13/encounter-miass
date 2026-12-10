@@ -152,7 +152,9 @@ export const claimObject = mutation({
     const limit = config?.inventoryLimit ?? 12;
     if (usedWeight + newWeight > limit) throw new Error("Недостаточно места в инвентаре");
 
-    const now = Date.now();
+    // Use the same timestamp that passed the game-window check for the claim record.
+    // A second Date.now() here could cross endsAt between validation and persistence.
+    const now = claimTime;
     if (object.unique) {
       await ctx.db.patch(object._id, {
         status: "taken", claimedBy: team._id, claimedAt: now,
