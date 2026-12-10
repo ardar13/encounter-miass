@@ -109,8 +109,9 @@ export default defineSchema({
     teamId: v.id("teams"),
     claim: v.string(),
     evidenceLootIds: v.array(v.id("lootItems")),
+    idempotencyKey: v.optional(v.string()),
     submittedAt: v.number(),
-  }).index("by_team", ["teamId"]),
+  }).index("by_team", ["teamId"]).index("by_idempotency", ["idempotencyKey"]),
 
   gameConfig: defineTable({
     title: v.string(),
