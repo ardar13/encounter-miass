@@ -36,6 +36,16 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [initialTeamId,setInitialTeamId] = useState("");
   const [initialResourceCode,setInitialResourceCode] = useState("");
   const [initialAmount,setInitialAmount] = useState("100");
+  const [storeCode,setStoreCode] = useState("");
+  const [storeTitle,setStoreTitle] = useState("");
+  const [storeDescription,setStoreDescription] = useState("");
+  const [storePriceCode,setStorePriceCode] = useState("");
+  const [storePriceAmount,setStorePriceAmount] = useState("10");
+  const [storeRewardCode,setStoreRewardCode] = useState("");
+  const [storeRewardAmount,setStoreRewardAmount] = useState("1");
+  const [storeStockLimit,setStoreStockLimit] = useState("");
+  const [storeTeamLimit,setStoreTeamLimit] = useState("");
+
   const verify = useMutation(api.admin.verify);
   const data = useQuery(api.admin.overview, enabled && secret ? {adminSecret:secret} : "skip") as any;
   const create = useMutation(api.admin.createObject);
@@ -51,6 +61,10 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const closeBankRate = useMutation(api.admin.closeBankRate);
   const createResource = useMutation(api.admin.createResource);
   const setInitialBalance = useMutation(api.admin.setInitialBalance);
+  const storeCatalog = useQuery(api.admin.storeCatalogOverview, enabled && secret ? {adminSecret:secret} : "skip") as any[] | undefined;
+  const createStoreItem = useMutation(api.admin.createStoreItem);
+  const setStoreItemActive = useMutation(api.admin.setStoreItemActive);
+
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
   if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={async()=>{try{await verify({adminSecret:secret});setEnabled(true);}catch(e){onNotice(e instanceof Error?e.message:"Ошибка проверки ключа");}}}>Открыть панель</button></section>;
   if (!data) return <section className="panel content"><h2>Загрузка панели…</h2><button onClick={()=>{setEnabled(false);setSecret("");}}>Закрыть</button></section>;
@@ -115,6 +129,30 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
         {rate.active&&rate.effectiveTo===undefined&&<button onClick={()=>run(()=>closeBankRate({adminSecret:secret,version:rate.version,effectiveTo:Date.now()+60000}),"Курс будет закрыт через минуту")}>Закрыть через минуту</button>}
       </div>)}
     </>}
+
+
+    <h3>Магазин: каталог товаров</h3>
+    <p>Каталог настраивается только до запуска игры. Цена списывается из одного ресурса, награда зачисляется в другой.</p>
+    <div className="questions">
+      <label>Код товара<input value={storeCode} onChange={e=>setStoreCode(e.target.value)} placeholder="CLUE_PACK"/></label>
+      <label>Название<input value={storeTitle} onChange={e=>setStoreTitle(e.target.value)} placeholder="Пакет подсказок"/></label>
+      <label>Описание<input value={storeDescription} onChange={e=>setStoreDescription(e.target.value)} placeholder="Что получает команда"/></label>
+      <label>Ресурс цены<select value={storePriceCode} onChange={e=>setStorePriceCode(e.target.value)}><option value="">Выберите ресурс</option>{settlementData?.resources.concat(settlementData.specialResources).map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
+      <label>Цена<input type="number" min="1" step="1" value={storePriceAmount} onChange={e=>setStorePriceAmount(e.target.value)}/></label>
+      <label>Ресурс награды<select value={storeRewardCode} onChange={e=>setStoreRewardCode(e.target.value)}><option value="">Выберите ресурс</option>{settlementData?.resources.concat(settlementData.specialResources).map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
+      <label>Количество награды<input type="number" min="1" step="1" value={storeRewardAmount} onChange={e=>setStoreRewardAmount(e.target.value)}/></label>
+      <label>Общий запас (пусто — без лимита)<input type="number" min="1" step="1" value={storeStockLimit} onChange={e=>setStoreStockLimit(e.target.value)}/></label>
+      <label>Лимит на команду (пусто — без лимита)<input type="number" min="1" step="1" value={storeTeamLimit} onChange={e=>setStoreTeamLimit(e.target.value)}/></label>
+    </div>
+    <button className="primary" disabled={data.config?.status!=="setup"||!storeCode.trim()||storeTitle.trim().length<2||!storePriceCode||!storeRewardCode||storePriceCode===storeRewardCode||!Number.isSafeInteger(Number(storePriceAmount))||Number(storePriceAmount)<=0||!Number.isSafeInteger(Number(storeRewardAmount))||Number(storeRewardAmount)<=0|| (storeStockLimit!==""&&(!Number.isSafeInteger(Number(storeStockLimit))||Number(storeStockLimit)<=0)) || (storeTeamLimit!==""&&(!Number.isSafeInteger(Number(storeTeamLimit))||Number(storeTeamLimit)<=0))} onClick={()=>run(async()=>{
+      await createStoreItem({adminSecret:secret,code:storeCode,title:storeTitle,description:storeDescription,priceResourceCode:storePriceCode,priceAmount:Number(storePriceAmount),rewardResourceCode:storeRewardCode,rewardAmount:Number(storeRewardAmount),stockLimit:storeStockLimit===""?undefined:Number(storeStockLimit),perTeamLimit:storeTeamLimit===""?undefined:Number(storeTeamLimit)});
+      setStoreCode("");setStoreTitle("");setStoreDescription("");setStorePriceCode("");setStoreRewardCode("");setStoreStockLimit("");setStoreTeamLimit("");
+    },"Товар добавлен в каталог")}>Добавить товар</button>
+    <h4>Текущий каталог</h4>
+    {!storeCatalog?<p>Загрузка каталога…</p>:storeCatalog.length?storeCatalog.map((item:any)=><div className="rank" key={item._id}>
+      <span><b>{item.title}</b> ({item.code})<br/><small>{item.priceAmount} {item.priceResourceName} → {item.rewardAmount} {item.rewardResourceName} · Продано: {item.stockSold}{item.stockLimit===undefined?"":"/"+item.stockLimit} · {item.active?"В продаже":"Снято"}</small></span>
+      <button disabled={data.config?.status!=="setup"} onClick={()=>run(()=>setStoreItemActive({adminSecret:secret,itemId:item._id,active:!item.active}),item.active?"Товар снят с продажи":"Товар возвращён в продажу")}>{item.active?"Снять":"Включить"}</button>
+    </div>):<p>Товаров пока нет.</p>}
 
     <h3>Итоговый расчёт</h3>
     {!settlementData ? <p>Загрузка параметров расчёта…</p> : <>
