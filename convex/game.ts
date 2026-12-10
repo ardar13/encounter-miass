@@ -61,31 +61,32 @@ export const createTeam = mutation({
 });
 
 export const listMapObjects = query({
-  args: { teamToken: v.optional(v.string()) },
+  args: { teamToken: v.string() },
   handler: async (ctx, args) => {
-    let currentTeamId: any = null;
-    if (args.teamToken && args.teamToken.length >= 24) {
-      const sessionToken = await digest(args.teamToken);
-      const currentTeam = await ctx.db.query("teams")
-        .withIndex("by_session_token", (q) => q.eq("sessionToken", sessionToken))
-        .unique();
-      if (currentTeam?.active) currentTeamId = currentTeam._id;
-    }
+    const team = await requireTeam(ctx, args.teamToken);
+    const game = await ctx.db.query("gameConfig").first();
+    // Do not expose the field map before the game is live or after it ends.
+    if (!game || game.status !== "live" || Date.now() < game.startsAt || Date.now() > game.endsAt) return [];
     const objects = await ctx.db.query("mapObjects").collect();
     return objects.map(({ _id, code, kind, x, y, status, unique, points, claimedBy }) => ({
       _id, code, kind, x, y, status, unique, points,
-      claimedByYou: Boolean(currentTeamId && claimedBy && claimedBy === currentTeamId),
+      claimedByYou: Boolean(claimedBy && claimedBy === team._id),
     }));
   },
 });
 
 // Legacy capture points are statistics only; this is deliberately not the final economy ranking.
 export const captureStats = query({
-  args: {},
-  handler: async (ctx) => (await ctx.db.query("teams").collect())
-    .filter((team) => team.active)
-    .sort((a, b) => b.score - a.score)
-    .map(({ _id, name, score }) => ({ _id, name, capturePoints: score })),
+  args: { teamToken: v.string() },
+  handler: async (ctx, args) => {
+    await requireTeam(ctx, args.teamToken);
+    const game = await ctx.db.query("gameConfig").first();
+    if (!game || game.status !== "live" || Date.now() < game.startsAt || Date.now() > game.endsAt) return [];
+    return (await ctx.db.query("teams").collect())
+      .filter((team) => team.active)
+      .sort((a, b) => b.score - a.score)
+      .map(({ _id, name, score }) => ({ _id, name, capturePoints: score }));
+  },
 });
 
 export const myInventory = query({
