@@ -61,6 +61,17 @@ describe("economy trade offers", () => {
       teamToken: senderToken, recipientTeamId: recipientId, resourceCode: "CAPITAL",
       amount: 5, idempotencyKey: "transfer-no-game-config-01",
     })).rejects.toThrow("Игровая конфигурация не настроена однозначно");
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      for (let i = 0; i < 2; i++) await ctx.db.insert("gameConfig", {
+        title: `Дублирующая конфигурация ${i}`, status: "live",
+        startsAt: now - 60_000, endsAt: now + 60_000, inventoryLimit: 12,
+      });
+    });
+    await expect(t.mutation(api.economy.transferResource, {
+      teamToken: senderToken, recipientTeamId: recipientId, resourceCode: "CAPITAL",
+      amount: 5, idempotencyKey: "transfer-duplicate-game-config-01",
+    })).rejects.toThrow("Игровая конфигурация не настроена однозначно");
   });
 
   it("blocks new operations before start and after the configured end time", async () => {
