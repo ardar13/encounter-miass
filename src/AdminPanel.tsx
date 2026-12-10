@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "convex/react";
 const api = anyApi;
 export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void }) {
   const [secret,setSecret] = useState("");
+  const [token,setToken] = useState("");
   const [enabled,setEnabled] = useState(false);
   const [code,setCode] = useState("");
   const [title,setTitle] = useState("");
@@ -46,14 +47,15 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [storeStockLimit,setStoreStockLimit] = useState("");
   const [storeTeamLimit,setStoreTeamLimit] = useState("");
 
-  const verify = useMutation(api.admin.verify);
-  const data = useQuery(api.admin.overview, enabled && secret ? {adminSecret:secret} : "skip") as any;
+  const login = useMutation(api.admin.login);
+  const logout = useMutation(api.admin.logout);
+  const data = useQuery(api.admin.overview, enabled && token ? {adminToken:token} : "skip") as any;
   const create = useMutation(api.admin.createObject);
   const update = useMutation(api.admin.updateObject);
   const addLoot = useMutation(api.admin.addLoot);
   const setStatus = useMutation(api.admin.setGameStatus);
   const setTeam = useMutation(api.admin.setTeamActive);
-  const settlementData = useQuery(api.admin.settlementOverview, enabled && secret ? {adminSecret:secret} : "skip") as any;
+  const settlementData = useQuery(api.admin.settlementOverview, enabled && token ? {adminToken:token} : "skip") as any;
   const createSettlementRule = useMutation(api.admin.createSettlementRule);
   const lockSettlementRule = useMutation(api.admin.lockSettlementRule);
   const runSettlement = useMutation(api.admin.runSettlement);
@@ -61,15 +63,15 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const closeBankRate = useMutation(api.admin.closeBankRate);
   const createResource = useMutation(api.admin.createResource);
   const setInitialBalance = useMutation(api.admin.setInitialBalance);
-  const storeCatalog = useQuery(api.admin.storeCatalogOverview, enabled && secret ? {adminSecret:secret} : "skip") as any[] | undefined;
+  const storeCatalog = useQuery(api.admin.storeCatalogOverview, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
   const createStoreItem = useMutation(api.admin.createStoreItem);
   const setStoreItemActive = useMutation(api.admin.setStoreItemActive);
-  const auctionOverview = useQuery(api.admin.auctionOverview, enabled && secret ? {adminSecret:secret} : "skip") as any[] | undefined;
+  const auctionOverview = useQuery(api.admin.auctionOverview, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
   const adminCancelAuction = useMutation(api.economy.adminCancelAuction);
 
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
-  if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={async()=>{try{await verify({adminSecret:secret});setEnabled(true);}catch(e){onNotice(e instanceof Error?e.message:"Ошибка проверки ключа");}}}>Открыть панель</button></section>;
-  if (!data) return <section className="panel content"><h2>Загрузка панели…</h2><button onClick={()=>{setEnabled(false);setSecret("");}}>Закрыть</button></section>;
+  if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={async()=>{try{const result = await login({adminSecret:secret});setToken(result.token);setSecret("");setEnabled(true);}catch(e){onNotice(e instanceof Error?e.message:"Ошибка проверки ключа");}}}>Открыть панель</button></section>;
+  if (!data) return <section className="panel content"><h2>Загрузка панели…</h2><button onClick={()=>{void logout({adminToken:token});setEnabled(false);setToken("");setSecret("");}}>Закрыть</button></section>;
   return <section className="panel content">
     <div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Управление операцией</h2>
     <div className="rank"><span>Объекты: <b>{data.objects.length}</b></span><span>Команды: <b>{data.teams.length}</b></span><span>Статус: <b>{data.config?.status || "setup"}</b></span></div>
@@ -84,15 +86,15 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       <label>Полевой код (наносится на точку)<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)} placeholder="Например, MOSKVA27"/></label>
       <label><input type="checkbox" checked={unique} onChange={e=>setUnique(e.target.checked)}/> Уникальный объект</label>
     </div>
-    <button className="primary" onClick={()=>run(async()=>{if(fieldCode.trim().length<4)throw new Error("Укажите полевой код длиной не менее 4 символов");await create({adminSecret:secret,code,title,kind,x:Number(x),y:Number(y),points:Number(points),unique,fieldCode,status:"available"});setCode("");setTitle("");setFieldCode("");},"Объект добавлен")}>Добавить объект</button>
+    <button className="primary" onClick={()=>run(async()=>{if(fieldCode.trim().length<4)throw new Error("Укажите полевой код длиной не менее 4 символов");await create({adminToken:token,code,title,kind,x:Number(x),y:Number(y),points:Number(points),unique,fieldCode,status:"available"});setCode("");setTitle("");setFieldCode("");},"Объект добавлен")}>Добавить объект</button>
     <h3>Объекты</h3>
-    {data.objects.map((o:any)=><div className="rank" key={o._id}><span><b>{o.code}</b> — {o.title}<br/><small>{o.x}%, {o.y}% · {o.points} стат. очков · {o.loot.length} предметов · {o.status}</small></span><button onClick={()=>run(()=>update({adminSecret:secret,objectId:o._id,status:o.status==="locked"?"available":o.status==="available"?"locked":"available"}),"Статус объекта изменён")}>{o.status==="locked"?"Открыть":o.status==="taken"?"Сбросить":"Закрыть"}</button><button onClick={()=>setObjectId(o._id)}>Добавить предмет</button></div>)}
-    {objectId && <div className="panel"><h3>Предмет к объекту</h3><label>Название<input value={lootTitle} onChange={e=>setLootTitle(e.target.value)}/></label><label>Описание<input value={lootDescription} onChange={e=>setLootDescription(e.target.value)}/></label><label>Содержимое документа (если есть)<textarea value={documentContent} onChange={e=>setDocumentContent(e.target.value)} rows={5} placeholder="Полный текст секретного документа"/></label><label>Код ключа для открытия (необязательно)<input value={requiredBonusKeyCode} onChange={e=>setRequiredBonusKeyCode(e.target.value)} placeholder="KEY-01 … KEY-07"/></label><div className="questions"><label>Категория<select value={lootCategory} onChange={e=>setLootCategory(e.target.value as any)}><option value="document">Документ</option><option value="finance">Финансы</option><option value="identity">Личность</option><option value="key">Ключ</option><option value="evidence">Доказательство</option><option value="false_lead">Ложный след</option></select></label><label>Вес<input type="number" value={lootWeight} onChange={e=>setLootWeight(e.target.value)}/></label></div><button className="primary" onClick={()=>run(async()=>{await addLoot({adminSecret:secret,objectId,title:lootTitle,description:lootDescription,category:lootCategory,weight:Number(lootWeight),documentContent:documentContent||undefined,requiredBonusKeyCode:requiredBonusKeyCode||undefined});setLootTitle("");setLootDescription("");setDocumentContent("");setRequiredBonusKeyCode("");setObjectId("");},"Предмет добавлен")}>Сохранить предмет</button></div>}
-    <h3>Команды</h3>{data.teams.map((t:any)=><div className="rank" key={t._id}><span>{t.name} · {t.score} стат. очков</span><button onClick={()=>run(()=>setTeam({adminSecret:secret,teamId:t._id,active:!t.active}),"Статус команды изменён")}>{t.active?"Отключить":"Включить"}</button></div>)}
+    {data.objects.map((o:any)=><div className="rank" key={o._id}><span><b>{o.code}</b> — {o.title}<br/><small>{o.x}%, {o.y}% · {o.points} стат. очков · {o.loot.length} предметов · {o.status}</small></span><button onClick={()=>run(()=>update({adminToken:token,objectId:o._id,status:o.status==="locked"?"available":o.status==="available"?"locked":"available"}),"Статус объекта изменён")}>{o.status==="locked"?"Открыть":o.status==="taken"?"Сбросить":"Закрыть"}</button><button onClick={()=>setObjectId(o._id)}>Добавить предмет</button></div>)}
+    {objectId && <div className="panel"><h3>Предмет к объекту</h3><label>Название<input value={lootTitle} onChange={e=>setLootTitle(e.target.value)}/></label><label>Описание<input value={lootDescription} onChange={e=>setLootDescription(e.target.value)}/></label><label>Содержимое документа (если есть)<textarea value={documentContent} onChange={e=>setDocumentContent(e.target.value)} rows={5} placeholder="Полный текст секретного документа"/></label><label>Код ключа для открытия (необязательно)<input value={requiredBonusKeyCode} onChange={e=>setRequiredBonusKeyCode(e.target.value)} placeholder="KEY-01 … KEY-07"/></label><div className="questions"><label>Категория<select value={lootCategory} onChange={e=>setLootCategory(e.target.value as any)}><option value="document">Документ</option><option value="finance">Финансы</option><option value="identity">Личность</option><option value="key">Ключ</option><option value="evidence">Доказательство</option><option value="false_lead">Ложный след</option></select></label><label>Вес<input type="number" value={lootWeight} onChange={e=>setLootWeight(e.target.value)}/></label></div><button className="primary" onClick={()=>run(async()=>{await addLoot({adminToken:token,objectId,title:lootTitle,description:lootDescription,category:lootCategory,weight:Number(lootWeight),documentContent:documentContent||undefined,requiredBonusKeyCode:requiredBonusKeyCode||undefined});setLootTitle("");setLootDescription("");setDocumentContent("");setRequiredBonusKeyCode("");setObjectId("");},"Предмет добавлен")}>Сохранить предмет</button></div>}
+    <h3>Команды</h3>{data.teams.map((t:any)=><div className="rank" key={t._id}><span>{t.name} · {t.score} стат. очков</span><button onClick={()=>run(()=>setTeam({adminToken:token,teamId:t._id,active:!t.active}),"Статус команды изменён")}>{t.active?"Отключить":"Включить"}</button></div>)}
     <h3>Состояние игры</h3>
-    <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
-    <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
-    <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
+    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
+    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
+    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
 
 
     <h3>Активные аукционы</h3>
@@ -105,7 +107,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       </small></span>
       <button className="danger" onClick={()=>run(async()=>{
         if(!window.confirm("Отменить аукцион? Лот и действующая ставка будут возвращены владельцам.")) return;
-        const result=await adminCancelAuction({adminSecret:secret,auctionId:auction.id});
+        const result=await adminCancelAuction({adminToken:token,auctionId:auction.id});
         onNotice(result.duplicate?"Аукцион уже закрыт.":"Аукцион отменён. Возвращённых действующих ставок: "+(result.refundedBids??0)+".");
       },"Аукцион отменён")}>Отменить торги</button>
     </div>)}
@@ -121,14 +123,14 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
         <label><input type="checkbox" checked={resourceBankable} onChange={e=>setResourceBankable(e.target.checked)}/> Доступен для банка</label>
         <label><input type="checkbox" checked={resourceConvertible} onChange={e=>setResourceConvertible(e.target.checked)}/> Разрешена конвертация</label>
       </div>
-      <button className="primary" disabled={!resourceCode.trim()||resourceName.trim().length<2||!resourceUnit.trim()||(resourceRole==="primary"&&!resourceBankable)} onClick={()=>run(async()=>{await createResource({adminSecret:secret,code:resourceCode,name:resourceName,unit:resourceUnit,role:resourceRole,transferable:resourceTransferable,bankable:resourceBankable,convertible:resourceConvertible});setResourceCode("");setResourceName("");}, "Ресурс создан")}>Создать ресурс</button>
+      <button className="primary" disabled={!resourceCode.trim()||resourceName.trim().length<2||!resourceUnit.trim()||(resourceRole==="primary"&&!resourceBankable)} onClick={()=>run(async()=>{await createResource({adminToken:token,code:resourceCode,name:resourceName,unit:resourceUnit,role:resourceRole,transferable:resourceTransferable,bankable:resourceBankable,convertible:resourceConvertible});setResourceCode("");setResourceName("");}, "Ресурс создан")}>Создать ресурс</button>
       <h4>Стартовый баланс (только до запуска)</h4>
       <div className="questions">
         <label>Команда<select value={initialTeamId} onChange={e=>setInitialTeamId(e.target.value)}><option value="">Выбери команду</option>{settlementData.teams.filter((t:any)=>t.active).map((t:any)=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
         <label>Ресурс<select value={initialResourceCode} onChange={e=>setInitialResourceCode(e.target.value)}><option value="">Выбери ресурс</option>{[...settlementData.resources,...settlementData.specialResources].map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
         <label>Количество<input type="number" min="0" step="1" value={initialAmount} onChange={e=>setInitialAmount(e.target.value)}/></label>
       </div>
-      <button className="primary" disabled={settlementData.game?.status!=="setup"||!initialTeamId||!initialResourceCode||!Number.isSafeInteger(Number(initialAmount))||Number(initialAmount)<0} onClick={()=>run(()=>setInitialBalance({adminSecret:secret,teamId:initialTeamId as any,resourceCode:initialResourceCode,amount:Number(initialAmount),idempotencyKey:crypto.randomUUID()}),"Стартовый баланс установлен")}>Установить стартовый баланс</button>
+      <button className="primary" disabled={settlementData.game?.status!=="setup"||!initialTeamId||!initialResourceCode||!Number.isSafeInteger(Number(initialAmount))||Number(initialAmount)<0} onClick={()=>run(()=>setInitialBalance({adminToken:token,teamId:initialTeamId as any,resourceCode:initialResourceCode,amount:Number(initialAmount),idempotencyKey:crypto.randomUUID()}),"Стартовый баланс установлен")}>Установить стартовый баланс</button>
     </>}
 
     <h3>Банк и курс обмена</h3>
@@ -141,10 +143,10 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
         <label>Числитель курса<input type="number" min="1" step="1" value={bankNumerator} onChange={e=>setBankNumerator(e.target.value)}/></label>
         <label>Знаменатель курса<input type="number" min="1" step="1" value={bankDenominator} onChange={e=>setBankDenominator(e.target.value)}/></label>
       </div>
-      <button className="primary" disabled={!primaryResourceCode||!bankToResource||!Number.isSafeInteger(Number(bankVersion))||Number(bankVersion)<1||!Number.isSafeInteger(Number(bankNumerator))||Number(bankNumerator)<1||!Number.isSafeInteger(Number(bankDenominator))||Number(bankDenominator)<1} onClick={()=>run(()=>createBankRate({adminSecret:secret,version:Number(bankVersion),fromResource:primaryResourceCode,toResource:bankToResource,rateNumerator:Number(bankNumerator),rateDenominator:Number(bankDenominator),effectiveFrom:Date.now()+60000}),"Курс банка создан и начнёт действовать через минуту")}>Создать курс (старт через 1 минуту)</button>
+      <button className="primary" disabled={!primaryResourceCode||!bankToResource||!Number.isSafeInteger(Number(bankVersion))||Number(bankVersion)<1||!Number.isSafeInteger(Number(bankNumerator))||Number(bankNumerator)<1||!Number.isSafeInteger(Number(bankDenominator))||Number(bankDenominator)<1} onClick={()=>run(()=>createBankRate({adminToken:token,version:Number(bankVersion),fromResource:primaryResourceCode,toResource:bankToResource,rateNumerator:Number(bankNumerator),rateDenominator:Number(bankDenominator),effectiveFrom:Date.now()+60000}),"Курс банка создан и начнёт действовать через минуту")}>Создать курс (старт через 1 минуту)</button>
       {settlementData.bankRates.map((rate:any)=><div className="rank" key={rate._id}>
         <span><b>Курс v{rate.version}</b> · {rate.fromResource} → {rate.toResource}<br/><small>{rate.rateNumerator}/{rate.rateDenominator} · комиссия {rate.feeBasisPoints/100}% · {rate.effectiveTo!==undefined?"назначено закрытие":"активен"}</small></span>
-        {rate.active&&rate.effectiveTo===undefined&&<button onClick={()=>run(()=>closeBankRate({adminSecret:secret,version:rate.version,effectiveTo:Date.now()+60000}),"Курс будет закрыт через минуту")}>Закрыть через минуту</button>}
+        {rate.active&&rate.effectiveTo===undefined&&<button onClick={()=>run(()=>closeBankRate({adminToken:token,version:rate.version,effectiveTo:Date.now()+60000}),"Курс будет закрыт через минуту")}>Закрыть через минуту</button>}
       </div>)}
     </>}
 
@@ -163,13 +165,13 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       <label>Лимит на команду (пусто — без лимита)<input type="number" min="1" step="1" value={storeTeamLimit} onChange={e=>setStoreTeamLimit(e.target.value)}/></label>
     </div>
     <button className="primary" disabled={data.config?.status!=="setup"||!storeCode.trim()||storeTitle.trim().length<2||!storePriceCode||!storeRewardCode||storePriceCode===storeRewardCode||!Number.isSafeInteger(Number(storePriceAmount))||Number(storePriceAmount)<=0||!Number.isSafeInteger(Number(storeRewardAmount))||Number(storeRewardAmount)<=0|| (storeStockLimit!==""&&(!Number.isSafeInteger(Number(storeStockLimit))||Number(storeStockLimit)<=0)) || (storeTeamLimit!==""&&(!Number.isSafeInteger(Number(storeTeamLimit))||Number(storeTeamLimit)<=0))} onClick={()=>run(async()=>{
-      await createStoreItem({adminSecret:secret,code:storeCode,title:storeTitle,description:storeDescription,priceResourceCode:storePriceCode,priceAmount:Number(storePriceAmount),rewardResourceCode:storeRewardCode,rewardAmount:Number(storeRewardAmount),stockLimit:storeStockLimit===""?undefined:Number(storeStockLimit),perTeamLimit:storeTeamLimit===""?undefined:Number(storeTeamLimit)});
+      await createStoreItem({adminToken:token,code:storeCode,title:storeTitle,description:storeDescription,priceResourceCode:storePriceCode,priceAmount:Number(storePriceAmount),rewardResourceCode:storeRewardCode,rewardAmount:Number(storeRewardAmount),stockLimit:storeStockLimit===""?undefined:Number(storeStockLimit),perTeamLimit:storeTeamLimit===""?undefined:Number(storeTeamLimit)});
       setStoreCode("");setStoreTitle("");setStoreDescription("");setStorePriceCode("");setStoreRewardCode("");setStoreStockLimit("");setStoreTeamLimit("");
     },"Товар добавлен в каталог")}>Добавить товар</button>
     <h4>Текущий каталог</h4>
     {!storeCatalog?<p>Загрузка каталога…</p>:storeCatalog.length?storeCatalog.map((item:any)=><div className="rank" key={item._id}>
       <span><b>{item.title}</b> ({item.code})<br/><small>{item.priceAmount} {item.priceResourceName} → {item.rewardAmount} {item.rewardResourceName} · Продано: {item.stockSold}{item.stockLimit===undefined?"":"/"+item.stockLimit} · {item.active?"В продаже":"Снято"}</small></span>
-      <button disabled={data.config?.status!=="setup"} onClick={()=>run(()=>setStoreItemActive({adminSecret:secret,itemId:item._id,active:!item.active}),item.active?"Товар снят с продажи":"Товар возвращён в продажу")}>{item.active?"Снять":"Включить"}</button>
+      <button disabled={data.config?.status!=="setup"} onClick={()=>run(()=>setStoreItemActive({adminToken:token,itemId:item._id,active:!item.active}),item.active?"Товар снят с продажи":"Товар возвращён в продажу")}>{item.active?"Снять":"Включить"}</button>
     </div>):<p>Товаров пока нет.</p>}
 
     <h3>Итоговый расчёт</h3>
@@ -180,11 +182,11 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
         <label>Версия правил<input type="number" min="1" step="1" value={settlementVersion} onChange={e=>setSettlementVersion(e.target.value)}/></label>
         <label>Основной ресурс<select value={primaryResourceCode} onChange={e=>setPrimaryResourceCode(e.target.value)}><option value="">Выбери ресурс</option>{settlementData.resources.map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
       </div>
-      <button className="primary" disabled={settlementData.game?.status!=="setup" || !primaryResourceCode || !Number.isSafeInteger(Number(settlementVersion)) || Number(settlementVersion)<1} onClick={()=>run(async()=>{await createSettlementRule({adminSecret:secret,version:Number(settlementVersion),primaryResourceCode});}, "Черновик правил расчёта создан")}>Создать черновик правил</button>
+      <button className="primary" disabled={settlementData.game?.status!=="setup" || !primaryResourceCode || !Number.isSafeInteger(Number(settlementVersion)) || Number(settlementVersion)<1} onClick={()=>run(async()=>{await createSettlementRule({adminToken:token,version:Number(settlementVersion),primaryResourceCode});}, "Черновик правил расчёта создан")}>Создать черновик правил</button>
       {settlementData.rules.map((rule:any)=><div className="rank" key={rule._id}>
         <span><b>Правила v{rule.version}</b> · {rule.primaryResourceCode || "ресурс не указан"} · 1:1 · {rule.status}</span>
-        {rule.status==="draft" && <button disabled={settlementData.game?.status!=="setup"} onClick={()=>run(()=>lockSettlementRule({adminSecret:secret,version:rule.version}),"Правила заблокированы")}>Заблокировать</button>}
-        {rule.status==="locked" && <button disabled={settlementData.game?.status!=="finished" || settlementData.results.some((r:any)=>r.rulesVersion===rule.version)} onClick={()=>run(()=>runSettlement({adminSecret:secret,rulesVersion:rule.version}),"Итоговый расчёт выполнен")}>Рассчитать итоги</button>}
+        {rule.status==="draft" && <button disabled={settlementData.game?.status!=="setup"} onClick={()=>run(()=>lockSettlementRule({adminToken:token,version:rule.version}),"Правила заблокированы")}>Заблокировать</button>}
+        {rule.status==="locked" && <button disabled={settlementData.game?.status!=="finished" || settlementData.results.some((r:any)=>r.rulesVersion===rule.version)} onClick={()=>run(()=>runSettlement({adminToken:token,rulesVersion:rule.version}),"Итоговый расчёт выполнен")}>Рассчитать итоги</button>}
       </div>)}
       {settlementData.results.length>0 && <>
         <h4>Зафиксированные результаты</h4>
