@@ -95,6 +95,8 @@ export const transferResource = mutation({
     if (!senderBalance || senderBalance.amount < args.amount) throw new Error("Недостаточно ресурса для перевода");
     const recipientBalance = await ctx.db.query("teamBalances")
       .withIndex("by_team_resource", (q) => q.eq("teamId", recipient._id).eq("resourceCode", resourceCode)).unique();
+    const nextRecipientAmount = (recipientBalance?.amount ?? 0) + args.amount;
+    if (!Number.isSafeInteger(nextRecipientAmount)) throw new Error("Превышен допустимый диапазон баланса получателя");
     const now = Date.now();
     await ctx.db.patch(senderBalance._id, { amount: senderBalance.amount - args.amount, updatedAt: now });
     if (recipientBalance) {
@@ -174,9 +176,11 @@ export const grantResource = internalMutation({
     if (!resource || !resource.active) throw new Error("Активный ресурс не найден");
     const balance = await ctx.db.query("teamBalances")
       .withIndex("by_team_resource", (q) => q.eq("teamId", team._id).eq("resourceCode", resourceCode)).unique();
+    const nextAmount = (balance?.amount ?? 0) + args.amount;
+    if (!Number.isSafeInteger(nextAmount)) throw new Error("Превышен допустимый диапазон баланса");
     const now = Date.now();
-    if (balance) await ctx.db.patch(balance._id, { amount: balance.amount + args.amount, updatedAt: now });
-    else await ctx.db.insert("teamBalances", { teamId: team._id, resourceCode, amount: args.amount, updatedAt: now });
+    if (balance) await ctx.db.patch(balance._id, { amount: nextAmount, updatedAt: now });
+    else await ctx.db.insert("teamBalances", { teamId: team._id, resourceCode, amount: nextAmount, updatedAt: now });
     await ctx.db.insert("economyLedger", {
       kind: "reward", resourceCode, amount: args.amount, toTeamId: team._id,
       actor: "admin", reason, idempotencyKey: key, createdAt: now,
@@ -185,7 +189,7 @@ export const grantResource = internalMutation({
       teamId: team._id, action: "economy_reward",
       detail: `Начислено ${args.amount} ${resourceCode}: ${reason}`, createdAt: now,
     });
-    return { ok: true, duplicate: false, balance: (balance?.amount ?? 0) + args.amount };
+    return { ok: true, duplicate: false, balance: nextAmount };
   },
 });
 
