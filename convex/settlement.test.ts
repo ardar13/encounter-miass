@@ -55,10 +55,10 @@ async function setup(status: "setup" | "live" | "finished" = "setup") {
 
 async function prepareRule(t: any, adminToken = ADMIN_TOKEN) {
   await t.mutation(api.admin.createSettlementRule, {
-    adminToken, version: 1, primaryResourceCode: "CAPITAL",
+    adminToken: ADMIN_TOKEN, version: 1, primaryResourceCode: "CAPITAL",
   });
   await t.mutation(api.admin.lockSettlementRule, {
-    adminToken, version: 1,
+    adminToken: ADMIN_TOKEN, version: 1,
   });
 }
 
@@ -111,17 +111,17 @@ describe("admin bank rate management", () => {
     const { t } = await setup();
     const effectiveFrom = Date.now() + 60_000;
     const created = await t.mutation(api.admin.createBankRate, {
-      adminToken, version: 1, fromResource: "CAPITAL", toResource: "INFLUENCE",
+      adminToken: ADMIN_TOKEN, version: 1, fromResource: "CAPITAL", toResource: "INFLUENCE",
       rateNumerator: 3, rateDenominator: 2, effectiveFrom,
     });
     expect(created.ok).toBe(true);
     await expect(t.mutation(api.admin.createBankRate, {
-      adminToken, version: 2, fromResource: "CAPITAL", toResource: "INFLUENCE",
+      adminToken: ADMIN_TOKEN, version: 2, fromResource: "CAPITAL", toResource: "INFLUENCE",
       rateNumerator: 2, rateDenominator: 1, effectiveFrom,
     })).rejects.toThrow("уже есть активный курс");
     const closeAt = Date.now() + 120_000;
     await t.mutation(api.admin.closeBankRate, {
-      adminToken, version: 1, effectiveTo: closeAt,
+      adminToken: ADMIN_TOKEN, version: 1, effectiveTo: closeAt,
     });
     const rate = await t.run(async (ctx) => ctx.db.query("bankRates")
       .withIndex("by_version", (q) => q.eq("version", 1)).unique());
@@ -137,7 +137,7 @@ describe("admin bank rate management", () => {
       });
     });
     await expect(t.mutation(api.admin.createBankRate, {
-      adminToken, version: 1, fromResource: "CAPITAL", toResource: "INFLUENCE",
+      adminToken: ADMIN_TOKEN, version: 1, fromResource: "CAPITAL", toResource: "INFLUENCE",
       rateNumerator: 1, rateDenominator: 1, effectiveFrom: Date.now() + 60_000,
     })).rejects.toThrow("ровно один активный основной ресурс");
   });
@@ -202,10 +202,10 @@ describe("final settlement", () => {
   it("requires an explicit primary resource and a locked rule", async () => {
     const { t } = await setup();
     await expect(t.mutation(api.admin.createSettlementRule, {
-      adminToken, version: 1, primaryResourceCode: "INFLUENCE",
+      adminToken: ADMIN_TOKEN, version: 1, primaryResourceCode: "INFLUENCE",
     })).rejects.toThrow("активный основной ресурс");
     await t.mutation(api.admin.createSettlementRule, {
-      adminToken, version: 1, primaryResourceCode: "CAPITAL",
+      adminToken: ADMIN_TOKEN, version: 1, primaryResourceCode: "CAPITAL",
     });
     await setGameStatus(t, "finished");
     await expect(t.mutation(api.admin.runSettlement, {
