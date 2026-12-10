@@ -155,7 +155,7 @@ export const shareMyLocation = mutation({
       throw new Error("Координаты устарели. Запросите геопозицию повторно.");
     }
     const config = await ctx.db.query("gameConfig").first();
-    if (!config || config.status !== "live" || now < config.startsAt || now > config.endsAt) {
+    if (!config || config.status !== "live" || now < config.startsAt || now >= config.endsAt) {
       throw new Error("Передача геопозиции доступна только во время активной игры");
     }
     const consentAt = now;
