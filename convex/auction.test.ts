@@ -37,11 +37,11 @@ async function amount(t:any,teamId:any,code="CAPITAL") {
   });
 }
 
-async function create(t:any,sellerToken:string) {
+async function create(t:any,sellerToken:string,endsAt=Date.now()+60_000) {
   return t.mutation(api.economy.createAuction,{
     teamToken:sellerToken,lotResourceCode:"CAPITAL",lotAmount:20,
     bidResourceCode:"CAPITAL",startingBid:10,minIncrement:5,
-    endsAt:Date.now()+60_000,idempotencyKey:"auction-create-idempotent-001",
+    endsAt,idempotencyKey:"auction-create-idempotent-001",
   });
 }
 
@@ -126,8 +126,9 @@ describe("resource auctions",()=>{
 
   it("does not create duplicate listings for an identical retry",async()=>{
     const {t,sellerToken,sellerId}=await setup();
-    const first=await create(t,sellerToken);
-    const retry=await create(t,sellerToken);
+    const fixedEnd=Date.now()+60_000;
+    const first=await create(t,sellerToken,fixedEnd);
+    const retry=await create(t,sellerToken,fixedEnd);
     expect(retry.duplicate).toBe(true);
     expect(retry.auctionId).toBe(first.auctionId);
     expect(await amount(t,sellerId)).toBe(80);
