@@ -350,7 +350,7 @@ export const runSettlement = mutation({
 
     const [openAuctions, pendingTrades] = await Promise.all([
       ctx.db.query("auctions").withIndex("by_status_end", (q) => q.eq("status", "open")).collect(),
-      ctx.db.query("tradeOffers").withIndex("by_recipient_status", (q) => q.eq("status", "pending")).collect(),
+      ctx.db.query("tradeOffers").withIndex("by_status", (q) => q.eq("status", "pending")).collect(),
     ]);
     if (openAuctions.length > 0 || pendingTrades.length > 0) {
       throw new Error("Итоговый расчёт невозможен: сначала закройте все открытые аукционы и завершите или отмените торговые предложения");
