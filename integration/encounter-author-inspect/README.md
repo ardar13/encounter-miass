@@ -33,4 +33,4 @@ Never commit the JSON snapshot, credentials, cookies, tokens, HAR files or raw s
 - Game ID: `1064`
 - Game title supplied by the organizer: `Ардарство`
 
-This is the source-game inspection target only. No clone is created by this workflow. The snapshot must be reviewed for completeness and media gaps before implementing any write/clone automation. Clone only into a separately identified test game, never overwrite game 1064.
+This is the TEST game on `tech.en.cx`, game ID `1064`. The original production game remains on the Miass domain and is outside the scope of this workflow. The workflow is read-only: it verifies that game 1064 appears in the organiser game list, then reads its levels and scenario data. It does not create, edit, delete, clone, deliver or launch a game. Never point this workflow at the Miass production game.
