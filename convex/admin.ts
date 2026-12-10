@@ -194,6 +194,10 @@ export const setGameStatus = mutation({
            value.inventoryLimit !== current.inventoryLimit)) {
         throw new Error("Игровая сессия с зафиксированными итогами неизменяема");
       }
+      if (current.status === "live" && args.status === "finished") {
+        const sharedLocations = await ctx.db.query("playerLocations").collect();
+        for (const location of sharedLocations) await ctx.db.delete(location._id);
+      }
       await ctx.db.patch(current._id, value);
     } else {
       if (args.status !== "setup") throw new Error("Новая игровая сессия должна начинаться со статуса setup");
@@ -693,7 +697,9 @@ export const liveDispatch = query({
     if (!config || config.status !== "live" || now < config.startsAt || now > config.endsAt) {
       return { active: false, gameTitle: config?.title ?? null, players: [] };
     }
-    const locations = await ctx.db.query("playerLocations").collect();
+    // A manually shared point is considered current for ten minutes only.
+    const locations = (await ctx.db.query("playerLocations").collect())
+      .filter((location) => location.receivedAt >= now - 10 * 60_000);
     const players = await Promise.all(locations.map(async (location) => {
       const [player, team] = await Promise.all([
         ctx.db.get(location.playerId),
