@@ -5,12 +5,19 @@ import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
 const ADMIN_SECRET = "settlement-test-admin-secret";
+const ADMIN_TOKEN = "settlement-admin-session-token-00000000000000000000000000000000";
+
+async function hash(value: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 async function setup(status: "setup" | "live" | "finished" = "setup") {
   process.env.ADMIN_SECRET = ADMIN_SECRET;
   const t = convexTest(schema, modules);
   const now = Date.now();
   const ids = await t.run(async (ctx) => {
+    await ctx.db.insert("adminSessions", { tokenHash: await hash(ADMIN_TOKEN), createdAt: now, expiresAt: now + 60 * 60_000, lastUsedAt: now });
     const activeTeam = await ctx.db.insert("teams", {
       name: "Активная", sessionToken: "active-session-hash", score: 99, createdAt: now, active: true,
     });
@@ -43,15 +50,15 @@ async function setup(status: "setup" | "live" | "finished" = "setup") {
     });
     return { activeTeam, disabledTeam };
   });
-  return { t, ...ids };
+  return { t, adminToken: ADMIN_TOKEN, ...ids };
 }
 
-async function prepareRule(t: any) {
+async function prepareRule(t: any, adminToken = ADMIN_TOKEN) {
   await t.mutation(api.admin.createSettlementRule, {
-    adminSecret: ADMIN_SECRET, version: 1, primaryResourceCode: "CAPITAL",
+    adminToken, version: 1, primaryResourceCode: "CAPITAL",
   });
   await t.mutation(api.admin.lockSettlementRule, {
-    adminSecret: ADMIN_SECRET, version: 1,
+    adminToken, version: 1,
   });
 }
 
@@ -67,12 +74,12 @@ describe("admin economy setup", () => {
   it("creates a special resource and assigns an initial balance only once during setup", async () => {
     const { t, activeTeam } = await setup("setup");
     const resource = await t.mutation(api.admin.createResource, {
-      adminSecret: ADMIN_SECRET, code: "BONUS", name: "Бонус", unit: "ед.",
+      adminToken: ADMIN_TOKEN, code: "BONUS", name: "Бонус", unit: "ед.",
       role: "special", transferable: false, bankable: false, convertible: false,
     });
     expect(resource.ok).toBe(true);
     const args = {
-      adminSecret: ADMIN_SECRET, teamId: activeTeam, resourceCode: "BONUS",
+      adminToken: ADMIN_TOKEN, teamId: activeTeam, resourceCode: "BONUS",
       amount: 25, idempotencyKey: "initial-balance-test-01",
     };
     const first = await t.mutation(api.admin.setInitialBalance, args);
@@ -87,11 +94,11 @@ describe("admin economy setup", () => {
   it("does not allow resource or starting-balance setup after game launch", async () => {
     const { t, activeTeam } = await setup("live");
     await expect(t.mutation(api.admin.createResource, {
-      adminSecret: ADMIN_SECRET, code: "LATE", name: "Поздний", unit: "ед.",
+      adminToken: ADMIN_TOKEN, code: "LATE", name: "Поздний", unit: "ед.",
       role: "special", transferable: false, bankable: false, convertible: false,
     })).rejects.toThrow("только до старта");
     await expect(t.mutation(api.admin.setInitialBalance, {
-      adminSecret: ADMIN_SECRET, teamId: activeTeam, resourceCode: "CAPITAL",
+      adminToken: ADMIN_TOKEN, teamId: activeTeam, resourceCode: "CAPITAL",
       amount: 10, idempotencyKey: "initial-balance-test-02",
     })).rejects.toThrow("только до старта");
   });
@@ -104,17 +111,17 @@ describe("admin bank rate management", () => {
     const { t } = await setup();
     const effectiveFrom = Date.now() + 60_000;
     const created = await t.mutation(api.admin.createBankRate, {
-      adminSecret: ADMIN_SECRET, version: 1, fromResource: "CAPITAL", toResource: "INFLUENCE",
+      adminToken, version: 1, fromResource: "CAPITAL", toResource: "INFLUENCE",
       rateNumerator: 3, rateDenominator: 2, effectiveFrom,
     });
     expect(created.ok).toBe(true);
     await expect(t.mutation(api.admin.createBankRate, {
-      adminSecret: ADMIN_SECRET, version: 2, fromResource: "CAPITAL", toResource: "INFLUENCE",
+      adminToken, version: 2, fromResource: "CAPITAL", toResource: "INFLUENCE",
       rateNumerator: 2, rateDenominator: 1, effectiveFrom,
     })).rejects.toThrow("уже есть активный курс");
     const closeAt = Date.now() + 120_000;
     await t.mutation(api.admin.closeBankRate, {
-      adminSecret: ADMIN_SECRET, version: 1, effectiveTo: closeAt,
+      adminToken, version: 1, effectiveTo: closeAt,
     });
     const rate = await t.run(async (ctx) => ctx.db.query("bankRates")
       .withIndex("by_version", (q) => q.eq("version", 1)).unique());
@@ -130,7 +137,7 @@ describe("admin bank rate management", () => {
       });
     });
     await expect(t.mutation(api.admin.createBankRate, {
-      adminSecret: ADMIN_SECRET, version: 1, fromResource: "CAPITAL", toResource: "INFLUENCE",
+      adminToken, version: 1, fromResource: "CAPITAL", toResource: "INFLUENCE",
       rateNumerator: 1, rateDenominator: 1, effectiveFrom: Date.now() + 60_000,
     })).rejects.toThrow("ровно один активный основной ресурс");
   });
@@ -146,7 +153,7 @@ describe("final settlement", () => {
     await prepareRule(t);
     await setGameStatus(t, "finished");
     const result = await t.mutation(api.admin.runSettlement, {
-      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+      adminToken: ADMIN_TOKEN, rulesVersion: 1,
     });
     expect(result).toMatchObject({ ok: true, duplicate: false, teamCount: 2, totalScore: 165 });
 
@@ -163,7 +170,7 @@ describe("final settlement", () => {
     await prepareRule(t);
     await setGameStatus(t, "finished");
     const first = await t.mutation(api.admin.runSettlement, {
-      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+      adminToken: ADMIN_TOKEN, rulesVersion: 1,
     });
     await t.run(async (ctx) => {
       const row = await ctx.db.query("teamBalances")
@@ -173,7 +180,7 @@ describe("final settlement", () => {
       await ctx.db.patch(row._id, { amount: 1 });
     });
     const second = await t.mutation(api.admin.runSettlement, {
-      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+      adminToken: ADMIN_TOKEN, rulesVersion: 1,
     });
     expect(second).toMatchObject({ ok: true, duplicate: true, totalScore: first.totalScore });
     const rows = await t.run(async (ctx) => ctx.db.query("settlementResults").collect());
@@ -186,7 +193,7 @@ describe("final settlement", () => {
     await prepareRule(t);
     await setGameStatus(t, "live");
     await expect(t.mutation(api.admin.runSettlement, {
-      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+      adminToken: ADMIN_TOKEN, rulesVersion: 1,
     })).rejects.toThrow("только после завершения игры");
     const rows = await t.run(async (ctx) => ctx.db.query("settlementResults").collect());
     expect(rows).toHaveLength(0);
@@ -195,14 +202,14 @@ describe("final settlement", () => {
   it("requires an explicit primary resource and a locked rule", async () => {
     const { t } = await setup();
     await expect(t.mutation(api.admin.createSettlementRule, {
-      adminSecret: ADMIN_SECRET, version: 1, primaryResourceCode: "INFLUENCE",
+      adminToken, version: 1, primaryResourceCode: "INFLUENCE",
     })).rejects.toThrow("активный основной ресурс");
     await t.mutation(api.admin.createSettlementRule, {
-      adminSecret: ADMIN_SECRET, version: 1, primaryResourceCode: "CAPITAL",
+      adminToken, version: 1, primaryResourceCode: "CAPITAL",
     });
     await setGameStatus(t, "finished");
     await expect(t.mutation(api.admin.runSettlement, {
-      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+      adminToken: ADMIN_TOKEN, rulesVersion: 1,
     })).rejects.toThrow("заблокированные правила");
   });
 
@@ -212,10 +219,10 @@ describe("final settlement", () => {
     await prepareRule(t);
     await setGameStatus(t, "finished");
     await t.mutation(api.admin.runSettlement, {
-      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+      adminToken: ADMIN_TOKEN, rulesVersion: 1,
     });
     await expect(t.mutation(api.admin.setGameStatus, {
-      adminSecret: ADMIN_SECRET,
+      adminToken: ADMIN_TOKEN,
       title: "Тестовая игра",
       status: "finished",
       startsAt: Date.now() - 120_000,
@@ -235,7 +242,7 @@ describe("final settlement", () => {
       await ctx.db.patch(resource._id, { active: false });
     });
     await expect(t.mutation(api.admin.runSettlement, {
-      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+      adminToken: ADMIN_TOKEN, rulesVersion: 1,
     })).rejects.toThrow("отключён");
     const rows = await t.run(async (ctx) => ctx.db.query("settlementResults").collect());
     expect(rows).toHaveLength(0);
@@ -253,7 +260,7 @@ describe("final settlement", () => {
       await ctx.db.patch(row._id, { amount: -1 });
     });
     await expect(t.mutation(api.admin.runSettlement, {
-      adminSecret: ADMIN_SECRET, rulesVersion: 1,
+      adminToken: ADMIN_TOKEN, rulesVersion: 1,
     })).rejects.toThrow("Некорректный остаток");
     const rows = await t.run(async (ctx) => ctx.db.query("settlementResults").collect());
     expect(rows).toHaveLength(0);
