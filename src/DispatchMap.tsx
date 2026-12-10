@@ -48,7 +48,7 @@ export default function DispatchMap({ players }: { players: DispatchPlayer[] }) 
     ? [players[0].latitude, players[0].longitude]
     : [55.045, 60.108];
 
-  const tileUrl = import.meta.env.VITE_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  const tileUrl = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
   return (
     <div className="dispatch-map">
