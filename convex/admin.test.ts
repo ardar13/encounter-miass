@@ -199,15 +199,24 @@ describe("organizer sessions", () => {
           status: "taken", unique: true, points: 5, createdAt: Date.now(),
         });
         await ctx.db.insert("actionLog", {
-          teamId, objectId, action: "claim_object", detail: "Команда захватила M-17", createdAt: Date.now(),
+          teamId, objectId, action: "claim_object", detail: "Команда захватила M-17", createdAt: Date.now() - 1,
+        });
+        await ctx.db.insert("economyLedger", {
+          kind: "transfer", resourceCode: "CAPITAL", amount: 7,
+          fromTeamId: teamId, actor: "team", reason: "Тестовый перевод",
+          idempotencyKey: "audit-ledger-event", createdAt: Date.now(),
         });
         return { teamId, objectId };
       });
       const events = await t.query(api.admin.activityLog, { adminToken: login.token });
-      expect(events).toHaveLength(1);
-      expect(events[0]).toMatchObject({
+      expect(events).toHaveLength(2);
+      expect(events.find((event:any) => event.eventType === "field")).toMatchObject({
         teamId, teamName: "Команда журнала", objectCode: "M-17",
         action: "claim_object", detail: "Команда захватила M-17",
+      });
+      expect(events.find((event:any) => event.eventType === "economy")).toMatchObject({
+        teamId, teamName: "Команда журнала", action: "economy:transfer",
+        detail: expect.stringContaining("7 CAPITAL"),
       });
       await expect(t.query(api.admin.activityLog, { adminToken: "x".repeat(64) }))
         .rejects.toThrow("Административная сессия истекла или отозвана");
