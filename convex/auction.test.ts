@@ -152,6 +152,28 @@ describe("resource auctions",()=>{
     expect(current?.extensionCount).toBe(5);
   });
 
+  it("does not close an auction when an earlier scheduled close runs before an anti-sniping extension",async()=>{
+    const {t,sellerToken,bidderToken,sellerId,bidderId}=await setup();
+    const auction=await create(t,sellerToken);
+    const bid=await t.mutation(api.economy.placeAuctionBid,{
+      teamToken:bidderToken,auctionId:auction.auctionId,amount:10,idempotencyKey:"auction-reschedule-bid-001",
+    });
+    expect(bid.extended).toBe(false);
+    const extendedEnd=Date.now()+60_000;
+    await t.run(async(ctx)=>{
+      const row=await ctx.db.get(auction.auctionId);
+      if(!row) throw new Error("missing auction");
+      await ctx.db.patch(row._id,{endsAt:extendedEnd,extensionCount:1});
+    });
+    const early=await t.mutation(internal.economy.closeAuction,{auctionId:auction.auctionId});
+    expect(early.rescheduled).toBe(true);
+    const state=await t.run(async(ctx)=>ctx.db.get(auction.auctionId));
+    expect(state?.status).toBe("open");
+    expect(state?.endsAt).toBe(extendedEnd);
+    expect(await amount(t,sellerId)).toBe(80);
+    expect(await amount(t,bidderId)).toBe(90);
+  });
+
   it("returns an idempotent bid result after the auction has closed",async()=>{
     const {t,sellerToken,bidderToken}=await setup();
     const auction=await create(t,sellerToken);
