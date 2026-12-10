@@ -164,26 +164,26 @@ export const createTradeOffer = mutation({
   },
   handler: async (ctx, args) => {
     const sender = await requireTeam(ctx, args.teamToken);
-    if (sender._id === args.recipientTeamId) throw new Error("Нельзя предложить сделку своей команде");
-    const recipient = await ctx.db.get(args.recipientTeamId);
-    if (!recipient || !recipient.active) throw new Error("Команда-получатель недоступна");
     const offered = normalizeTradeLines(args.offeredResources, "Предлагаемая сторона");
     const requested = normalizeTradeLines(args.requestedResources, "Запрашиваемая сторона");
     const key = args.idempotencyKey.trim(), now = Date.now();
     if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ операции");
-    if (!Number.isSafeInteger(args.expiresAt) || args.expiresAt <= now) throw new Error("Срок действия предложения должен быть в будущем");
-    if (args.expiresAt > now + 15 * 60_000) throw new Error("Срок действия предложения не может превышать 15 минут");
     const duplicate = await ctx.db.query("tradeOffers").withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
     const ledgerCollision = await ctx.db.query("economyLedger")
       .withIndex("by_idempotency", (q) => q.eq("idempotencyKey", key)).unique();
     if (ledgerCollision) throw new Error("Ключ идемпотентности уже использован для другой операции");
     if (duplicate) {
-      const same = duplicate.fromTeamId === sender._id && duplicate.toTeamId === recipient._id &&
+      const same = duplicate.fromTeamId === sender._id && duplicate.toTeamId === args.recipientTeamId &&
         JSON.stringify(duplicate.offeredResources) === JSON.stringify(offered) &&
         JSON.stringify(duplicate.requestedResources) === JSON.stringify(requested);
       if (!same) throw new Error("Ключ идемпотентности уже использован для другой сделки");
       return { ok: true, duplicate: true, offerId: duplicate._id, status: duplicate.status };
     }
+    if (sender._id === args.recipientTeamId) throw new Error("Нельзя предложить сделку своей команде");
+    const recipient = await ctx.db.get(args.recipientTeamId);
+    if (!recipient || !recipient.active) throw new Error("Команда-получатель недоступна");
+    if (!Number.isSafeInteger(args.expiresAt) || args.expiresAt <= now) throw new Error("Срок действия предложения должен быть в будущем");
+    if (args.expiresAt > now + 15 * 60_000) throw new Error("Срок действия предложения не может превышать 15 минут");
     await requireLiveGame(ctx);
     for (const line of [...offered, ...requested]) await assertTradeable(ctx, line.resourceCode);
     for (const line of offered) {
