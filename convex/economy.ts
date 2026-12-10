@@ -595,6 +595,7 @@ export const exchangeAtBank = mutation({
       }
       return { ok: true, duplicate: true, amountOut: prior.amountOut, rateVersion: prior.rateVersion };
     }
+    await requireLiveGame(ctx);
     if (ledgerPrior) throw new Error("Ключ идемпотентности уже использован для другой операции");
     await requireLiveGame(ctx);
     const rate = await ctx.db.query("bankRates")
