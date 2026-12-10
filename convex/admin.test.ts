@@ -231,4 +231,82 @@ describe("organizer sessions", () => {
     }
   });
 
+
+  it("links Encounter teams one-to-one and supports revocation without deleting history", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      const login = await t.mutation(api.admin.login, { adminSecret: secret });
+      const { teamA, teamB } = await t.run(async (ctx) => {
+        const teamA = await ctx.db.insert("teams", {
+          name: "Команда А", score: 0, active: true, createdAt: Date.now(), sessionToken: "session-a",
+        });
+        const teamB = await ctx.db.insert("teams", {
+          name: "Команда Б", score: 0, active: true, createdAt: Date.now(), sessionToken: "session-b",
+        });
+        return { teamA, teamB };
+      });
+
+      const first = await t.mutation(api.admin.linkEncounterTeam, {
+        adminToken: login.token, encounterGameId: "83319", encounterTeamId: "501", teamId: teamA,
+      });
+      expect(first).toMatchObject({ ok: true, duplicate: false });
+      expect(await t.mutation(api.admin.linkEncounterTeam, {
+        adminToken: login.token, encounterGameId: "83319", encounterTeamId: "501", teamId: teamA,
+      })).toMatchObject({ ok: true, duplicate: true });
+
+      await expect(t.mutation(api.admin.linkEncounterTeam, {
+        adminToken: login.token, encounterGameId: "83319", encounterTeamId: "501", teamId: teamB,
+      })).rejects.toThrow("Эта команда Encounter уже связана");
+
+      await expect(t.mutation(api.admin.linkEncounterTeam, {
+        adminToken: login.token, encounterGameId: "83319", encounterTeamId: "502", teamId: teamA,
+      })).rejects.toThrow("Команда приложения уже связана");
+
+      const overview = await t.query(api.admin.encounterLinkOverview, {
+        adminToken: login.token, encounterGameId: "83319",
+      });
+      expect(overview.links).toHaveLength(1);
+      expect(overview.links[0]).toMatchObject({
+        encounterTeamId: "501", teamId: teamA, teamName: "Команда А", status: "verified",
+      });
+
+      const linkId = await t.run(async (ctx) => {
+        const link = await ctx.db.query("encounterTeamLinks").first();
+        if (!link) throw new Error("link missing");
+        return link._id;
+      });
+      expect(await t.mutation(api.admin.revokeEncounterTeamLink, {
+        adminToken: login.token, linkId,
+      })).toMatchObject({ ok: true, duplicate: false });
+      const afterRevoke = await t.query(api.admin.encounterLinkOverview, {
+        adminToken: login.token, encounterGameId: "83319",
+      });
+      expect(afterRevoke.links[0].status).toBe("revoked");
+      expect(await t.run(async (ctx) => ctx.db.query("encounterTeamLinks").collect())).toHaveLength(1);
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
+  it("rejects malformed Encounter identifiers and unauthenticated link management", async () => {
+    const previous = process.env.ADMIN_SECRET;
+    process.env.ADMIN_SECRET = secret;
+    try {
+      const t = convexTest(schema, modules);
+      const login = await t.mutation(api.admin.login, { adminSecret: secret });
+      await expect(t.query(api.admin.encounterLinkOverview, {
+        adminToken: login.token, encounterGameId: "83319;drop",
+      })).rejects.toThrow("Некорректный ID игры Encounter");
+      await expect(t.query(api.admin.encounterLinkOverview, {
+        adminToken: "x".repeat(64), encounterGameId: "83319",
+      })).rejects.toThrow("Административная сессия истекла или отозвана");
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_SECRET;
+      else process.env.ADMIN_SECRET = previous;
+    }
+  });
+
 });
