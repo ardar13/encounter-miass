@@ -180,7 +180,7 @@ export const createTradeOffer = mutation({
     if (duplicate) {
       const same = duplicate.fromTeamId === sender._id && duplicate.toTeamId === recipient._id &&
         JSON.stringify(duplicate.offeredResources) === JSON.stringify(offered) &&
-        JSON.stringify(duplicate.requestedResources) === JSON.stringify(requested) && duplicate.expiresAt === args.expiresAt;
+        JSON.stringify(duplicate.requestedResources) === JSON.stringify(requested);
       if (!same) throw new Error("Ключ идемпотентности уже использован для другой сделки");
       return { ok: true, duplicate: true, offerId: duplicate._id, status: duplicate.status };
     }
@@ -829,7 +829,7 @@ export const createAuction = mutation({
     const prior=await ctx.db.query("auctions").withIndex("by_idempotency",(q)=>q.eq("idempotencyKey",key)).unique();
     if(prior){
       const same=prior.sellerTeamId===seller._id&&prior.lotResourceCode===lotCode&&prior.lotAmount===args.lotAmount&&
-        prior.bidResourceCode===bidCode&&prior.startingBid===args.startingBid&&prior.minIncrement===args.minIncrement&&prior.endsAt===args.endsAt;
+        prior.bidResourceCode===bidCode&&prior.startingBid===args.startingBid&&prior.minIncrement===args.minIncrement;
       if(!same) throw new Error("Ключ аукциона уже использован для другого лота");
       return {ok:true,duplicate:true,auctionId:prior._id};
     }
