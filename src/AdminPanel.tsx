@@ -20,6 +20,8 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [lootWeight,setLootWeight] = useState("1");
   const [documentContent,setDocumentContent] = useState("");
   const [requiredBonusKeyCode,setRequiredBonusKeyCode] = useState("");
+  const [settlementVersion,setSettlementVersion] = useState("1");
+  const [primaryResourceCode,setPrimaryResourceCode] = useState("");
   const verify = useMutation(api.admin.verify);
   const data = useQuery(api.admin.overview, enabled && secret ? {adminSecret:secret} : "skip") as any;
   const create = useMutation(api.admin.createObject);
@@ -27,6 +29,10 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const addLoot = useMutation(api.admin.addLoot);
   const setStatus = useMutation(api.admin.setGameStatus);
   const setTeam = useMutation(api.admin.setTeamActive);
+  const settlementData = useQuery(api.admin.settlementOverview, enabled && secret ? {adminSecret:secret} : "skip") as any;
+  const createSettlementRule = useMutation(api.admin.createSettlementRule);
+  const lockSettlementRule = useMutation(api.admin.lockSettlementRule);
+  const runSettlement = useMutation(api.admin.runSettlement);
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
   if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={async()=>{try{await verify({adminSecret:secret});setEnabled(true);}catch(e){onNotice(e instanceof Error?e.message:"Ошибка проверки ключа");}}}>Открыть панель</button></section>;
   if (!data) return <section className="panel content"><h2>Загрузка панели…</h2><button onClick={()=>{setEnabled(false);setSecret("");}}>Закрыть</button></section>;
@@ -53,6 +59,28 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
     <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
     <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
     <button onClick={()=>run(()=>setStatus({adminSecret:secret,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
+
+    <h3>Итоговый расчёт</h3>
+    {!settlementData ? <p>Загрузка параметров расчёта…</p> : <>
+      <p>Сессия: <b>{settlementData.game?.title || "Не определена"}</b> · статус: <b>{settlementData.game?.status || "ошибка конфигурации"}</b></p>
+      <p>Формула первой версии: остаток основного ресурса × 1. Влияние, предметы, ключи и статистические очки захватов не учитываются.</p>
+      <div className="questions">
+        <label>Версия правил<input type="number" min="1" step="1" value={settlementVersion} onChange={e=>setSettlementVersion(e.target.value)}/></label>
+        <label>Основной ресурс<select value={primaryResourceCode} onChange={e=>setPrimaryResourceCode(e.target.value)}><option value="">Выбери ресурс</option>{settlementData.resources.map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
+      </div>
+      <button className="primary" disabled={settlementData.game?.status!=="setup" || !primaryResourceCode || !Number.isSafeInteger(Number(settlementVersion)) || Number(settlementVersion)<1} onClick={()=>run(async()=>{await createSettlementRule({adminSecret:secret,version:Number(settlementVersion),primaryResourceCode});}, "Черновик правил расчёта создан")}>Создать черновик правил</button>
+      {settlementData.rules.map((rule:any)=><div className="rank" key={rule._id}>
+        <span><b>Правила v{rule.version}</b> · {rule.primaryResourceCode || "ресурс не указан"} · 1:1 · {rule.status}</span>
+        {rule.status==="draft" && <button disabled={settlementData.game?.status!=="setup"} onClick={()=>run(()=>lockSettlementRule({adminSecret:secret,version:rule.version}),"Правила заблокированы")}>Заблокировать</button>}
+        {rule.status==="locked" && <button disabled={settlementData.game?.status!=="finished" || settlementData.results.some((r:any)=>r.rulesVersion===rule.version)} onClick={()=>run(()=>runSettlement({adminSecret:secret,rulesVersion:rule.version}),"Итоговый расчёт выполнен")}>Рассчитать итоги</button>}
+      </div>)}
+      {settlementData.results.length>0 && <>
+        <h4>Зафиксированные результаты</h4>
+        {settlementData.results.map((result:any,index:number)=><div className="rank" key={result.teamId}><span>{index+1}. {result.teamName}</span><b>{result.totalScore}</b></div>)}
+        <small>Это сохранённый снимок итогов. Изменение балансов после расчёта не меняет рейтинг.</small>
+      </>}
+    </>}
+
     <button onClick={()=>{setEnabled(false);setSecret("");}}>Закрыть панель</button>
   </section>;
 }
