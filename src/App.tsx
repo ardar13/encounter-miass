@@ -9,6 +9,27 @@ const TOKEN_KEY = "encounter_team_token";
 const NAME_KEY = "encounter_team_name";
 const PENDING_REGISTRATION_KEY = "encounter_pending_registration";
 
+function getPendingOperation(scope: string, fingerprint: string) {
+  const storageKey = `encounter_pending_operation_${scope}`;
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (saved) {
+      const parsed = JSON.parse(saved) as { fingerprint: string; key: string; createdAt: number };
+      if (parsed.fingerprint === fingerprint && typeof parsed.key === "string" && parsed.key.length >= 8) return parsed;
+    }
+  } catch { /* Replace malformed local state with a fresh operation identity. */ }
+  const operation = { fingerprint, key: crypto.randomUUID(), createdAt: Date.now() };
+  localStorage.setItem(storageKey, JSON.stringify(operation));
+  return operation;
+}
+function clearPendingOperation(scope: string, key: string) {
+  const storageKey = `encounter_pending_operation_${scope}`;
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (saved && (JSON.parse(saved) as { key?: string }).key === key) localStorage.removeItem(storageKey);
+  } catch { localStorage.removeItem(storageKey); }
+}
+
 export default function App() {
   const [tab, setTab] = useState<Tab>("map");
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || "");
@@ -179,23 +200,29 @@ export default function App() {
   async function doCreateTrade() {
     if (!token || !recipientTeamId) return;
     try {
-      await createTradeOffer({
-        teamToken: token, recipientTeamId,
-        offeredResources: [{ resourceCode: economy?.tradeableResources?.some((r:any)=>r.code===offerResource) ? offerResource : economy?.tradeableResources?.[0]?.code, amount: Number(offerAmount) }],
-        requestedResources: [{ resourceCode: economy?.tradeableResources?.some((r:any)=>r.code===requestResource) ? requestResource : economy?.tradeableResources?.[0]?.code, amount: Number(requestAmount) }],
-        expiresAt: Date.now() + 15 * 60_000,
-        idempotencyKey: crypto.randomUUID(),
+      const offeredResources = [{ resourceCode: economy?.tradeableResources?.some((r:any)=>r.code===offerResource) ? offerResource : economy?.tradeableResources?.[0]?.code, amount: Number(offerAmount) }];
+      const requestedResources = [{ resourceCode: economy?.tradeableResources?.some((r:any)=>r.code===requestResource) ? requestResource : economy?.tradeableResources?.[0]?.code, amount: Number(requestAmount) }];
+      const fingerprint = JSON.stringify({recipientTeamId,offeredResources,requestedResources});
+      const pending = getPendingOperation("trade",fingerprint);
+      const result = await createTradeOffer({
+        teamToken: token, recipientTeamId, offeredResources, requestedResources,
+        expiresAt: pending.createdAt + 15 * 60_000,
+        idempotencyKey: pending.key,
       });
-      setNotice("Предложение отправлено. Предлагаемый ресурс зарезервирован до ответа или истечения срока.");
+      clearPendingOperation("trade",pending.key);
+      setNotice(result.duplicate ? "Предложение уже было зарегистрировано ранее." : "Предложение отправлено. Предлагаемый ресурс зарезервирован до ответа или истечения срока.");
     } catch (e) { setNotice(errorText(e)); }
   }
   async function doExchange(rateVersion: number) {
     if (!token) return;
     try {
+      const amountIn = Number(exchangeAmount);
+      const pending = getPendingOperation("bank_exchange",JSON.stringify({rateVersion,amountIn}));
       const result = await exchangeBank({
-        teamToken: token, rateVersion, amountIn: Number(exchangeAmount),
-        idempotencyKey: crypto.randomUUID(),
+        teamToken: token, rateVersion, amountIn,
+        idempotencyKey: pending.key,
       });
+      clearPendingOperation("bank_exchange",pending.key);
       setNotice(`Обмен выполнен: получено ${result.amountOut}. ${result.duplicate ? "Повтор запроса не создал новую операцию." : ""}`);
     } catch (e) { setNotice(errorText(e)); }
   }
@@ -235,7 +262,9 @@ export default function App() {
     if(!Number.isSafeInteger(amount)||amount<=0) { setNotice("Введите целую положительную ставку."); return; }
     if(!window.confirm(`Подтвердить ставку ${amount} ${auction.bidResourceCode}?`)) return;
     try {
-      const result=await placeAuctionBid({teamToken:token,auctionId:auction.id,amount,idempotencyKey:crypto.randomUUID()});
+      const pending=getPendingOperation("auction_bid",JSON.stringify({auctionId:auction.id,amount}));
+      const result=await placeAuctionBid({teamToken:token,auctionId:auction.id,amount,idempotencyKey:pending.key});
+      clearPendingOperation("auction_bid",pending.key);
       setNotice(result.duplicate?"Ставка уже обработана.":"Ставка принята, сумма зарезервирована.");
       setAuctionBidAmounts(old=>({...old,[auction.id]:""}));
     } catch(e) { setNotice(errorText(e)); }
@@ -244,9 +273,11 @@ export default function App() {
     if (!token || !item?.id) return;
     if (!window.confirm(`Купить «${item.title}» за ${item.price.amount} ${item.price.name}? Вы получите ${item.reward.amount} ${item.reward.name}.`)) return;
     try {
+      const pending=getPendingOperation("store_purchase",JSON.stringify({catalogItemId:item.id}));
       const result = await purchaseStoreItem({
-        teamToken: token, catalogItemId: item.id, idempotencyKey: crypto.randomUUID(),
+        teamToken: token, catalogItemId: item.id, idempotencyKey: pending.key,
       });
+      clearPendingOperation("store_purchase",pending.key);
       setNotice(result.duplicate ? "Покупка уже была обработана ранее." : `Покупка выполнена: получено ${result.rewardAmount} ${item.reward.name}.`);
     } catch (e) { setNotice(errorText(e)); }
   }
