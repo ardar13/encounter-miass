@@ -748,3 +748,22 @@ export const purchaseStoreItem = mutation({
   },
 });
 
+
+export const listMyStorePurchases = query({
+  args: { teamToken: v.string() },
+  handler: async (ctx, args) => {
+    const team = await requireTeam(ctx, args.teamToken);
+    const purchases = await ctx.db.query("storePurchases")
+      .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
+    return await Promise.all(purchases.sort((a,b)=>b.purchasedAt-a.purchasedAt).map(async (purchase) => {
+      const item = await ctx.db.get(purchase.catalogItemId);
+      return {
+        id: purchase._id, title: item?.title ?? "Товар каталога",
+        priceResourceCode: purchase.priceResourceCode, priceAmount: purchase.priceAmount,
+        rewardResourceCode: purchase.rewardResourceCode, rewardAmount: purchase.rewardAmount,
+        purchasedAt: purchase.purchasedAt,
+      };
+    }));
+  },
+});
+
