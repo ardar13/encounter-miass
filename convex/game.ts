@@ -91,7 +91,6 @@ export const listMapObjects = query({
     if (game.status === "finished") return [];
     const now = Date.now();
     const claimEnabled = game.status === "live" && now >= game.startsAt && now < game.endsAt;
-    if (game.status === "live" && !claimEnabled) return [];
     const objects = await ctx.db.query("mapObjects").collect();
     return objects.map(({ _id, code, kind, x, y, status, unique, points, claimedBy }) => ({
       _id, code, kind, x, y, status, unique, points, claimEnabled,
