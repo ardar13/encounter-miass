@@ -143,3 +143,26 @@ describe("Encounter launch tickets", () => {
       .rejects.toThrow("Сессия команды не найдена, истекла или отозвана");
     expect(teamId).toBeTruthy();
   });
+
+
+describe("Organizer-managed app teams", () => {
+  it("creates a team only for an authenticated admin and returns no reusable team secret", async () => {
+    const { t } = await setup();
+    const created = await t.mutation(api.admin.createTeam, { adminToken, name: "Тестовая команда 2" });
+    expect(created.name).toBe("Тестовая команда 2");
+    expect(created.teamId).toBeTruthy();
+    expect(Object.keys(created).sort()).toEqual(["name", "teamId"]);
+    const team = await t.run((ctx) => ctx.db.get(created.teamId));
+    expect(team?.active).toBe(true);
+    expect(team?.score).toBe(0);
+    expect(team?.sessionToken).toMatch(/^[a-f0-9]{64}$/);
+    await expect(t.mutation(api.admin.createTeam, { adminToken: "invalid", name: "Новая команда" }))
+      .rejects.toThrow("Административная сессия недействительна");
+  });
+
+  it("rejects app team names outside the allowed length", async () => {
+    const { t } = await setup();
+    await expect(t.mutation(api.admin.createTeam, { adminToken, name: "x" }))
+      .rejects.toThrow("Название команды должно содержать от 2 до 40 символов");
+  });
+});
