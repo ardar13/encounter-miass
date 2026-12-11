@@ -6,7 +6,8 @@ import EncounterLevel from "./EncounterLevel";
 import "./style.css";
 import "leaflet/dist/leaflet.css";
 
-const convex = new ConvexReactClient("https://trustworthy-oyster-725.eu-west-1.convex.cloud");
+const convexUrl = import.meta.env.VITE_CONVEX_URL || "https://trustworthy-oyster-725.eu-west-1.convex.cloud";
+const convex = new ConvexReactClient(convexUrl);
 const isEncounterLevel = window.location.pathname.endsWith("/level/") || window.location.pathname.endsWith("/level");
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
