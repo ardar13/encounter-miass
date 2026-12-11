@@ -18,6 +18,12 @@ async function requireTeam(ctx: any, token: string) {
   if (!session || session.revokedAt !== undefined || session.expiresAt <= Date.now()) throw new Error("Сессия команды не найдена, истекла или отозвана");
   const team = await ctx.db.get(session.teamId);
   if (!team || !team.active) throw new Error("Команда не найдена или отключена");
+  const link = await ctx.db.query("encounterTeamLinks")
+    .withIndex("by_game_team", (q: any) => q.eq("encounterGameId", session.encounterGameId).eq("encounterTeamId", session.encounterTeamId))
+    .unique();
+  if (!link || link.status !== "verified" || link.teamId !== team._id) {
+    throw new Error("Связь команды Encounter отозвана");
+  }
   return team;
 }
 
