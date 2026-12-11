@@ -50,9 +50,11 @@ describe("public game data access", () => {
       .rejects.toThrow("Команда не найдена или отключена");
   });
 
-  it("hides map and capture ranking until the game is live", async () => {
-    const { t, token } = await setup({ status: "setup" });
-    expect(await t.query(api.game.listMapObjects, { teamToken: token })).toEqual([]);
+  it("allows authenticated teams to preview the map during setup without enabling captures", async () => {
+    const { t, token, objectId } = await setup({ status: "setup" });
+    const map = await t.query(api.game.listMapObjects, { teamToken: token });
+    expect(map).toHaveLength(1);
+    expect(map[0]).toMatchObject({ _id: objectId, code: "TEST-01", claimEnabled: false });
     expect(await t.query(api.game.captureStats, { teamToken: token })).toEqual([]);
   });
 
@@ -82,6 +84,7 @@ describe("public game data access", () => {
     const map = await t.query(api.game.listMapObjects, { teamToken: token });
     expect(map).toHaveLength(1);
     expect(map[0]._id).toBe(objectId);
+    expect(map[0].claimEnabled).toBe(true);
     expect(await t.query(api.game.captureStats, { teamToken: token })).toHaveLength(1);
   });
 });
