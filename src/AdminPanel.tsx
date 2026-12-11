@@ -49,6 +49,10 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [storeRewardAmount,setStoreRewardAmount] = useState("1");
   const [storeStockLimit,setStoreStockLimit] = useState("");
   const [storeTeamLimit,setStoreTeamLimit] = useState("");
+  const [encounterGameId,setEncounterGameId] = useState("83309");
+  const [encounterTeamId,setEncounterTeamId] = useState("");
+  const [encounterAppTeamId,setEncounterAppTeamId] = useState("");
+  const [launchHtml,setLaunchHtml] = useState("");
 
   const login = useMutation(api.admin.login);
   const logout = useMutation(api.admin.logout);
@@ -73,6 +77,8 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const liveDispatch = useQuery(api.admin.liveDispatch, enabled && token ? {adminToken:token} : "skip") as any;
   const activityLog = useQuery(api.admin.activityLog, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
   const adminCancelAuction = useMutation(api.economy.adminCancelAuction);
+  const linkEncounterTeam = useMutation(api.admin.linkEncounterTeam);
+  const issueEncounterLaunchTicket = useMutation(api.admin.issueEncounterLaunchTicket);
 
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
   if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={async()=>{try{const result = await login({adminSecret:secret});setToken(result.token);setSecret("");setEnabled(true);}catch(e){onNotice(e instanceof Error?e.message:"Ошибка проверки ключа");}}}>Открыть панель</button></section>;
@@ -96,7 +102,22 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
     {data.objects.map((o:any)=><div className="rank" key={o._id}><span><b>{o.code}</b> — {o.title}<br/><small>{o.x}%, {o.y}% · {o.points} стат. очков · {o.loot.length} предметов · {o.status}</small></span><button onClick={()=>run(()=>update({adminToken:token,objectId:o._id,status:o.status==="locked"?"available":o.status==="available"?"locked":"available"}),"Статус объекта изменён")}>{o.status==="locked"?"Открыть":o.status==="taken"?"Сбросить":"Закрыть"}</button><button onClick={()=>setObjectId(o._id)}>Добавить предмет</button></div>)}
     {objectId && <div className="panel"><h3>Предмет к объекту</h3><label>Название<input value={lootTitle} onChange={e=>setLootTitle(e.target.value)}/></label><label>Описание<input value={lootDescription} onChange={e=>setLootDescription(e.target.value)}/></label><label>Содержимое документа (если есть)<textarea value={documentContent} onChange={e=>setDocumentContent(e.target.value)} rows={5} placeholder="Полный текст секретного документа"/></label><label>Код ключа для открытия (необязательно)<input value={requiredBonusKeyCode} onChange={e=>setRequiredBonusKeyCode(e.target.value)} placeholder="KEY-01 … KEY-07"/></label><div className="questions"><label>Категория<select value={lootCategory} onChange={e=>setLootCategory(e.target.value as any)}><option value="document">Документ</option><option value="finance">Финансы</option><option value="identity">Личность</option><option value="key">Ключ</option><option value="evidence">Доказательство</option><option value="false_lead">Ложный след</option></select></label><label>Вес<input type="number" value={lootWeight} onChange={e=>setLootWeight(e.target.value)}/></label></div><button className="primary" onClick={()=>run(async()=>{await addLoot({adminToken:token,objectId,title:lootTitle,description:lootDescription,category:lootCategory,weight:Number(lootWeight),documentContent:documentContent||undefined,requiredBonusKeyCode:requiredBonusKeyCode||undefined});setLootTitle("");setLootDescription("");setDocumentContent("");setRequiredBonusKeyCode("");setObjectId("");},"Предмет добавлен")}>Сохранить предмет</button></div>}
     <h3>Команды</h3>{data.teams.map((t:any)=><div className="rank" key={t._id}><span>{t.name} · {t.score} стат. очков</span><button onClick={()=>run(()=>setTeam({adminToken:token,teamId:t._id,active:!t.active}),"Статус команды изменён")}>{t.active?"Отключить":"Включить"}</button></div>)}
-    <h3>Состояние игры</h3>
+
+    <h3>Интеграция с Encounter: персональный запуск команды</h3>
+    <p>Укажи ID команды из состава игры Encounter и соответствующую команду приложения. Сначала фиксируется проверенная связь, затем создаётся секретная ссылка. Ссылка действует 72 часа и может открываться на нескольких устройствах команды; не публикуй её в общем доступе.</p>
+    <div className="questions">
+      <label>ID игры Encounter<input value={encounterGameId} onChange={e=>setEncounterGameId(e.target.value)} /></label>
+      <label>ID команды Encounter<input value={encounterTeamId} onChange={e=>setEncounterTeamId(e.target.value)} placeholder="ID из списка участников Encounter" /></label>
+      <label>Команда приложения<select value={encounterAppTeamId} onChange={e=>setEncounterAppTeamId(e.target.value)}><option value="">Выберите команду</option>{data.teams.filter((t:any)=>t.active).map((t:any)=><option key={t._id} value={t._id}>{t.name}</option>)}</select></label>
+    </div>
+    <button className="primary" disabled={!/^[0-9]{1,20}$/.test(encounterGameId)||!/^[0-9]{1,20}$/.test(encounterTeamId)||!encounterAppTeamId} onClick={()=>run(async()=>{
+      await linkEncounterTeam({adminToken:token,encounterGameId,encounterTeamId,teamId:encounterAppTeamId as any});
+      const result=await issueEncounterLaunchTicket({adminToken:token,encounterGameId,encounterTeamId,expiresInHours:72});
+      const url=window.location.origin+"/level#ticket="+result.ticket;
+      setLaunchHtml('<iframe src="'+url+'" title="Игровой интерфейс Encounter" width="100%" height="760" style="border:0" allow="geolocation"></iframe>');
+    },"Персональная ссылка запуска создана")}>Подтвердить связь и создать ссылку</button>
+    {launchHtml && <div className="panel"><b>HTML для персонального задания Encounter</b><p>Вставь этот код в HTML первого задания, назначенного только указанной команде. Ссылка — секретный ключ команды.</p><textarea readOnly value={launchHtml} rows={4} /><button onClick={()=>{void navigator.clipboard?.writeText(launchHtml).then(()=>onNotice("HTML скопирован")).catch(()=>onNotice("Не удалось скопировать автоматически — выдели текст вручную"));}}>Скопировать HTML</button></div>}
+\n    <h3>Состояние игры</h3>
     <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
     <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
     <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
