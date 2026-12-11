@@ -115,3 +115,31 @@ describe("Encounter launch tickets", () => {
     })).rejects.toThrow("Сначала подтвердите связь");
   });
 });
+
+
+  it("invalidates already issued device sessions when the Encounter mapping is revoked", async () => {
+    const { t, linkId } = await setup();
+    const issued = await t.mutation(api.admin.issueEncounterLaunchTicket, {
+      adminToken, encounterGameId: gameId, encounterTeamId,
+    });
+    const exchanged = await t.mutation(api.admin.exchangeEncounterLaunchTicket, { ticket: issued.ticket });
+    await t.run(async (ctx) => { await ctx.db.patch(linkId, { status: "revoked" }); });
+    await expect(t.query(api.game.captureStats, { teamToken: exchanged.teamToken }))
+      .rejects.toThrow("Связь команды Encounter отозвана");
+  });
+
+  it("rejects expired device sessions even while the launch ticket remains valid", async () => {
+    const { t, teamId } = await setup();
+    const issued = await t.mutation(api.admin.issueEncounterLaunchTicket, {
+      adminToken, encounterGameId: gameId, encounterTeamId,
+    });
+    const exchanged = await t.mutation(api.admin.exchangeEncounterLaunchTicket, { ticket: issued.ticket });
+    await t.run(async (ctx) => {
+      const session = await ctx.db.query("teamSessions").first();
+      if (!session) throw new Error("session missing");
+      await ctx.db.patch(session._id, { expiresAt: Date.now() - 1 });
+    });
+    await expect(t.query(api.game.captureStats, { teamToken: exchanged.teamToken }))
+      .rejects.toThrow("Сессия команды не найдена, истекла или отозвана");
+    expect(teamId).toBeTruthy();
+  });
