@@ -58,6 +58,24 @@ describe("Encounter launch tickets", () => {
     expect(sessions[0].tokenHash).toBe(await hash(exchanged.teamToken));
     expect(sessions[0].tokenHash).not.toBe(exchanged.teamToken);
 
+    // A newly issued device token must reach team-scoped queries that historically
+    // resolved sessions directly instead of using requireTeam.
+    const now = Date.now();
+    await t.run(async (ctx) => {
+      const objectId = await ctx.db.insert("mapObjects", {
+        code: "INV-01", title: "Тестовый объект", kind: "cache", x: 10, y: 10,
+        status: "taken", unique: false, points: 1, createdAt: now,
+      });
+      const lootId = await ctx.db.insert("lootItems", {
+        title: "Тестовый документ", category: "document", weight: 1, description: "Проверка сессии",
+        documentContent: "Секрет",
+      });
+      await ctx.db.insert("teamInventory", { teamId, lootId, objectId, acquiredAt: now });
+    });
+    const inventory = await t.query(api.game.myInventory, { teamToken: exchanged.teamToken });
+    expect(inventory).toHaveLength(1);
+    expect(inventory[0].title).toBe("Тестовый документ");
+
     // Reusable team ticket mints a separate token for another teammate/device.
     const second = await t.mutation(api.admin.exchangeEncounterLaunchTicket, { ticket: issued.ticket });
     expect(second.teamToken).not.toBe(exchanged.teamToken);
