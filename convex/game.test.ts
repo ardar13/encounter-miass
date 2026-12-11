@@ -69,8 +69,8 @@ describe("public game data access", () => {
     expect(await t.query(api.game.captureStats, { teamToken: token })).toEqual([]);
   });
 
-  it("hides map and ranking when multiple game configurations exist", async () => {
-    const { t, token } = await setup();
+  it("allows safe map preview but disables capture when multiple game configurations exist", async () => {
+    const { t, token, objectId } = await setup();
     await t.run(async (ctx) => {
       const now = Date.now();
       await ctx.db.insert("gameConfig", {
@@ -78,8 +78,17 @@ describe("public game data access", () => {
         startsAt: now - 60_000, endsAt: now + 60_000, inventoryLimit: 12,
       });
     });
-    expect(await t.query(api.game.listMapObjects, { teamToken: token })).toEqual([]);
+    const map = await t.query(api.game.listMapObjects, { teamToken: token });
+    expect(map).toHaveLength(1);
+    expect(map[0]).toMatchObject({ _id: objectId, claimEnabled: false });
     expect(await t.query(api.game.captureStats, { teamToken: token })).toEqual([]);
+  });
+
+  it("allows map preview without a game configuration and disables capture", async () => {
+    const { t, token, objectId } = await setup({ config: false });
+    const map = await t.query(api.game.listMapObjects, { teamToken: token });
+    expect(map).toHaveLength(1);
+    expect(map[0]).toMatchObject({ _id: objectId, claimEnabled: false });
   });
 
   it("hides map and capture ranking after the configured game end", async () => {
