@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - encounter-sync-foundation
     paths:
       - "convex/**"
       - "package.json"
