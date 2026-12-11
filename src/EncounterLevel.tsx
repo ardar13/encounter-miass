@@ -30,11 +30,9 @@ export default function EncounterLevel() {
       void exchangePromise.current.then((result: any) => {
         const savedToken = writeStoredValue("encounter_team_token", result.teamToken);
         const savedName = writeStoredValue("encounter_team_name", result.teamName);
-        if (!savedToken || !savedName) {
-          setError("Сессия создана, но браузер не сохранил доступ. Разрешите хранение данных сайта и откройте ссылку запуска повторно.");
-          setLoading(false);
-          return;
-        }
+        // Third-party storage can be blocked inside Encounter's iframe (notably
+        // in mobile privacy modes). Keep this device's session in React memory.
+        // The reusable team ticket can mint a fresh session if the iframe reloads.
         setSession({ token: result.teamToken, name: result.teamName });
         setLoading(false);
       }).catch((e: unknown) => {
@@ -58,7 +56,7 @@ export default function EncounterLevel() {
   }
 
   if (session || readStoredValue("encounter_team_token")) {
-    return <App encounterMode />;
+    return <App encounterMode initialTeamToken={session?.token} initialTeamName={session?.name} />;
   }
 
   return <main className="app-shell"><section className="panel content"><h2>Нет доступа к игре</h2><p>Откройте персональную ссылку из первого задания Encounter.</p></section></main>;
