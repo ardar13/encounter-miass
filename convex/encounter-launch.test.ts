@@ -82,6 +82,54 @@ describe("Encounter launch tickets", () => {
     expect(await t.run((ctx) => ctx.db.query("teamSessions").collect())).toHaveLength(2);
   });
 
+  it("lists Encounter mappings for admins and safely reassigns an existing mapping", async () => {
+    const { t, teamId, linkId } = await setup();
+    const secondTeamId = await t.run((ctx) => ctx.db.insert("teams", {
+      name: "Позорища1", sessionToken: "another-team-session", score: 0,
+      createdAt: Date.now(), active: true,
+    }));
+    const before = await t.query(api.admin.encounterTeamLinksOverview, { adminToken });
+    expect(before).toHaveLength(1);
+    expect(before[0]).toMatchObject({
+      encounterGameId: gameId, encounterTeamId, teamId,
+      teamName: "Проверочная команда", status: "verified", teamActive: true,
+    });
+
+    const issuedBefore = await t.mutation(api.admin.issueEncounterLaunchTicket, {
+      adminToken, encounterGameId: gameId, encounterTeamId,
+    });
+    const moved = await t.mutation(api.admin.reassignEncounterTeamLink, {
+      adminToken, linkId, teamId: secondTeamId,
+    });
+    expect(moved).toMatchObject({ ok: true, duplicate: false });
+    const after = await t.query(api.admin.encounterTeamLinksOverview, { adminToken });
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ _id: linkId, teamId: secondTeamId, teamName: "Позорища1" });
+    await expect(t.mutation(api.admin.exchangeEncounterLaunchTicket, { ticket: issuedBefore.ticket }))
+      .rejects.toThrow("Связь команды отозвана");
+
+    const audit = await t.run((ctx) => ctx.db.query("actionLog").collect());
+    expect(audit.some((entry) => entry.action === "encounter_team_link_reassigned")).toBe(true);
+  });
+
+  it("rejects reassignment when the target app team is already linked to another Encounter team in the same game", async () => {
+    const { t, linkId } = await setup();
+    const secondTeamId = await t.run(async (ctx) => {
+      const teamId = await ctx.db.insert("teams", {
+        name: "Другая команда", sessionToken: "different-team-session", score: 0,
+        createdAt: Date.now(), active: true,
+      });
+      await ctx.db.insert("encounterTeamLinks", {
+        encounterGameId: gameId, encounterTeamId: "another-encounter-team",
+        teamId, status: "verified", linkedAt: Date.now(), verifiedAt: Date.now(),
+      });
+      return teamId;
+    });
+    await expect(t.mutation(api.admin.reassignEncounterTeamLink, {
+      adminToken, linkId, teamId: secondTeamId,
+    })).rejects.toThrow("уже связана с другой командой");
+  });
+
   it("rejects tickets when the organizer mapping is revoked", async () => {
     const { t, linkId } = await setup();
     const issued = await t.mutation(api.admin.issueEncounterLaunchTicket, {
