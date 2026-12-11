@@ -8,14 +8,24 @@ async function digest(value: string): Promise<string> {
 }
 
 async function requireTeam(ctx: any, token: string) {
-  if (!/^[a-f0-9]{64}$/i.test(token)) throw new Error("Неверный ключ команды");
+  // Preserve existing team sessions while accepting new 64-character device tokens.
+  if (!token || token.length < 24 || token.length > 256) throw new Error("Неверный ключ команды");
   const tokenHash = await digest(token);
+
   const legacy = await ctx.db.query("teams")
     .withIndex("by_session_token", (q: any) => q.eq("sessionToken", tokenHash)).unique();
-  if (legacy && legacy.active) return legacy;
+  if (legacy) {
+    if (!legacy.active) throw new Error("Команда не найдена или отключена");
+    return legacy;
+  }
+
+  if (!/^[a-f0-9]{64}$/i.test(token)) throw new Error("Неверный ключ команды");
   const session = await ctx.db.query("teamSessions")
     .withIndex("by_token_hash", (q: any) => q.eq("tokenHash", tokenHash)).unique();
-  if (!session || session.revokedAt !== undefined || session.expiresAt <= Date.now()) throw new Error("Сессия команды не найдена, истекла или отозвана");
+  if (!session) throw new Error("Команда не найдена или отключена");
+  if (session.revokedAt !== undefined || session.expiresAt <= Date.now()) {
+    throw new Error("Сессия команды не найдена, истекла или отозвана");
+  }
   const team = await ctx.db.get(session.teamId);
   if (!team || !team.active) throw new Error("Команда не найдена или отключена");
   const link = await ctx.db.query("encounterTeamLinks")
