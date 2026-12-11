@@ -186,7 +186,9 @@ export default defineSchema({
   teamSessions: defineTable({
     tokenHash: v.string(),
     teamId: v.id("teams"),
-    source: v.union(v.literal("encounter_launch"), v.literal("legacy")),
+    encounterGameId: v.string(),
+    encounterTeamId: v.string(),
+    source: v.literal("encounter_launch"),
     createdAt: v.number(),
     expiresAt: v.number(),
     lastUsedAt: v.number(),
