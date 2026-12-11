@@ -831,6 +831,33 @@ export const encounterLinkOverview = query({
   },
 });
 
+/** Create an app team from an authenticated organizer session; no reusable team secret is exposed. */
+export const createTeam = mutation({
+  args: { adminToken: v.string(), name: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const name = args.name.trim();
+    if (name.length < 2 || name.length > 40) {
+      throw new Error("Название команды должно содержать от 2 до 40 символов");
+    }
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const privateToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    const sessionToken = await digest(privateToken);
+    const duplicate = await ctx.db.query("teams")
+      .withIndex("by_session_token", (q) => q.eq("sessionToken", sessionToken)).unique();
+    if (duplicate) throw new Error("Не удалось создать уникальную команду, повторите попытку");
+    const teamId = await ctx.db.insert("teams", {
+      name, sessionToken, score: 0, createdAt: Date.now(), active: true,
+    });
+    await ctx.db.insert("actionLog", {
+      action: "team_created_by_admin",
+      detail: `Создана команда приложения «${name}»`,
+      createdAt: Date.now(),
+    });
+    return { teamId, name };
+  },
+});
+
 /** Organizer confirms a one-to-one mapping between an Encounter team and an app team. */
 export const linkEncounterTeam = mutation({
   args: {
