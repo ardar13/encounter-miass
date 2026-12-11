@@ -83,15 +83,14 @@ export const listMapObjects = query({
   handler: async (ctx, args) => {
     const team = await requireTeam(ctx, args.teamToken);
     const configs = await ctx.db.query("gameConfig").collect();
-    // Fail closed if configuration is missing or duplicated; never expose a field map ambiguously.
-    if (configs.length !== 1) return [];
-    const game = configs[0];
-    // During setup, authenticated teams may preview object locations, but captures remain disabled.
-    // Once live, enforce the configured time window; finished games expose no field map.
-    if (game.status === "finished") return [];
+    // Map preview is safe for authenticated teams even if the organizer has not
+    // configured the game yet or duplicate configs need cleanup. In ambiguous
+    // states, expose locations only and keep every capture disabled.
+    const game = configs.length === 1 ? configs[0] : null;
+    if (game?.status === "finished") return [];
     const now = Date.now();
-    if (game.status === "live" && now >= game.endsAt) return [];
-    const claimEnabled = game.status === "live" && now >= game.startsAt && now < game.endsAt;
+    if (game?.status === "live" && now >= game.endsAt) return [];
+    const claimEnabled = Boolean(game && game.status === "live" && now >= game.startsAt && now < game.endsAt);
     const objects = await ctx.db.query("mapObjects").collect();
     return objects.map(({ _id, code, kind, x, y, status, unique, points, claimedBy }) => ({
       _id, code, kind, x, y, status, unique, points, claimEnabled,
