@@ -81,6 +81,9 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const createAppTeam = useMutation(api.admin.createTeam);
   const linkEncounterTeam = useMutation(api.admin.linkEncounterTeam);
   const issueEncounterLaunchTicket = useMutation(api.admin.issueEncounterLaunchTicket);
+  const encounterLinks = useQuery(api.admin.encounterTeamLinksOverview, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
+  const reassignEncounterLink = useMutation(api.admin.reassignEncounterTeamLink);
+  const revokeEncounterLink = useMutation(api.admin.revokeEncounterTeamLink);
 
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
   if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={async()=>{try{const result = await login({adminSecret:secret});setToken(result.token);setSecret("");setEnabled(true);}catch(e){onNotice(e instanceof Error?e.message:"Ошибка проверки ключа");}}}>Открыть панель</button></section>;
@@ -124,6 +127,22 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       const url=window.location.origin+"/level#ticket="+result.ticket;
       setLaunchHtml('<iframe src="'+url+'" title="Игровой интерфейс Encounter" width="100%" height="760" style="border:0" allow="geolocation"></iframe>');
     },"Персональная ссылка запуска создана")}>Подтвердить связь и создать ссылку</button>
+    <h4>Существующие связи Encounter</h4>
+    {!encounterLinks ? <p>Загрузка связей…</p> : encounterLinks.length === 0 ? <p>Связей пока нет.</p> : encounterLinks.map((link:any)=><div className="rank" key={link._id}>
+      <span><b>Игра {link.encounterGameId} · команда {link.encounterTeamId}</b><br/>
+        <small>Команда приложения: {link.teamName} · {link.status === "verified" ? "подтверждена" : link.status === "revoked" ? "отозвана" : "ожидает проверки"} · {link.teamActive ? "активна" : "отключена"}</small>
+      </span>
+      {link.status === "verified" && <>
+        <button disabled={!encounterAppTeamId || encounterAppTeamId === link.teamId} onClick={()=>run(async()=>{
+          if(!window.confirm(`Переназначить связь игры ${link.encounterGameId}, команды ${link.encounterTeamId} с «${link.teamName}» на выбранную команду приложения?`)) return;
+          await reassignEncounterLink({adminToken:token,linkId:link._id,teamId:encounterAppTeamId as any});
+        },"Связь переназначена")}>Переназначить на выбранную команду</button>
+        <button onClick={()=>run(async()=>{
+          if(!window.confirm(`Отозвать связь игры ${link.encounterGameId}, команды ${link.encounterTeamId}?`)) return;
+          await revokeEncounterLink({adminToken:token,linkId:link._id});
+        },"Связь отозвана")}>Отвязать</button>
+      </>}
+    </div>)}
     {launchHtml && <div className="panel"><b>HTML для персонального задания Encounter</b><p>Вставь этот код в HTML первого задания, назначенного только указанной команде. Ссылка — секретный ключ команды.</p><textarea readOnly value={launchHtml} rows={4} /><button onClick={()=>{void navigator.clipboard?.writeText(launchHtml).then(()=>onNotice("HTML скопирован")).catch(()=>onNotice("Не удалось скопировать автоматически — выдели текст вручную"));}}>Скопировать HTML</button></div>}
 
     <h3>Состояние игры</h3>
