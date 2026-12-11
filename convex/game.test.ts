@@ -50,6 +50,17 @@ describe("public game data access", () => {
       .rejects.toThrow("Команда не найдена или отключена");
   });
 
+  it("allows map preview when live status is outside the configured time window, but keeps capture disabled", async () => {
+    const { t, token, objectId } = await setup({
+      status: "live",
+      startsAt: Date.now() + 60_000,
+      endsAt: Date.now() + 3_600_000,
+    });
+    const map = await t.query(api.game.listMapObjects, { teamToken: token });
+    expect(map).toHaveLength(1);
+    expect(map[0]).toMatchObject({ _id: objectId, claimEnabled: false });
+  });
+
   it("allows authenticated teams to preview the map during setup without enabling captures", async () => {
     const { t, token, objectId } = await setup({ status: "setup" });
     const map = await t.query(api.game.listMapObjects, { teamToken: token });
