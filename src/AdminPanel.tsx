@@ -117,7 +117,8 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       setLaunchHtml('<iframe src="'+url+'" title="Игровой интерфейс Encounter" width="100%" height="760" style="border:0" allow="geolocation"></iframe>');
     },"Персональная ссылка запуска создана")}>Подтвердить связь и создать ссылку</button>
     {launchHtml && <div className="panel"><b>HTML для персонального задания Encounter</b><p>Вставь этот код в HTML первого задания, назначенного только указанной команде. Ссылка — секретный ключ команды.</p><textarea readOnly value={launchHtml} rows={4} /><button onClick={()=>{void navigator.clipboard?.writeText(launchHtml).then(()=>onNotice("HTML скопирован")).catch(()=>onNotice("Не удалось скопировать автоматически — выдели текст вручную"));}}>Скопировать HTML</button></div>}
-\n    <h3>Состояние игры</h3>
+
+    <h3>Состояние игры</h3>
     <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
     <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
     <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
