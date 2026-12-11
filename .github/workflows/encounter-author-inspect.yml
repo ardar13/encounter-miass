@@ -1,32 +1,49 @@
-name: Encounter author-side read-only inspection
+name: Encounter Miass author-side read-only inspection
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - feature/economy-foundation
-      - encounter-sync-foundation
+    inputs:
+      game_id:
+        description: "Encounter game ID on miass.en.cx (read-only inspection only)"
+        required: true
+        default: "83309"
+        type: string
 
 permissions:
   contents: read
+
+concurrency:
+  group: encounter-miass-author-inspect-${{ inputs.game_id }}
+  cancel-in-progress: false
 
 jobs:
   inspect:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Validate target
+        env:
+          ENCOUNTER_GAME_ID: ${{ inputs.game_id }}
+        run: |
+          if ! [[ "$ENCOUNTER_GAME_ID" =~ ^[0-9]{1,20}$ ]]; then
+            echo "::error::Game ID must contain digits only."
+            exit 2
+          fi
+
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
           go-version: '1.27.0'
           cache: false
-      - name: Read author-side scenario (read-only)
+
+      - name: Read Miass author-side scenario (read-only)
         working-directory: integration/encounter-poller
         env:
-          ENCOUNTER_DOMAIN: tech.en.cx
-          ENCOUNTER_GAME_ID: '83319'
+          ENCOUNTER_DOMAIN: miass.en.cx
+          ENCOUNTER_GAME_ID: ${{ inputs.game_id }}
           ENCOUNTER_AUTHOR_LOGIN: ${{ secrets.ENCOUNTER_AUTHOR_LOGIN }}
           ENCOUNTER_AUTHOR_PASSWORD: ${{ secrets.ENCOUNTER_AUTHOR_PASSWORD }}
           AUTHOR_REPORT_PATH: ../../author-snapshot.json
@@ -35,10 +52,11 @@ jobs:
           test -n "$ENCOUNTER_AUTHOR_PASSWORD" || (echo "Missing ENCOUNTER_AUTHOR_PASSWORD secret" && exit 2)
           go mod download github.com/skrashevich/encx-cli
           go run -mod=mod ../encounter-author-inspect/main.go
+
       - name: Upload private scenario snapshot
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: encounter-author-snapshot-${{ github.run_id }}
+          name: encounter-miass-author-snapshot-${{ github.run_id }}
           path: author-snapshot.json
           retention-days: 1
