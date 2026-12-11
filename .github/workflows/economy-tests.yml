@@ -57,4 +57,11 @@ jobs:
       - name: Deploy Preview Convex development functions
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-        run: npx convex dev --once --typecheck disable
+        shell: bash
+        run: |
+          # Convex expects a literal pipe between deployment name and key.
+          # GitHub secret may have been pasted with the URL-encoded delimiter.
+          CONVEX_DEPLOY_KEY="${CONVEX_DEPLOY_KEY//%7C/|}"
+          CONVEX_DEPLOY_KEY="${CONVEX_DEPLOY_KEY//%7c/|}"
+          export CONVEX_DEPLOY_KEY
+          npx convex dev --once --typecheck disable
