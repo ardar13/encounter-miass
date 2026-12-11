@@ -4,10 +4,12 @@ on:
   pull_request:
     branches:
       - main
+      - encounter-sync-foundation
   push:
     branches:
       - feature/economy-foundation
       - encounter-sync-foundation
+      - feature/encounter-team-launch-tickets
 
 permissions:
   contents: read
