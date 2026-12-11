@@ -13,11 +13,11 @@ const PENDING_REGISTRATION_KEY = "encounter_pending_registration";
 
 
 
-export default function App({ encounterMode = false }: { encounterMode?: boolean }) {
+export default function App({ encounterMode = false, initialTeamToken = "", initialTeamName = "" }: { encounterMode?: boolean; initialTeamToken?: string; initialTeamName?: string }) {
   const [tab, setTab] = useState<Tab>("map");
   const [storageAvailable] = useState(() => isPersistentStorageAvailable());
-  const [token, setToken] = useState(() => readStoredValue(TOKEN_KEY) || "");
-  const [teamName, setTeamName] = useState(() => readStoredValue(NAME_KEY) || "");
+  const [token, setToken] = useState(() => initialTeamToken || readStoredValue(TOKEN_KEY) || "");
+  const [teamName, setTeamName] = useState(() => initialTeamName || readStoredValue(NAME_KEY) || "");
   const [playerToken, setPlayerToken] = useState(() => readStoredValue("encounter_player_token") || "");
   const [playerName, setPlayerName] = useState(() => readStoredValue("encounter_player_name") || "");
   const [newPlayerName, setNewPlayerName] = useState("");
