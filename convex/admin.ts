@@ -907,3 +907,91 @@ export const revokeEncounterTeamLink = mutation({
     return { ok: true, duplicate: false };
   },
 });
+
+/** Issue a team-scoped bearer ticket only for an organizer-verified Encounter mapping. */
+export const issueEncounterLaunchTicket = mutation({
+  args: {
+    adminToken: v.string(),
+    encounterGameId: v.string(),
+    encounterTeamId: v.string(),
+    expiresInHours: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const gameId = args.encounterGameId.trim();
+    const encounterTeamId = args.encounterTeamId.trim();
+    if (!/^[0-9]{1,20}$/.test(gameId) || !/^[0-9]{1,20}$/.test(encounterTeamId)) {
+      throw new Error("Некорректный ID игры или команды Encounter");
+    }
+    const link = await ctx.db.query("encounterTeamLinks")
+      .withIndex("by_game_team", (q) => q.eq("encounterGameId", gameId).eq("encounterTeamId", encounterTeamId))
+      .unique();
+    if (!link || link.status !== "verified") throw new Error("Сначала подтвердите связь команды Encounter с командой приложения");
+    const team = await ctx.db.get(link.teamId);
+    if (!team || !team.active) throw new Error("Команда приложения отключена или не найдена");
+    const hours = args.expiresInHours ?? 72;
+    if (!Number.isFinite(hours) || hours < 1 || hours > 168) throw new Error("Срок действия должен быть от 1 до 168 часов");
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const ticket = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    const now = Date.now();
+    const expiresAt = now + hours * 60 * 60_000;
+    await ctx.db.insert("encounterLaunchTickets", {
+      tokenHash: await digest(ticket), encounterGameId: gameId, encounterTeamId,
+      teamId: team._id, createdAt: now, expiresAt,
+    });
+    await ctx.db.insert("actionLog", {
+      teamId: team._id, action: "encounter_launch_ticket_issued",
+      detail: `Создана ссылка запуска Encounter ${gameId}/${encounterTeamId}, действует до ${new Date(expiresAt).toISOString()}`,
+      createdAt: now,
+    });
+    return { ok: true, ticket, expiresAt, teamName: team.name, encounterGameId: gameId, encounterTeamId };
+  },
+});
+
+/** Revoke one launch ticket by its database ID; existing device sessions remain separate. */
+export const revokeEncounterLaunchTicket = mutation({
+  args: { adminToken: v.string(), ticketId: v.id("encounterLaunchTickets") },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const ticket = await ctx.db.get(args.ticketId);
+    if (!ticket) throw new Error("Ссылка запуска не найдена");
+    if (ticket.revokedAt !== undefined) return { ok: true, duplicate: true };
+    await ctx.db.patch(ticket._id, { revokedAt: Date.now() });
+    await ctx.db.insert("actionLog", {
+      teamId: ticket.teamId, action: "encounter_launch_ticket_revoked",
+      detail: `Отозвана ссылка запуска Encounter ${ticket.encounterGameId}/${ticket.encounterTeamId}`,
+      createdAt: Date.now(),
+    });
+    return { ok: true, duplicate: false };
+  },
+});
+
+/** Public exchange: ticket possession is the proof; URL game/team parameters are never trusted. */
+export const exchangeEncounterLaunchTicket = mutation({
+  args: { ticket: v.string() },
+  handler: async (ctx, args) => {
+    if (!/^[a-f0-9]{64}$/i.test(args.ticket)) throw new Error("Некорректная ссылка запуска");
+    const tokenHash = await digest(args.ticket);
+    const ticket = await ctx.db.query("encounterLaunchTickets")
+      .withIndex("by_token_hash", (q) => q.eq("tokenHash", tokenHash)).unique();
+    const now = Date.now();
+    if (!ticket || ticket.revokedAt !== undefined || ticket.expiresAt <= now) {
+      throw new Error("Ссылка запуска недействительна или истекла. Обратитесь к организатору.");
+    }
+    const link = await ctx.db.query("encounterTeamLinks")
+      .withIndex("by_game_team", (q) => q.eq("encounterGameId", ticket.encounterGameId).eq("encounterTeamId", ticket.encounterTeamId))
+      .unique();
+    if (!link || link.status !== "verified" || link.teamId !== ticket.teamId) {
+      throw new Error("Связь команды отозвана. Обратитесь к организатору.");
+    }
+    const team = await ctx.db.get(ticket.teamId);
+    if (!team || !team.active) throw new Error("Команда отключена");
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const teamToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    await ctx.db.insert("teamSessions", {
+      tokenHash: await digest(teamToken), teamId: team._id, source: "encounter_launch",
+      createdAt: now, lastUsedAt: now,
+    });
+    return { ok: true, teamToken, teamName: team.name, encounterGameId: ticket.encounterGameId };
+  },
+});
