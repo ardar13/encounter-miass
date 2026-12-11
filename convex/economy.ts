@@ -8,12 +8,17 @@ async function digest(value: string): Promise<string> {
 }
 
 async function requireTeam(ctx: any, token: string) {
-  if (!token || token.length < 24) throw new Error("Неверный ключ команды");
-  const sessionToken = await digest(token);
-  const team = await ctx.db.query("teams")
-    .withIndex("by_session_token", (q: any) => q.eq("sessionToken", sessionToken))
-    .unique();
+  if (!/^[a-f0-9]{64}$/i.test(token)) throw new Error("Неверный ключ команды");
+  const tokenHash = await digest(token);
+  const legacy = await ctx.db.query("teams")
+    .withIndex("by_session_token", (q: any) => q.eq("sessionToken", tokenHash)).unique();
+  if (legacy && legacy.active) return legacy;
+  const session = await ctx.db.query("teamSessions")
+    .withIndex("by_token_hash", (q: any) => q.eq("tokenHash", tokenHash)).unique();
+  if (!session || session.revokedAt !== undefined) throw new Error("Сессия команды не найдена или отозвана");
+  const team = await ctx.db.get(session.teamId);
   if (!team || !team.active) throw new Error("Команда не найдена или отключена");
+  await ctx.db.patch(session._id, { lastUsedAt: Date.now() });
   return team;
 }
 
