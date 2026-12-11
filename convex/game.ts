@@ -118,10 +118,13 @@ export const listMapObjects = query({
     // configured the game yet or duplicate configs need cleanup. In ambiguous
     // states, expose locations only and keep every capture disabled.
     const game = configs.length === 1 ? configs[0] : null;
-    if (game?.status === "finished") return [];
     const now = Date.now();
-    if (game?.status === "live" && now >= game.endsAt) return [];
-    const claimEnabled = Boolean(game && game.status === "live" && now >= game.startsAt && now < game.endsAt);
+    // Preview map locations to authenticated teams regardless of game window.
+    // The field interaction remains strictly disabled unless the game is live
+    // and current server time is inside its configured interval.
+    const claimEnabled = Boolean(
+      game && game.status === "live" && now >= game.startsAt && now < game.endsAt
+    );
     const objects = await ctx.db.query("mapObjects").collect();
     return objects.map(({ _id, code, kind, x, y, status, unique, points, claimedBy }) => ({
       _id, code, kind, x, y, status, unique, points, claimEnabled,
