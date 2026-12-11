@@ -55,6 +55,24 @@ export const logout = mutation({
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
+export const encounterTeamLinksOverview = query({
+  args: { adminToken: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const links = await ctx.db.query("encounterTeamLinks").collect();
+    return await Promise.all(links
+      .sort((left, right) => right.linkedAt - left.linkedAt)
+      .map(async (link) => {
+        const team = await ctx.db.get(link.teamId);
+        return {
+          ...link,
+          teamName: team?.name ?? "Команда удалена",
+          teamActive: team?.active ?? false,
+        };
+      }));
+  },
+});
+
 export const overview = query({
   args: { adminToken: v.string() },
   handler: async (ctx, args) => {
@@ -930,6 +948,48 @@ export const revokeEncounterTeamLink = mutation({
       teamId: link.teamId, action: "encounter_team_link_revoked",
       detail: `Отозвана связь Encounter ${link.encounterGameId}/${link.encounterTeamId}`,
       createdAt: Date.now(),
+    });
+    return { ok: true, duplicate: false };
+  },
+});
+
+/** Explicitly move an existing Encounter mapping to another app team, preserving the row and audit history. */
+export const reassignEncounterTeamLink = mutation({
+  args: {
+    adminToken: v.string(),
+    linkId: v.id("encounterTeamLinks"),
+    teamId: v.id("teams"),
+  },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const link = await ctx.db.get(args.linkId);
+    if (!link || link.status !== "verified") {
+      throw new Error("Можно переназначить только действующую подтверждённую связь");
+    }
+    const team = await ctx.db.get(args.teamId);
+    if (!team || !team.active) throw new Error("Новая команда приложения не найдена или отключена");
+    if (link.teamId === args.teamId) return { ok: true, duplicate: true };
+
+    const conflicts = await ctx.db.query("encounterTeamLinks")
+      .withIndex("by_team", (q) => q.eq("teamId", args.teamId))
+      .collect();
+    const conflict = conflicts.find((candidate) =>
+      candidate._id !== link._id &&
+      candidate.encounterGameId === link.encounterGameId &&
+      candidate.status === "verified"
+    );
+    if (conflict) {
+      throw new Error("Эта команда приложения уже связана с другой командой в данной игре Encounter");
+    }
+
+    const previousTeam = await ctx.db.get(link.teamId);
+    const now = Date.now();
+    await ctx.db.patch(link._id, { teamId: args.teamId, linkedAt: now, verifiedAt: now });
+    await ctx.db.insert("actionLog", {
+      teamId: args.teamId,
+      action: "encounter_team_link_reassigned",
+      detail: `Связь Encounter ${link.encounterGameId}/${link.encounterTeamId} переназначена: ${previousTeam?.name ?? "неизвестная команда"} → ${team.name}`,
+      createdAt: now,
     });
     return { ok: true, duplicate: false };
   },
