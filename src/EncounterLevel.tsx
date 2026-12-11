@@ -48,3 +48,18 @@ export default function EncounterLevel() {
       setLoading(false);
     }
   }, [exchange]);
+
+  if (loading) {
+    return <main className="app-shell"><section className="panel content"><h2>Подключаем команду…</h2><p>Проверяем персональную ссылку и открываем игровой интерфейс.</p></section></main>;
+  }
+
+  if (error) {
+    return <main className="app-shell"><section className="panel content"><h2>Не удалось открыть игру</h2><p role="alert">{error}</p><p>Вернитесь в первое задание Encounter и откройте персональную ссылку команды ещё раз.</p></section></main>;
+  }
+
+  if (session || readStoredValue("encounter_team_token")) {
+    return <App encounterMode />;
+  }
+
+  return <main className="app-shell"><section className="panel content"><h2>Нет доступа к игре</h2><p>Откройте персональную ссылку из первого задания Encounter.</p></section></main>;
+}
