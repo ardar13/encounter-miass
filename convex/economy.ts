@@ -15,7 +15,7 @@ async function requireTeam(ctx: any, token: string) {
   if (legacy && legacy.active) return legacy;
   const session = await ctx.db.query("teamSessions")
     .withIndex("by_token_hash", (q: any) => q.eq("tokenHash", tokenHash)).unique();
-  if (!session || session.revokedAt !== undefined) throw new Error("Сессия команды не найдена или отозвана");
+  if (!session || session.revokedAt !== undefined || session.expiresAt <= Date.now()) throw new Error("Сессия команды не найдена, истекла или отозвана");
   const team = await ctx.db.get(session.teamId);
   if (!team || !team.active) throw new Error("Команда не найдена или отключена");
   return team;
