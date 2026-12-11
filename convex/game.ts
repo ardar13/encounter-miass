@@ -90,6 +90,7 @@ export const listMapObjects = query({
     // Once live, enforce the configured time window; finished games expose no field map.
     if (game.status === "finished") return [];
     const now = Date.now();
+    if (game.status === "live" && now >= game.endsAt) return [];
     const claimEnabled = game.status === "live" && now >= game.startsAt && now < game.endsAt;
     const objects = await ctx.db.query("mapObjects").collect();
     return objects.map(({ _id, code, kind, x, y, status, unique, points, claimedBy }) => ({
