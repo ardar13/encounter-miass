@@ -154,8 +154,12 @@ export const shareMyLocation = mutation({
     if (!Number.isFinite(args.measuredAt) || args.measuredAt > now + 60_000 || args.measuredAt < now - 5 * 60_000) {
       throw new Error("Координаты устарели. Запросите геопозицию повторно.");
     }
-    const config = await ctx.db.query("gameConfig").first();
-    if (!config || config.status !== "live" || now < config.startsAt || now > config.endsAt) {
+    const configs = await ctx.db.query("gameConfig").collect();
+    if (configs.length !== 1) {
+      throw new Error("Игровая конфигурация не настроена однозначно");
+    }
+    const config = configs[0];
+    if (config.status !== "live" || now < config.startsAt || now >= config.endsAt) {
       throw new Error("Передача геопозиции доступна только во время активной игры");
     }
     const consentAt = now;

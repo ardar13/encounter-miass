@@ -17,6 +17,12 @@ async function requireAdmin(ctx: any, token: string) {
   }
 }
 
+async function getSingleGameConfig(ctx: any) {
+  const configs = await ctx.db.query("gameConfig").collect();
+  if (configs.length > 1) throw new Error("Игровая конфигурация не настроена однозначно");
+  return configs[0] ?? null;
+}
+
 export const login = mutation({
   args: { adminSecret: v.string() },
   handler: async (ctx, args) => {
@@ -55,7 +61,7 @@ export const overview = query({
     await requireAdmin(ctx, args.adminToken);
     const objects = await ctx.db.query("mapObjects").collect();
     const teams = await ctx.db.query("teams").collect();
-    const config = await ctx.db.query("gameConfig").first();
+    const config = await getSingleGameConfig(ctx);
     const detailed = await Promise.all(objects.map(async (object) => {
       const links = await ctx.db.query("objectLoot")
         .withIndex("by_object", (q) => q.eq("objectId", object._id)).collect();
@@ -174,7 +180,7 @@ export const setGameStatus = mutation({
   handler: async (ctx, args) => {
     await requireAdmin(ctx, args.adminToken);
     if (args.endsAt <= args.startsAt || args.inventoryLimit < 1 || args.inventoryLimit > 100) throw new Error("Проверьте даты и лимит инвентаря");
-    const current = await ctx.db.query("gameConfig").first();
+    const current = await getSingleGameConfig(ctx);
     const value = { title: args.title.trim(), status: args.status, startsAt: args.startsAt, endsAt: args.endsAt, inventoryLimit: args.inventoryLimit };
     if (current) {
       const allowed: Record<string, string[]> = {
@@ -531,7 +537,7 @@ export const createResource = mutation({
   },
   handler: async (ctx, args) => {
     await requireAdmin(ctx, args.adminToken);
-    const game = await ctx.db.query("gameConfig").first();
+    const game = await getSingleGameConfig(ctx);
     if (!game || game.status !== "setup") throw new Error("Создавать ресурсы можно только до старта игры");
     const code = args.code.trim().toUpperCase(), name = args.name.trim(), unit = args.unit.trim();
     if (!/^[A-Z0-9_-]{2,24}$/.test(code) || name.length < 2 || unit.length < 1) {
@@ -692,9 +698,10 @@ export const liveDispatch = query({
   args: { adminToken: v.string() },
   handler: async (ctx, args) => {
     await requireAdmin(ctx, args.adminToken);
-    const config = await ctx.db.query("gameConfig").first();
+    const configs = await ctx.db.query("gameConfig").collect();
+    const config = configs.length === 1 ? configs[0] : null;
     const now = Date.now();
-    if (!config || config.status !== "live" || now < config.startsAt || now > config.endsAt) {
+    if (!config || config.status !== "live" || now < config.startsAt || now >= config.endsAt) {
       return { active: false, gameTitle: config?.title ?? null, players: [] };
     }
     // A manually shared point is considered current for ten minutes only.
@@ -779,5 +786,124 @@ export const activityLog = query({
     return [...fieldEvents, ...economyEvents]
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, 100);
+  },
+});
+
+
+/**
+ * Encounter roster bridge. Encounter participant IDs are imported by the
+ * organizer-side poller; this endpoint deliberately exposes only local team
+ * identities and existing links to an authenticated organizer.
+ */
+export const encounterLinkOverview = query({
+  args: { adminToken: v.string(), encounterGameId: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const gameId = args.encounterGameId.trim();
+    if (!/^[0-9]{1,20}$/.test(gameId)) throw new Error("Некорректный ID игры Encounter");
+    const [teams, links] = await Promise.all([
+      ctx.db.query("teams").collect(),
+      ctx.db.query("encounterTeamLinks").collect(),
+    ]);
+    const activeTeams = teams.filter((team) => team.active)
+      .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+    const gameLinks = links.filter((link) => link.encounterGameId === gameId);
+    return {
+      encounterGameId: gameId,
+      teams: activeTeams.map((team) => ({
+        teamId: team._id,
+        name: team.name,
+        linked: gameLinks.some((link) => link.teamId === team._id && link.status === "verified"),
+      })),
+      links: await Promise.all(gameLinks.map(async (link) => {
+        const team = await ctx.db.get(link.teamId);
+        return {
+          id: link._id,
+          encounterTeamId: link.encounterTeamId,
+          teamId: link.teamId,
+          teamName: team?.name ?? "(команда удалена)",
+          status: link.status,
+          linkedAt: link.linkedAt,
+          verifiedAt: link.verifiedAt ?? null,
+        };
+      })),
+    };
+  },
+});
+
+/** Organizer confirms a one-to-one mapping between an Encounter team and an app team. */
+export const linkEncounterTeam = mutation({
+  args: {
+    adminToken: v.string(),
+    encounterGameId: v.string(),
+    encounterTeamId: v.string(),
+    teamId: v.id("teams"),
+  },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const gameId = args.encounterGameId.trim();
+    const encounterTeamId = args.encounterTeamId.trim();
+    if (!/^[0-9]{1,20}$/.test(gameId) || !/^[0-9]{1,20}$/.test(encounterTeamId)) {
+      throw new Error("ID игры и ID команды Encounter должны быть положительными числами");
+    }
+    const team = await ctx.db.get(args.teamId);
+    if (!team || !team.active) throw new Error("Команда приложения не найдена или отключена");
+
+    const [sameEncounter, sameAppTeam] = await Promise.all([
+      ctx.db.query("encounterTeamLinks")
+        .withIndex("by_game_team", (q) => q.eq("encounterGameId", gameId).eq("encounterTeamId", encounterTeamId))
+        .unique(),
+      ctx.db.query("encounterTeamLinks")
+        .withIndex("by_team", (q) => q.eq("teamId", args.teamId))
+        .collect(),
+    ]);
+    if (sameEncounter && sameEncounter.status !== "revoked") {
+      if (sameEncounter.teamId !== args.teamId) {
+        throw new Error("Эта команда Encounter уже связана с другой командой приложения");
+      }
+      if (sameEncounter.status === "verified") return { ok: true, duplicate: true };
+    }
+    const conflicting = sameAppTeam.find((link) =>
+      link.encounterGameId === gameId &&
+      link.encounterTeamId !== encounterTeamId &&
+      link.status === "verified"
+    );
+    if (conflicting) throw new Error("Команда приложения уже связана с другой командой этой игры Encounter");
+
+    const now = Date.now();
+    if (sameEncounter) {
+      await ctx.db.patch(sameEncounter._id, {
+        teamId: args.teamId, status: "verified", linkedAt: now, verifiedAt: now,
+      });
+    } else {
+      await ctx.db.insert("encounterTeamLinks", {
+        encounterGameId: gameId, encounterTeamId, teamId: args.teamId,
+        status: "verified", linkedAt: now, verifiedAt: now,
+      });
+    }
+    await ctx.db.insert("actionLog", {
+      teamId: args.teamId, action: "encounter_team_linked",
+      detail: `Связана команда Encounter ${gameId}/${encounterTeamId} с командой приложения ${team.name}`,
+      createdAt: now,
+    });
+    return { ok: true, duplicate: false };
+  },
+});
+
+/** Revoke a mapping without deleting its audit history. */
+export const revokeEncounterTeamLink = mutation({
+  args: { adminToken: v.string(), linkId: v.id("encounterTeamLinks") },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const link = await ctx.db.get(args.linkId);
+    if (!link) throw new Error("Связь Encounter не найдена");
+    if (link.status === "revoked") return { ok: true, duplicate: true };
+    await ctx.db.patch(link._id, { status: "revoked" });
+    await ctx.db.insert("actionLog", {
+      teamId: link.teamId, action: "encounter_team_link_revoked",
+      detail: `Отозвана связь Encounter ${link.encounterGameId}/${link.encounterTeamId}`,
+      createdAt: Date.now(),
+    });
+    return { ok: true, duplicate: false };
   },
 });

@@ -51,6 +51,51 @@ async function balance(t: any, teamId: any) {
 }
 
 describe("economy trade offers", () => {
+  it("fails closed when the game configuration is missing or ambiguous", async () => {
+    const { t, senderToken, recipientId } = await setup();
+    await t.run(async (ctx) => {
+      const configs = await ctx.db.query("gameConfig").collect();
+      for (const config of configs) await ctx.db.delete(config._id);
+    });
+    await expect(t.mutation(api.economy.transferResource, {
+      teamToken: senderToken, recipientTeamId: recipientId, resourceCode: "CAPITAL",
+      amount: 5, idempotencyKey: "transfer-no-game-config-01",
+    })).rejects.toThrow("Игровая конфигурация не настроена однозначно");
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      for (let i = 0; i < 2; i++) await ctx.db.insert("gameConfig", {
+        title: `Дублирующая конфигурация ${i}`, status: "live",
+        startsAt: now - 60_000, endsAt: now + 60_000, inventoryLimit: 12,
+      });
+    });
+    await expect(t.mutation(api.economy.transferResource, {
+      teamToken: senderToken, recipientTeamId: recipientId, resourceCode: "CAPITAL",
+      amount: 5, idempotencyKey: "transfer-duplicate-game-config-01",
+    })).rejects.toThrow("Игровая конфигурация не настроена однозначно");
+  });
+
+  it("blocks new operations before start and after the configured end time", async () => {
+    const { t, senderToken, recipientId, senderId } = await setup();
+    const gameId = await t.run(async (ctx) => {
+      const game = await ctx.db.query("gameConfig").first();
+      if (!game) throw new Error("missing game");
+      await ctx.db.patch(game._id, { startsAt: Date.now() + 60_000 });
+      return game._id;
+    });
+    await expect(t.mutation(api.economy.transferResource, {
+      teamToken: senderToken, recipientTeamId: recipientId, resourceCode: "CAPITAL",
+      amount: 5, idempotencyKey: "transfer-before-start-01",
+    })).rejects.toThrow("только во время игры");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(gameId, { startsAt: Date.now() - 120_000, endsAt: Date.now() - 60_000 });
+    });
+    await expect(t.mutation(api.economy.transferResource, {
+      teamToken: senderToken, recipientTeamId: recipientId, resourceCode: "CAPITAL",
+      amount: 5, idempotencyKey: "transfer-after-end-01",
+    })).rejects.toThrow("только во время игры");
+    expect(await balance(t, senderId)).toBe(100);
+  });
+
   it("blocks new resource operations outside a live game but preserves idempotent retries", async () => {
     const { t, senderToken, recipientId, senderId } = await setup();
     const first = await t.mutation(api.economy.transferResource, {
@@ -652,10 +697,6 @@ describe("one-way bank exchange", () => {
 describe("store purchases", () => {
   async function addStoreFixture(t: any, senderId: any) {
     return await t.run(async (ctx: any) => {
-      await ctx.db.insert("gameConfig", {
-        title: "Тест магазина", status: "live", startsAt: Date.now() - 1000,
-        endsAt: Date.now() + 60_000, inventoryLimit: 12,
-      });
       return await ctx.db.insert("storeCatalog", {
         code: "CLUE_PACK", title: "Пакет подсказок", description: "Тестовый товар",
         priceResourceCode: "CAPITAL", priceAmount: 20,
@@ -801,6 +842,35 @@ describe("store purchases", () => {
     expect(state.item?.stockSold).toBe(1);
     expect(state.purchases).toHaveLength(1);
     expect((state.sender?.amount ?? 0) + (state.recipient?.amount ?? 0)).toBe(130);
+  });
+
+  it("blocks store purchases before start and after game end", async () => {
+    const { t, senderToken, senderId } = await setup();
+    const itemId = await addStoreFixture(t, senderId);
+    const gameId = await t.run(async (ctx) => {
+      const game = await ctx.db.query("gameConfig").first();
+      if (!game) throw new Error("missing game");
+      await ctx.db.patch(game._id, { startsAt: Date.now() + 60_000 });
+      return game._id;
+    });
+    await expect(t.mutation(api.economy.purchaseStoreItem, {
+      teamToken: senderToken, catalogItemId: itemId, idempotencyKey: "store-before-start-01",
+    })).rejects.toThrow("только во время игры");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(gameId, { startsAt: Date.now() - 120_000, endsAt: Date.now() - 60_000 });
+    });
+    await expect(t.mutation(api.economy.purchaseStoreItem, {
+      teamToken: senderToken, catalogItemId: itemId, idempotencyKey: "store-after-end-01",
+    })).rejects.toThrow("только во время игры");
+    const state = await t.run(async (ctx) => ({
+      balance: await ctx.db.query("teamBalances")
+        .withIndex("by_team_resource", (q) => q.eq("teamId", senderId).eq("resourceCode", "CAPITAL")).unique(),
+      item: await ctx.db.get(itemId),
+      purchases: await ctx.db.query("storePurchases").collect(),
+    }));
+    expect(state.balance?.amount).toBe(100);
+    expect(state.item?.stockSold).toBe(0);
+    expect(state.purchases).toHaveLength(0);
   });
 
   it("rejects purchase when game is not live", async () => {

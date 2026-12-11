@@ -19,8 +19,8 @@ The current inspector is read-only. It does NOT create/edit/delete levels, tasks
 Known limitation: current read methods do not enumerate all uploaded/embedded media assets or whole-game bonuses. The report marks asset enumeration as unsupported; zero discovered assets must not be interpreted as proof that no media exists in Encounter.
 
 Required environment:
-- `ENCOUNTER_DOMAIN=tech.en.cx`
-- `ENCOUNTER_GAME_ID=83319`
+- `ENCOUNTER_DOMAIN=miass.en.cx`
+- `ENCOUNTER_GAME_ID=83309`
 - `ENCOUNTER_AUTHOR_LOGIN`
 - `ENCOUNTER_AUTHOR_PASSWORD`
 - optional `AUTHOR_REPORT_PATH`
@@ -29,8 +29,8 @@ Never commit the JSON snapshot, credentials, cookies, tokens, HAR files or raw s
 
 
 ## Current source selected for the "12 chairs" test
-- Domain: `tech.en.cx`
-- Game ID: `83319`
+- Domain: `miass.en.cx`
+- Game ID: `83309`
 - Game title supplied by the organizer: `Ардарство`
 
-This is the TEST game on `tech.en.cx`, game ID `83319` (verified from the organiser game list; the previously supplied `1064` is not the API game ID). The original production game remains on the Miass domain and is outside the scope of this workflow. The workflow is read-only: it verifies that game 83319 appears in the organiser game list, then reads its levels and scenario data. It does not create, edit, delete, clone, deliver or launch a game. Never point this workflow at the Miass production game.
+This is the Miass game ID `83309`, used only for explicitly triggered read-only inspection. The workflow verifies that the game appears in the organiser game list, then reads its levels and scenario data. It does not create, edit, delete, clone, deliver or launch a game. Never point this workflow at another game without explicit approval.

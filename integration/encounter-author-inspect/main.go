@@ -18,6 +18,7 @@ type TaskEntry struct { ID int `json:"id"`; Data *encx.AdminTask `json:"data,omi
 type HintEntry struct { ID int `json:"id"`; Data *encx.AdminHint `json:"data,omitempty"`; Error string `json:"error,omitempty"` }
 type BonusEntry struct { ID int `json:"id"`; Data *encx.AdminBonus `json:"data,omitempty"`; Error string `json:"error,omitempty"` }
 type MessageEntry struct { ID int `json:"id"`; Data *encx.AdminGameMessage `json:"data,omitempty"`; Error string `json:"error,omitempty"` }
+type EncounterTeam struct { TeamID int `json:"teamId"`; Name string `json:"name"`; Status int `json:"status"`; Participants int `json:"participants"` }
 
 type LevelAudit struct {
  Number int `json:"number"`
@@ -30,6 +31,7 @@ type LevelAudit struct {
  Bonuses []BonusEntry `json:"bonuses"`
  Sectors []encx.AdminSector `json:"sectors"`
  Messages []MessageEntry `json:"messages"`
+ Teams []encx.AdminTeam `json:"teams"`
  Errors []string `json:"errors,omitempty"`
 }
 type Report struct {
@@ -44,6 +46,10 @@ type Report struct {
  Complete bool `json:"complete"`
  Scenario any `json:"scenario"`
  LevelAudits []LevelAudit `json:"levelAudits"`
+ EncounterTeams []EncounterTeam `json:"encounterTeams"`
+ ActionMonitor []encx.AdminActionMonitorEntry `json:"actionMonitor"`
+ ActionMonitorError string `json:"actionMonitorError,omitempty"`
+ RosterError string `json:"rosterError,omitempty"`
  AssetEnumeration string `json:"assetEnumeration"`
  InspectionSummary string `json:"inspectionSummary"`
 }
@@ -55,9 +61,10 @@ func required(k string) string {
 }
 
 func readLevelAudit(ctx context.Context, c *encx.Client, gameID int, l Level) LevelAudit {
- a:=LevelAudit{Number:l.Number,ID:l.ID,Name:l.Name,Tasks:[]TaskEntry{},Hints:[]HintEntry{},Bonuses:[]BonusEntry{},Sectors:[]encx.AdminSector{},Messages:[]MessageEntry{}}
+ a:=LevelAudit{Number:l.Number,ID:l.ID,Name:l.Name,Tasks:[]TaskEntry{},Hints:[]HintEntry{},Bonuses:[]BonusEntry{},Sectors:[]encx.AdminSector{},Messages:[]MessageEntry{},Teams:[]encx.AdminTeam{}}
  if n,comment,err:=c.AdminGetComment(ctx,gameID,l.Number); err!=nil { a.Errors=append(a.Errors,"comment: "+err.Error()) } else { if n!="" { a.Name=n }; a.Comment=comment }
  if v,err:=c.AdminGetLevelSettings(ctx,gameID,l.Number); err!=nil { a.Errors=append(a.Errors,"settings: "+err.Error()) } else { a.Settings=v }
+ if v,err:=c.AdminGetTeams(ctx,gameID,l.Number); err!=nil { a.Errors=append(a.Errors,"teams: "+err.Error()) } else { a.Teams=v }
 
  ids,err:=c.AdminGetTaskIds(ctx,gameID,l.Number)
  if err!=nil { a.Errors=append(a.Errors,"task IDs: "+err.Error()) } else { sort.Ints(ids); for _,id:=range ids { e:=TaskEntry{ID:id}; e.Data,err=c.AdminGetTask(ctx,gameID,l.Number,id); if err!=nil { e.Error=err.Error() }; a.Tasks=append(a.Tasks,e) } }
@@ -96,7 +103,33 @@ func main() {
  if doc==nil { fatal("read author scenario export",errors.New("empty scenario document"),login,password) }
  if doc.GameID!=0&&doc.GameID!=gameID { fatal("validate scenario identity",fmt.Errorf("scenario game id mismatch: %d",doc.GameID),login,password) }
  sort.Slice(levels,func(i,j int)bool{return levels[i].Number<levels[j].Number})
- report:=Report{GeneratedAt:time.Now().UTC(),Domain:domain,GameID:gameID,Engine:string(client.Engine()),ScenarioTitle:doc.GameTitle,Scenario:doc,AssetEnumeration:"not_supported_by_current_read_methods",ExpectedLevels:len(levels)}
+
+ report:=Report{GeneratedAt:time.Now().UTC(),Domain:domain,GameID:gameID,Engine:string(client.Engine()),ScenarioTitle:doc.GameTitle,Scenario:doc,EncounterTeams:[]EncounterTeam{},AssetEnumeration:"not_supported_by_current_read_methods",ExpectedLevels:len(levels)}
+ // Read the organizer action monitor. Number is retained as the source row identifier;
+ // later polling must verify whether it is stable and monotonic before ingestion.
+ if entries, monitorErr := client.AdminGetActionMonitor(ctx, gameID); monitorErr != nil {
+  report.ActionMonitorError = monitorErr.Error()
+ } else { report.ActionMonitor = entries }
+ // Read the organizer roster once. It contains Encounter team IDs used for
+ // an explicit one-to-one mapping in the companion application.
+ participants, rosterErr := client.AdminGetPlayers(ctx, gameID)
+ if rosterErr != nil {
+  report.RosterError = rosterErr.Error()
+ } else {
+  byTeam := map[int]*EncounterTeam{}
+  for _, p := range participants {
+   if p.TeamID <= 0 { continue }
+   row := byTeam[p.TeamID]
+   if row == nil { row = &EncounterTeam{TeamID:p.TeamID,Name:p.Name,Status:p.Status}; byTeam[p.TeamID]=row }
+   row.Participants++
+  }
+  teamIDs := make([]int,0,len(byTeam))
+  for id := range byTeam { teamIDs=append(teamIDs,id) }
+  sort.Ints(teamIDs)
+  for _,id := range teamIDs { report.EncounterTeams=append(report.EncounterTeams,*byTeam[id]) }
+ }
+
+
  for _,l:=range levels { report.Levels=append(report.Levels,Level{Number:l.Number,ID:l.ID,Name:l.Name}) }
  if len(report.Levels)==0 { fatal("validate author level list",errors.New("admin API returned no levels"),login,password) }
  if len(doc.Levels)>0&&len(doc.Levels)!=len(levels) { fatal("validate scenario completeness",fmt.Errorf("scenario export has %d levels but admin list has %d; refusing mismatched snapshot",len(doc.Levels),len(levels)),login,password) }

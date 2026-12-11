@@ -18,8 +18,13 @@ async function requireTeam(ctx: any, token: string) {
 }
 
 async function requireLiveGame(ctx: any) {
-  const game = await ctx.db.query("gameConfig").first();
-  if (!game || game.status !== "live") throw new Error("Операции с экономикой доступны только во время игры");
+  const configs = await ctx.db.query("gameConfig").collect();
+  if (configs.length !== 1) throw new Error("Игровая конфигурация не настроена однозначно");
+  const game = configs[0];
+  const now = Date.now();
+  if (game.status !== "live" || now < game.startsAt || now >= game.endsAt) {
+    throw new Error("Операции с экономикой доступны только во время игры (в пределах установленного времени)");
+  }
   return game;
 }
 
@@ -710,8 +715,7 @@ export const purchaseStoreItem = mutation({
       }
       return { ok: true, duplicate: true, purchaseId: prior._id, rewardAmount: prior.rewardAmount };
     }
-    const game = await ctx.db.query("gameConfig").first();
-    if (!game || game.status !== "live") throw new Error("Покупки доступны только во время игры");
+    await requireLiveGame(ctx);
     const item = await ctx.db.get(args.catalogItemId);
     if (!item || !item.active) throw new Error("Товар отсутствует или снят с продажи");
     // Catalog rows are normally created by the admin mutation, but validate persisted values
@@ -846,8 +850,7 @@ export const createAuction = mutation({
       if(!same) throw new Error("Ключ аукциона уже использован для другого лота");
       return {ok:true,duplicate:true,auctionId:prior._id};
     }
-    const game=await ctx.db.query("gameConfig").first();
-    if(!game||game.status!=="live") throw new Error("Аукционы доступны только во время игры");
+    const game=await requireLiveGame(ctx);
     if(!Number.isSafeInteger(args.endsAt)||args.endsAt<=now+5_000||args.endsAt>now+24*60*60_000||args.endsAt>game.endsAt)
       throw new Error("Аукцион должен завершаться не ранее чем через 5 секунд, не позднее чем через 24 часа и до окончания игры");
     const [lotType,bidType]=await Promise.all([

@@ -64,9 +64,12 @@ export const listMapObjects = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
     const team = await requireTeam(ctx, args.teamToken);
-    const game = await ctx.db.query("gameConfig").first();
+    const configs = await ctx.db.query("gameConfig").collect();
+    // Fail closed if configuration is missing or duplicated; never expose a field map ambiguously.
+    if (configs.length !== 1) return [];
+    const game = configs[0];
     // Do not expose the field map before the game is live or after it ends.
-    if (!game || game.status !== "live" || Date.now() < game.startsAt || Date.now() > game.endsAt) return [];
+    if (game.status !== "live" || Date.now() < game.startsAt || Date.now() >= game.endsAt) return [];
     const objects = await ctx.db.query("mapObjects").collect();
     return objects.map(({ _id, code, kind, x, y, status, unique, points, claimedBy }) => ({
       _id, code, kind, x, y, status, unique, points,
@@ -80,8 +83,10 @@ export const captureStats = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
     await requireTeam(ctx, args.teamToken);
-    const game = await ctx.db.query("gameConfig").first();
-    if (!game || game.status !== "live" || Date.now() < game.startsAt || Date.now() > game.endsAt) return [];
+    const configs = await ctx.db.query("gameConfig").collect();
+    if (configs.length !== 1) return [];
+    const game = configs[0];
+    if (game.status !== "live" || Date.now() < game.startsAt || Date.now() >= game.endsAt) return [];
     return (await ctx.db.query("teams").collect())
       .filter((team) => team.active)
       .sort((a, b) => b.score - a.score)
@@ -150,7 +155,7 @@ export const claimObject = mutation({
     const claimTime = Date.now();
     if (config.status !== "live") throw new Error("Игра сейчас не активна");
     if (claimTime < config.startsAt) throw new Error("Игра ещё не началась");
-    if (claimTime > config.endsAt) throw new Error("Время игры завершено");
+    if (claimTime >= config.endsAt) throw new Error("Время игры завершено");
 
     const inventory = await ctx.db.query("teamInventory")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
