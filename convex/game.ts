@@ -97,6 +97,12 @@ export const mapDiagnostics = query({
       objectsCount: objects.length,
       configurationsCount: configs.length,
       gameStatus: configs.length === 1 ? configs[0].status : "неоднозначно",
+      startsAt: configs.length === 1 ? configs[0].startsAt : null,
+      endsAt: configs.length === 1 ? configs[0].endsAt : null,
+      serverNow: Date.now(),
+      mapHiddenReason: configs.length !== 1 ? "configuration_count" :
+        configs[0].status === "finished" ? "game_finished" :
+        configs[0].status === "live" && Date.now() >= configs[0].endsAt ? "game_time_expired" : "none",
       availableCount: objects.filter((object) => object.status === "available").length,
       lockedCount: objects.filter((object) => object.status === "locked").length,
     };
