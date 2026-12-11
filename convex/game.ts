@@ -78,6 +78,31 @@ export const createTeam = mutation({
   },
 });
 
+export const mapDiagnostics = query({
+  args: { teamToken: v.string() },
+  handler: async (ctx, args) => {
+    let team: any = null;
+    try {
+      team = await requireTeam(ctx, args.teamToken);
+    } catch (error) {
+      return { authorized: false, error: error instanceof Error ? error.message : "Ошибка авторизации" };
+    }
+    const [objects, configs] = await Promise.all([
+      ctx.db.query("mapObjects").collect(),
+      ctx.db.query("gameConfig").collect(),
+    ]);
+    return {
+      authorized: true,
+      teamName: team.name,
+      objectsCount: objects.length,
+      configurationsCount: configs.length,
+      gameStatus: configs.length === 1 ? configs[0].status : "неоднозначно",
+      availableCount: objects.filter((object) => object.status === "available").length,
+      lockedCount: objects.filter((object) => object.status === "locked").length,
+    };
+  },
+});
+
 export const listMapObjects = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
