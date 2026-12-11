@@ -989,8 +989,9 @@ export const exchangeEncounterLaunchTicket = mutation({
     const bytes = crypto.getRandomValues(new Uint8Array(32));
     const teamToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
     await ctx.db.insert("teamSessions", {
-      tokenHash: await digest(teamToken), teamId: team._id, source: "encounter_launch",
-      createdAt: now, expiresAt: now + 30 * 24 * 60 * 60_000, lastUsedAt: now,
+      tokenHash: await digest(teamToken), teamId: team._id,
+      encounterGameId: ticket.encounterGameId, encounterTeamId: ticket.encounterTeamId,
+      source: "encounter_launch", createdAt: now, expiresAt: now + 30 * 24 * 60 * 60_000, lastUsedAt: now,
     });
     return { ok: true, teamToken, teamName: team.name, encounterGameId: ticket.encounterGameId };
   },
