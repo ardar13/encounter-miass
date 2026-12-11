@@ -188,6 +188,7 @@ export default defineSchema({
     teamId: v.id("teams"),
     source: v.union(v.literal("encounter_launch"), v.literal("legacy")),
     createdAt: v.number(),
+    expiresAt: v.number(),
     lastUsedAt: v.number(),
     revokedAt: v.optional(v.number()),
   }).index("by_token_hash", ["tokenHash"]).index("by_team", ["teamId"]),
