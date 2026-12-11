@@ -18,7 +18,6 @@ async function requireTeam(ctx: any, token: string) {
   if (!session || session.revokedAt !== undefined) throw new Error("Сессия команды не найдена или отозвана");
   const team = await ctx.db.get(session.teamId);
   if (!team || !team.active) throw new Error("Команда не найдена или отключена");
-  await ctx.db.patch(session._id, { lastUsedAt: Date.now() });
   return team;
 }
 
