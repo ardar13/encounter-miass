@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { readStoredValue } from "./storage";
 import { useMutation } from "convex/react";
 import { anyApi } from "convex/server";
 import App from "./App";
@@ -16,12 +17,14 @@ export default function EncounterLevel() {
   const [session, setSession] = useState<{ token: string; name: string } | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const exchangeStarted = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     const ticket = fragment.get("ticket") || "";
-    if (ticket) {
+    if (ticket && !exchangeStarted.current) {
+      exchangeStarted.current = true;
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
       void exchange({ ticket }).then((result: any) => {
         if (cancelled) return;
@@ -40,8 +43,11 @@ export default function EncounterLevel() {
           setLoading(false);
         }
       });
-    } else {
+    } else if (!ticket && readStoredValue("encounter_team_token")) {
       // A previously issued device session is allowed to resume on this device.
+      setLoading(false);
+    } else if (!ticket) {
+      setError("Нет ссылки запуска для вашей команды. Откройте персональную ссылку из первого задания Encounter.");
       setLoading(false);
     }
     return () => { cancelled = true; };
