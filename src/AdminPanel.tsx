@@ -49,7 +49,8 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [storeRewardAmount,setStoreRewardAmount] = useState("1");
   const [storeStockLimit,setStoreStockLimit] = useState("");
   const [storeTeamLimit,setStoreTeamLimit] = useState("");
-  const [encounterGameId,setEncounterGameId] = useState("83309");
+  const [newTeamName,setNewTeamName] = useState("");
+  const [encounterGameId,setEncounterGameId] = useState("");
   const [encounterTeamId,setEncounterTeamId] = useState("");
   const [encounterAppTeamId,setEncounterAppTeamId] = useState("");
   const [launchHtml,setLaunchHtml] = useState("");
@@ -77,6 +78,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const liveDispatch = useQuery(api.admin.liveDispatch, enabled && token ? {adminToken:token} : "skip") as any;
   const activityLog = useQuery(api.admin.activityLog, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
   const adminCancelAuction = useMutation(api.economy.adminCancelAuction);
+  const createAppTeam = useMutation(api.admin.createTeam);
   const linkEncounterTeam = useMutation(api.admin.linkEncounterTeam);
   const issueEncounterLaunchTicket = useMutation(api.admin.issueEncounterLaunchTicket);
 
@@ -101,12 +103,18 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
     <h3>Объекты</h3>
     {data.objects.map((o:any)=><div className="rank" key={o._id}><span><b>{o.code}</b> — {o.title}<br/><small>{o.x}%, {o.y}% · {o.points} стат. очков · {o.loot.length} предметов · {o.status}</small></span><button onClick={()=>run(()=>update({adminToken:token,objectId:o._id,status:o.status==="locked"?"available":o.status==="available"?"locked":"available"}),"Статус объекта изменён")}>{o.status==="locked"?"Открыть":o.status==="taken"?"Сбросить":"Закрыть"}</button><button onClick={()=>setObjectId(o._id)}>Добавить предмет</button></div>)}
     {objectId && <div className="panel"><h3>Предмет к объекту</h3><label>Название<input value={lootTitle} onChange={e=>setLootTitle(e.target.value)}/></label><label>Описание<input value={lootDescription} onChange={e=>setLootDescription(e.target.value)}/></label><label>Содержимое документа (если есть)<textarea value={documentContent} onChange={e=>setDocumentContent(e.target.value)} rows={5} placeholder="Полный текст секретного документа"/></label><label>Код ключа для открытия (необязательно)<input value={requiredBonusKeyCode} onChange={e=>setRequiredBonusKeyCode(e.target.value)} placeholder="KEY-01 … KEY-07"/></label><div className="questions"><label>Категория<select value={lootCategory} onChange={e=>setLootCategory(e.target.value as any)}><option value="document">Документ</option><option value="finance">Финансы</option><option value="identity">Личность</option><option value="key">Ключ</option><option value="evidence">Доказательство</option><option value="false_lead">Ложный след</option></select></label><label>Вес<input type="number" value={lootWeight} onChange={e=>setLootWeight(e.target.value)}/></label></div><button className="primary" onClick={()=>run(async()=>{await addLoot({adminToken:token,objectId,title:lootTitle,description:lootDescription,category:lootCategory,weight:Number(lootWeight),documentContent:documentContent||undefined,requiredBonusKeyCode:requiredBonusKeyCode||undefined});setLootTitle("");setLootDescription("");setDocumentContent("");setRequiredBonusKeyCode("");setObjectId("");},"Предмет добавлен")}>Сохранить предмет</button></div>}
+    <h3>Создать команду приложения для теста</h3>
+    <p>Создаётся отдельная команда с нулевым балансом. Секреты команды в браузер не выводятся.</p>
+    <div className="questions">
+      <label>Название команды<input value={newTeamName} onChange={e=>setNewTeamName(e.target.value)} maxLength={40} placeholder="Например, Тестовая команда 1"/></label>
+    </div>
+    <button className="primary" disabled={newTeamName.trim().length<2||newTeamName.trim().length>40} onClick={()=>run(async()=>{await createAppTeam({adminToken:token,name:newTeamName});setNewTeamName("");}, "Команда приложения создана")}>Создать команду</button>
     <h3>Команды</h3>{data.teams.map((t:any)=><div className="rank" key={t._id}><span>{t.name} · {t.score} стат. очков</span><button onClick={()=>run(()=>setTeam({adminToken:token,teamId:t._id,active:!t.active}),"Статус команды изменён")}>{t.active?"Отключить":"Включить"}</button></div>)}
 
     <h3>Интеграция с Encounter: персональный запуск команды</h3>
     <p>Укажи ID команды из состава игры Encounter и соответствующую команду приложения. Сначала фиксируется проверенная связь, затем создаётся секретная ссылка. Ссылка действует 72 часа и может открываться на нескольких устройствах команды; не публикуй её в общем доступе.</p>
     <div className="questions">
-      <label>ID игры Encounter<input value={encounterGameId} onChange={e=>setEncounterGameId(e.target.value)} /></label>
+      <label>ID игры Encounter<input value={encounterGameId} onChange={e=>setEncounterGameId(e.target.value)} placeholder="ID тестовой игры" /></label>
       <label>ID команды Encounter<input value={encounterTeamId} onChange={e=>setEncounterTeamId(e.target.value)} placeholder="ID из списка участников Encounter" /></label>
       <label>Команда приложения<select value={encounterAppTeamId} onChange={e=>setEncounterAppTeamId(e.target.value)}><option value="">Выберите команду</option>{data.teams.filter((t:any)=>t.active).map((t:any)=><option key={t._id} value={t._id}>{t.name}</option>)}</select></label>
     </div>
