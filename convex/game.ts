@@ -115,13 +115,14 @@ export const captureStats = query({
 export const myInventory = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
-    // A disabled team must not crash the whole client; let the admin re-enable it.
-    if (!args.teamToken || args.teamToken.length < 24) return [];
-    const sessionToken = await digest(args.teamToken);
-    const team = await ctx.db.query("teams")
-      .withIndex("by_session_token", (q) => q.eq("sessionToken", sessionToken))
-      .unique();
-    if (!team || !team.active) return [];
+    // Keep the historical empty-list behavior for invalid or disabled teams,
+    // while accepting organizer-issued Encounter device sessions.
+    let team: any;
+    try {
+      team = await requireTeam(ctx, args.teamToken);
+    } catch {
+      return [];
+    }
     const rows = await ctx.db.query("teamInventory")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
     const ownedKeys = await ctx.db.query("teamBonusKeys")
