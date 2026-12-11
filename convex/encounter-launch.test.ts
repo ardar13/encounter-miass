@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import { convexTest } from "convex-test";
+import { api } from "./_generated/api";
+import schema from "./schema";
+
+const modules = import.meta.glob("./**/*.ts");
+const adminToken = "launch-test-admin-token-00000000000000000000000000000000";
+const gameId = "83309";
+const encounterTeamId = "987654";
+
+async function hash(value: string) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function setup() {
+  const t = convexTest(schema, modules);
+  const now = Date.now();
+  const ids = await t.run(async (ctx) => {
+    const teamId = await ctx.db.insert("teams", {
+      name: "Проверочная команда", sessionToken: await hash("legacy-team-token-000000000000000000000000000000000000000000000000"),
+      score: 0, createdAt: now, active: true,
+    });
+    await ctx.db.insert("adminSessions", {
+      tokenHash: await hash(adminToken), createdAt: now, expiresAt: now + 60 * 60_000, lastUsedAt: now,
+    });
+    const linkId = await ctx.db.insert("encounterTeamLinks", {
+      encounterGameId: gameId, encounterTeamId, teamId, status: "verified",
+      linkedAt: now, verifiedAt: now,
+    });
+    return { teamId, linkId };
+  });
+  return { t, ...ids };
+}
+
+describe("Encounter launch tickets", () => {
+  it("issues only for verified mapping, stores only a digest, and exchanges into a device session", async () => {
+    const { t, teamId } = await setup();
+    const issued = await t.mutation(api.admin.issueEncounterLaunchTicket, {
+      adminToken, encounterGameId: gameId, encounterTeamId, expiresInHours: 24,
+    });
+    expect(issued.ticket).toMatch(/^[a-f0-9]{64}$/);
+    expect(issued.teamName).toBe("Проверочная команда");
+
+    const stored = await t.run((ctx) => ctx.db.query("encounterLaunchTickets").collect());
+    expect(stored).toHaveLength(1);
+    expect(stored[0].tokenHash).toBe(await hash(issued.ticket));
+    expect(stored[0].tokenHash).not.toBe(issued.ticket);
+
+    const exchanged = await t.mutation(api.admin.exchangeEncounterLaunchTicket, { ticket: issued.ticket });
+    expect(exchanged.teamToken).toMatch(/^[a-f0-9]{64}$/);
+    expect(exchanged.teamName).toBe("Проверочная команда");
+
+    const sessions = await t.run((ctx) => ctx.db.query("teamSessions").collect());
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0].teamId).toBe(teamId);
+    expect(sessions[0].tokenHash).toBe(await hash(exchanged.teamToken));
+    expect(sessions[0].tokenHash).not.toBe(exchanged.teamToken);
+
+    // Reusable team ticket mints a separate token for another teammate/device.
+    const second = await t.mutation(api.admin.exchangeEncounterLaunchTicket, { ticket: issued.ticket });
+    expect(second.teamToken).not.toBe(exchanged.teamToken);
+    expect(await t.run((ctx) => ctx.db.query("teamSessions").collect())).toHaveLength(2);
+  });
+
+  it("rejects tickets when the organizer mapping is revoked", async () => {
+    const { t, linkId } = await setup();
+    const issued = await t.mutation(api.admin.issueEncounterLaunchTicket, {
+      adminToken, encounterGameId: gameId, encounterTeamId,
+    });
+    await t.run(async (ctx) => { await ctx.db.patch(linkId, { status: "revoked" }); });
+    await expect(t.mutation(api.admin.exchangeEncounterLaunchTicket, { ticket: issued.ticket }))
+      .rejects.toThrow("Связь команды отозвана");
+  });
+
+  it("rejects a revoked ticket", async () => {
+    const { t } = await setup();
+    const issued = await t.mutation(api.admin.issueEncounterLaunchTicket, {
+      adminToken, encounterGameId: gameId, encounterTeamId,
+    });
+    const ticketId = await t.run(async (ctx) => {
+      const row = await ctx.db.query("encounterLaunchTickets").first();
+      if (!row) throw new Error("ticket missing");
+      return row._id;
+    });
+    await t.mutation(api.admin.revokeEncounterLaunchTicket, { adminToken, ticketId });
+    await expect(t.mutation(api.admin.exchangeEncounterLaunchTicket, { ticket: issued.ticket }))
+      .rejects.toThrow("Ссылка запуска недействительна или истекла");
+  });
+
+  it("rejects unverified or missing Encounter team mappings", async () => {
+    const { t, linkId } = await setup();
+    await t.run(async (ctx) => { await ctx.db.patch(linkId, { status: "pending" }); });
+    await expect(t.mutation(api.admin.issueEncounterLaunchTicket, {
+      adminToken, encounterGameId: gameId, encounterTeamId,
+    })).rejects.toThrow("Сначала подтвердите связь");
+  });
+});
