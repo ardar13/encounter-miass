@@ -171,6 +171,27 @@ export default defineSchema({
     linkedAt: v.number(), verifiedAt: v.optional(v.number()),
   }).index("by_game_team", ["encounterGameId", "encounterTeamId"]).index("by_team", ["teamId"]),
 
+  // Bearer launch tickets are stored only as SHA-256 digests. A valid ticket
+  // may mint separate per-device team sessions until expiry or revocation.
+  encounterLaunchTickets: defineTable({
+    tokenHash: v.string(),
+    encounterGameId: v.string(),
+    encounterTeamId: v.string(),
+    teamId: v.id("teams"),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    revokedAt: v.optional(v.number()),
+  }).index("by_token_hash", ["tokenHash"]).index("by_game_team", ["encounterGameId", "encounterTeamId"]),
+
+  teamSessions: defineTable({
+    tokenHash: v.string(),
+    teamId: v.id("teams"),
+    source: v.union(v.literal("encounter_launch"), v.literal("legacy")),
+    createdAt: v.number(),
+    lastUsedAt: v.number(),
+    revokedAt: v.optional(v.number()),
+  }).index("by_token_hash", ["tokenHash"]).index("by_team", ["teamId"]),
+
   bankRates: defineTable({
     version: v.number(), fromResource: v.string(), toResource: v.string(),
     rateNumerator: v.number(), rateDenominator: v.number(), feeBasisPoints: v.number(),
