@@ -19,7 +19,6 @@ async function requireTeam(ctx: any, token: string) {
     return legacy;
   }
 
-  if (!/^[a-f0-9]{64}$/i.test(token)) throw new Error("Неверный ключ команды");
   const session = await ctx.db.query("teamSessions")
     .withIndex("by_token_hash", (q: any) => q.eq("tokenHash", tokenHash)).unique();
   if (!session) throw new Error("Команда не найдена или отключена");
