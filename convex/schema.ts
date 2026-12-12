@@ -35,12 +35,14 @@ export default defineSchema({
     lastUsedAt: v.number(),
     consentAt: v.optional(v.number()),
     gpsRun: v.optional(v.string()),
+    gpsForTeam: v.optional(v.boolean()),
     gpsUntil: v.optional(v.number()),
     revokedAt: v.optional(v.number()),
   }).index("by_token_hash", ["tokenHash"]).index("by_player", ["playerId"]),
 
   // One latest point per player. This table is never exposed through public/team queries.
   playerLocations: defineTable({
+    teamVisible:v.optional(v.boolean()),
     playerId: v.id("players"),
     teamId: v.id("teams"),
     latitude: v.number(),

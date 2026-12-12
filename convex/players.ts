@@ -144,22 +144,25 @@ export const revokeMySession = mutation({
       .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
     if (location) await ctx.db.delete(location._id);
     await ctx.db.patch(player._id,{destination:undefined});
-    await ctx.db.patch(session._id, { revokedAt: Date.now(), consentAt: undefined, gpsRun: undefined, gpsUntil: undefined });
+    await ctx.db.patch(session._id, { revokedAt: Date.now(), consentAt: undefined, gpsRun: undefined, gpsForTeam:undefined, gpsUntil: undefined });
     return { ok: true };
   },
 });
 
 
 export const beginGps = mutation({
-  args:{playerToken:v.string(), teamToken:v.string(),run:v.string()},
+  args:{playerToken:v.string(), teamToken:v.string(),run:v.string(),shareTeam:v.optional(v.boolean())},
   handler:async(ctx,args)=>{
-    const {team,session}=await requirePlayer(ctx,args.playerToken);
+    const {team,session,player}=await requirePlayer(ctx,args.playerToken);
     const parent=await requireTeam(ctx,args.teamToken);
     if(parent._id!==team._id||!/^[a-f0-9]{32}$/.test(args.run))throw new Error("Проверьте команду и профиль");
     const games=await ctx.db.query("gameConfig").collect();
     const now=Date.now(), game=games[0];
     if(games.length!==1||game.status!=="live"||now<game.startsAt||now>=game.endsAt)throw new Error("GPS доступен только во время игры");
-    await ctx.db.patch(session._id,{gpsRun:args.run,gpsUntil:game.endsAt,consentAt:now});
+    // Never reclassify a previously collected point when starting a new session.
+    const previous=await ctx.db.query("playerLocations").withIndex("by_player",q=>q.eq("playerId",player._id)).unique();
+    if(previous)await ctx.db.delete(previous._id);
+    await ctx.db.patch(session._id,{gpsRun:args.run,gpsUntil:game.endsAt,consentAt:now,gpsForTeam:args.shareTeam===true});
     return {endsAt:game.endsAt,serverNow:now};
   }
 });
@@ -209,6 +212,7 @@ export const shareMyLocation = mutation({
       .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
     if(existing && existing.measuredAt>args.measuredAt)throw new Error("Получена более старая точка GPS");
     const location = {
+      teamVisible:Boolean(args.run && session.gpsForTeam===true),
       playerId: player._id,
       teamId: team._id,
       latitude: args.latitude,
@@ -248,7 +252,7 @@ export const stopSharingLocation = mutation({
     const location = await ctx.db.query("playerLocations")
       .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
     if (location) await ctx.db.delete(location._id);
-    await ctx.db.patch(session._id, { consentAt: undefined, gpsRun: undefined, gpsUntil: undefined, lastUsedAt: Date.now() });
+    await ctx.db.patch(session._id, { consentAt: undefined, gpsRun: undefined, gpsForTeam:undefined, gpsUntil: undefined, lastUsedAt: Date.now() });
     return { ok: true };
   },
 });
@@ -261,7 +265,7 @@ export const expireGps=internalMutation({
       if(!live||Math.min(point.measuredAt,point.receivedAt)<=now-600000)await ctx.db.delete(point._id);
     }
     if(!live)for(const s of await ctx.db.query("playerSessions").collect()){
-      if(s.gpsRun||s.consentAt)await ctx.db.patch(s._id,{gpsRun:undefined,gpsUntil:undefined,consentAt:undefined});
+      if(s.gpsRun||s.consentAt)await ctx.db.patch(s._id,{gpsRun:undefined,gpsForTeam:undefined,gpsUntil:undefined,consentAt:undefined});
     }
   }
 });
@@ -285,5 +289,26 @@ export const setDestination=mutation({
    const obj=await ctx.db.get(a.objectId);
    if(obj?.status!=="available"||await ctx.db.query("teamClaims").withIndex("by_team_object",q=>q.eq("teamId",team._id).eq("objectId",a.objectId!)).first())throw Error("Точка недоступна");
    await ctx.db.patch(player._id,{destination:{objectId:a.objectId,mode:a.mode,until:Math.min(g.endsAt,now+15*60000)}});
+ }
+});
+// Separate from public map metadata, team plans and organizer queries.
+export const squadPositions=query({
+ args:{teamToken:v.string(),playerToken:v.string()},
+ handler:async(ctx,args)=>{
+   const {team}=await requirePlayer(ctx,args.playerToken);
+   const member=await requireTeam(ctx,args.teamToken);
+   if(member._id!==team._id)throw Error("Проверьте команду и профиль");
+   const game=await ctx.db.query("gameConfig").unique(),now=Date.now();
+   if(!game||game.status!=="live"||now<game.startsAt||now>=game.endsAt)return {now,until:now,points:[]};
+   const fixes=await ctx.db.query("playerLocations").withIndex("by_team",q=>q.eq("teamId",team._id)).collect();
+   const points=[];
+   for(const f of fixes){
+    const at=Math.min(f.measuredAt,f.receivedAt);
+    if(f.teamVisible!==true||at<=now-120000||f.receivedAt<game.startsAt)continue;
+    const player=await ctx.db.get(f.playerId);
+    if(!player?.active||player.teamId!==team._id)continue;
+    points.push({name:player.displayName,lat:f.latitude,lon:f.longitude,accuracy:Math.ceil(f.accuracy),at});
+   }
+   return {now,until:game.endsAt,points};
  }
 });

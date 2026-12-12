@@ -296,7 +296,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
     removeStoredValue("encounter_player_token");
     removeStoredValue("encounter_player_name");
     removeStoredValue("encounter_pending_player_token");
-    setPlayerToken("");
+    setPlayerToken("");setMockGps(false);
     setPlayerName("");
     setNotice("Личный профиль удалён с этого устройства. Серверная сессия отозвана, если устройство было онлайн.");
   }
@@ -305,7 +305,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
     removeStoredValue("encounter_player_token");
     removeStoredValue("encounter_player_name");
     removeStoredValue("encounter_pending_player_token");
-    setPlayerToken("");
+    setPlayerToken("");setMockGps(false);
     setPlayerName("");
     removeStoredValue(TOKEN_KEY);
     removeStoredValue(NAME_KEY);
@@ -336,11 +336,11 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
     </div>}
     <nav>{([["map","Карта"],["inventory","Инвентарь"],["store","Магазин"],["auction","Аукцион"],["economy","Экономика"],["dossier","Досье"],["ranking","Рейтинг"],["team","Команда"],...(!encounterMode?[["admin","Админ"]]:[])] as [Tab,string][]).map(([id,label])=><button className={tab===id?"active":""} key={id} onClick={()=>{setNotice("");setTab(id)}}>{label}</button>)}</nav>
     {!practice&&token&&<Gps key={playerToken} playerToken={playerToken} teamToken={token} ready={Boolean(playerProfile&&playerProfile.teamName===teamName)} shared={Boolean(playerLocationStatus?.sharing)} showSetup={tab==="team"}/>}
-    {practice&&playerToken&&tab==="team"&&<section className="panel content"><button onClick={()=>setMockGps(!mockGps)}>{mockGps?"Остановить учебный GPS":"Показать учебную метку GPS"}</button>{mockGps&&<p>● Условная метка · ±15 м. Координаты не собираются.</p>}</section>}
+    {practice&&playerToken&&tab==="team"&&<section className="panel content"><button onClick={()=>setMockGps(!mockGps)}>{mockGps?"Остановить учебный GPS":"Показать учебную метку GPS"}</button>{mockGps&&<p>● Учебная метка · ±15 м. Откройте «Карта» и нажмите на свой позывной. Координаты не собираются.</p>}</section>}
     {token&&!playerToken&&tab==="map"&&<button onClick={()=>setTab("team")}>Мой позывной и GPS</button>}
     {!token && tab !== "admin" ? <section className="panel content"><div className="eyebrow">ДОСТУП К ОПЕРАЦИИ</div><h2>Регистрация команды</h2><p>Введите название команды и код доступа, выданный организатором.</p><div className="questions"><label>Название команды<input value={registerName} onChange={e=>setRegisterName(e.target.value)} placeholder="Например, Остап Бендер"/></label><label>Код доступа<input value={accessCode} onChange={e=>setAccessCode(e.target.value)} type="password" placeholder="Код игры"/></label></div><button className="primary" disabled={!storageAvailable||registerName.trim().length<2||!accessCode} onClick={doRegister}>Зарегистрировать команду</button></section> :
     <>
-      {tab==="map"&&<section className="layout"><div className="panel"><div className="eyebrow">ОБЩАЯ КАРТА / {objects?.length ?? "…"} ОБЪЕКТОВ</div>{cityPins.length>0?<Suspense fallback={<p>Загрузка карты…</p>}><CityMap pins={cityPins} selected={selected} pick={selectPoint} demo={practice}/></Suspense>:<><div className="map">{objects?.some(o=>o.field)?<small>Схема по номерам · координаты в карточках</small>:<><span className="district d1">СТАРЫЙ ГОРОД</span><span className="district d2">ЦЕНТР</span><span className="district d3">МАШГОРОДОК</span><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 42L24 34L38 43L59 36L80 48L100 42M18 0L28 25L23 48L38 72L34 100M62 0L58 25L69 52L64 75L82 100M0 82L25 70L48 78L72 66L100 79"/></svg></>}{objects?.map((o,i)=><button key={o._id} className={`marker ${o.status} ${selected===o._id?"selected":""}`} style={{left:o.x+"%",top:o.y+"%"}} aria-label={"Точка "+(i+1)+" "+o.code} onClick={()=>selectPoint(o._id)}>{completed.has(o._id)?"✓":i+1}</button>)}</div><div className="legend">🟡 Доступно　⚪ Изъято　🟠 Закрыто</div></>}<details style={{padding:"12px"}}>
+      {tab==="map"&&<section className="layout"><div className="panel"><div className="eyebrow">ОБЩАЯ КАРТА / {objects?.length ?? "…"} ОБЪЕКТОВ</div>{cityPins.length>0?<Suspense fallback={<p>Загрузка карты…</p>}><CityMap key={token+":"+playerToken} teamToken={token} playerToken={playerToken} mockName={mockGps&&playerToken?playerProfile?.displayName??"":""} pins={cityPins} selected={selected} pick={selectPoint} demo={practice}/></Suspense>:<><div className="map">{objects?.some(o=>o.field)?<small>Схема по номерам · координаты в карточках</small>:<><span className="district d1">СТАРЫЙ ГОРОД</span><span className="district d2">ЦЕНТР</span><span className="district d3">МАШГОРОДОК</span><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 42L24 34L38 43L59 36L80 48L100 42M18 0L28 25L23 48L38 72L34 100M62 0L58 25L69 52L64 75L82 100M0 82L25 70L48 78L72 66L100 79"/></svg></>}{objects?.map((o,i)=><button key={o._id} className={`marker ${o.status} ${selected===o._id?"selected":""}`} style={{left:o.x+"%",top:o.y+"%"}} aria-label={"Точка "+(i+1)+" "+o.code} onClick={()=>selectPoint(o._id)}>{completed.has(o._id)?"✓":i+1}</button>)}</div><div className="legend">🟡 Доступно　⚪ Изъято　🟠 Закрыто</div></>}<details style={{padding:"12px"}}>
       <summary>Список точек · {objects?.filter(o=>o.status==="available"&&!completed.has(o._id)).length??0} доступно</summary>
       <input placeholder="Номер или обозначение" aria-label="Поиск точки" value={search} onChange={e=>setSearch(e.target.value)}/>
       <select aria-label="Фильтр точек" value={filter} onChange={e=>setFilter(e.target.value)}>

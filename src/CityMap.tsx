@@ -14,13 +14,19 @@ function loadGL(){
  });
  return library;
 }
-type Props={pins:Pin[],selected:string|null,pick:(id:string)=>void,demo:boolean};
+import {Squad,type Person} from "./Squad";
+type Props={teamToken:string,playerToken:string,mockName:string,pins:Pin[],selected:string|null,pick:(id:string)=>void,demo:boolean};
 type Engine={focus:(xy:Coord)=>void,overview:()=>void,draw:()=>void,tilt:(on:boolean)=>void,locate:(xy:Coord)=>void};
 export default function CityMap(props:Props){
  const node=useRef<HTMLDivElement>(null),engine=useRef<Engine|null>(null),latest=useRef(props);
  latest.current=props;
  const [flat,setFlat]=useState(false),[tilted,setTilted]=useState(props.demo),[info,setInfo]=useState(""),[gps,setGps]=useState("");
  const tilt=useRef(tilted);tilt.current=tilted;
+ const [show,setShow]=useState(props.demo),[squad,setSquad]=useState<Person[]>([]);
+ const demoCrew:Person[]=[{name:"Штурман",xy:[60.1044,55.0525],accuracy:12,age:8},{name:"Связист",xy:[60.108,55.0507],accuracy:21,age:24}];
+ if(props.mockName)demoCrew.push({name:props.mockName+" · вы",xy:[60.1054,55.0513],accuracy:15,age:4});
+ const people=show?(props.demo?demoCrew:props.playerToken?squad:[]):[];
+ const crew=useRef<Person[]>([]);crew.current=people;
  const selected=props.pins.find(p=>p.id===props.selected);
  useEffect(()=>{
   let dead=false,dispose=()=>{},bad=0,loaded=false;
@@ -32,6 +38,12 @@ export default function CityMap(props:Props){
    b.textContent=p.done?"✓":String(p.n);
    b.setAttribute("aria-label",p.label);b.setAttribute("aria-pressed",String(p.id===latest.current.selected));
    b.onclick=e=>{e.stopPropagation();latest.current.pick(p.id);};return b;
+  };
+  const badge=(person:Person)=>{
+   const label=document.createElement("span");
+   label.className="crewPin";label.textContent="● "+person.name;
+   label.title=person.name+" · ±"+person.accuracy+" м";
+   return label;
   };
   const coords=()=>latest.current.pins.map(p=>p.xy);
   const position=()=>latest.current.pins.find(p=>p.id===latest.current.selected)?.xy;
@@ -49,6 +61,9 @@ export default function CityMap(props:Props){
     draw:()=>{marks.splice(0).forEach(m=>m.remove());for(const p of latest.current.pins){
      const m=L.marker(latlng(p.xy),{keyboard:false,icon:L.divIcon({className:"cityWrap",html:makePin(p),iconSize:[32,32]})}).addTo(map);
      m.on("click",()=>latest.current.pick(p.id));marks.push(m);
+    }
+    for(const person of crew.current){
+     marks.push(L.marker(latlng(person.xy),{interactive:false,keyboard:false,zIndexOffset:-500,icon:L.divIcon({className:"crewWrap",html:badge(person),iconSize:[0,0],iconAnchor:[0,0]})}).addTo(map));
     }}};
    overview();if(position())focus(position()!);engine.current.draw();if(tilt.current)light.toggle(true);dispose=()=>{light.remove();map.remove();};
   }else{
@@ -71,7 +86,7 @@ export default function CityMap(props:Props){
     let me:any;
     engine.current={focus,overview,tilt:on=>{
      map.easeTo({pitch:on?53:0,bearing:on?-20:0,zoom:on?Math.max(16,map.getZoom()):map.getZoom(),center:position()??map.getCenter(),duration:480});
-    },draw:()=>{marks.splice(0).forEach(m=>m.remove());for(const p of latest.current.pins)marks.push(new gl.Marker({element:makePin(p)}).setLngLat(p.xy).addTo(map));},
+    },draw:()=>{marks.splice(0).forEach(m=>m.remove());for(const p of latest.current.pins)marks.push(new gl.Marker({element:makePin(p)}).setLngLat(p.xy).addTo(map));for(const person of crew.current)marks.push(new gl.Marker({element:badge(person),anchor:"bottom-left"}).setLngLat(person.xy).addTo(map));},
     locate:xy=>{me?.remove();me=new gl.Marker({color:"#289aff"}).setLngLat(xy).addTo(map);focus(xy);}};
     if(!latest.current.demo)overview();
     if(position())focus(position()!);
@@ -80,7 +95,7 @@ export default function CityMap(props:Props){
   }
   return ()=>{dead=true;engine.current=null;dispose();};
  },[flat]);
- const signature=JSON.stringify(props.pins);
+ const signature=JSON.stringify([props.pins,people.map(p=>[p.name,p.xy])]);
  useEffect(()=>{engine.current?.draw();},[signature,props.selected]);
  useEffect(()=>{if(selected)engine.current?.focus(selected.xy);},[props.selected]);
  function locate(){
@@ -100,6 +115,11 @@ export default function CityMap(props:Props){
    <button onClick={()=>engine.current?.overview()}>Все точки</button>
    {props.demo?<small>Учебные метки · выезжать не нужно</small>:<button onClick={locate}>Где я</button>}
   </div>
+  {(props.demo||props.playerToken)&&<div className="crewBar">
+   <button aria-pressed={show} onClick={()=>{setSquad([]);setShow(!show);}}>{show?"Скрыть команду":"Показать команду"}</button>
+   {show&&people.map((p,i)=><button key={i} onClick={()=>engine.current?.focus(p.xy)}>{p.name} · ±{p.accuracy} м · {p.age} с</button>)}
+   {show&&(props.demo?<p>Учебная команда · позиции условные</p>:<Squad teamToken={props.teamToken} playerToken={props.playerToken} update={setSquad}/>)}
+  </div>}
   <div ref={node} className="citySurface" key={flat?"leaf":"gl"} aria-label="Карта Миасса"/>
   {flat&&tilted&&<small>© <a style={{color:"inherit"}} href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · <a style={{color:"inherit"}} href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a> · OpenStreetMap</small>}
   {info&&<p role="status">{info}</p>}{gps&&<p>{gps}</p>}

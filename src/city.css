@@ -14,3 +14,10 @@
 .city .leaflet-tile-pane{filter:invert(1) hue-rotate(173deg) brightness(.91) saturate(.55)}
 .city .maplibregl-ctrl-attrib a,.city .maplibregl-ctrl-attrib{color:#192f33}
 @media(max-width:600px){.cityTools strong{font-size:11px}.cityTools button{padding:7px 8px}.cityTools small{width:100%}.citySurface{height:48svh;min-height:320px}}
+.crewBar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.crewBar button{background:#122c36;border:1px solid #337386;color:#a8f4ff;min-height:37px;padding:7px 10px;font-size:12px;border-radius:8px;max-width:100%;overflow-wrap:anywhere}
+.crewBar button[aria-pressed=true]{color:#102126;background:#91e7e5}
+.crewBar p{margin:0;width:100%;font-size:11px}
+.crewPin{display:block;color:#a8fffc;background:#0b2834ee;font:600 12px Arial,sans-serif;line-height:20px;white-space:nowrap;max-width:110px;width:max-content;text-overflow:ellipsis;overflow:hidden;padding:0 6px;border:1px solid #4fdad4;border-radius:6px;pointer-events:none}
+.city .crewWrap{pointer-events:none}.crewWrap .crewPin{transform:translateY(-100%)}
+.city .maplibregl-marker.cityPin{z-index:2}

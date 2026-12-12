@@ -332,3 +332,32 @@ it("allows multiple team members to target one point without GPS or leaking plan
  await t.mutation(api.players.setDestination,{teamToken,playerToken:second,mode:"walk"});
  expect(await t.query(api.players.teamPlans,{teamToken})).toHaveLength(1);
 });
+
+it("limits GPS to the chosen audience and drops team visibility on restart and stop",async()=>{
+ const {t,info,fix,adminToken}=await liveFixture();
+ const teammate={teamToken:info.teamToken,playerToken:"b".repeat(64)};
+ const enemy={teamToken:"d".repeat(64),playerToken:"e".repeat(64)};
+ await t.run(async ctx=>ctx.db.insert("teams",{name:"Другая",sessionToken:await hash(enemy.teamToken),createdAt:Date.now(),score:0,active:true}));
+ await t.mutation(api.players.registerPlayer,{...teammate,displayName:"Пеший"});
+ await t.mutation(api.players.registerPlayer,{...enemy,displayName:"Другой"});
+ const read=async()=> (await t.query(api.players.squadPositions,teammate)).points;
+ await t.mutation(api.players.beginGps,info);
+ await t.mutation(api.players.shareMyLocation,fix);
+ expect(await read()).toHaveLength(0);
+ expect((await t.query(api.admin.liveDispatch,{adminToken})).players).toHaveLength(1);
+ const run="8".repeat(32);
+ await t.mutation(api.players.beginGps,{...info,run,shareTeam:true});
+ expect(await read()).toHaveLength(0);
+ await t.mutation(api.players.shareMyLocation,{...fix,run});
+ expect(await read()).toMatchObject([{name:"Пилот",lat:fix.latitude,lon:fix.longitude}]);
+ expect((await t.query(api.players.squadPositions,enemy)).points).toHaveLength(0);
+ await expect(t.query(api.players.squadPositions,{...enemy,teamToken:info.teamToken})).rejects.toThrow("команду");
+ await t.mutation(api.players.beginGps,info);
+ expect(await read()).toHaveLength(0);
+ await t.mutation(api.players.shareMyLocation,fix);
+ expect(await read()).toHaveLength(0);
+ await t.mutation(api.players.beginGps,{...info,run,shareTeam:true});
+ await t.mutation(api.players.shareMyLocation,{...fix,run});
+ await t.mutation(api.players.stopSharingLocation,{run,playerToken:info.playerToken});
+ expect(await read()).toHaveLength(0);
+});
