@@ -1,3 +1,4 @@
+import {gpsAllowed,enforceGps} from "./admission";
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
@@ -8,13 +9,31 @@ async function digest(value: string): Promise<string> {
 }
 
 async function requireTeam(ctx: any, token: string) {
-  if (!token || token.length < 24) throw new Error("Неверный ключ команды");
-  const sessionToken = await digest(token);
-  const team = await ctx.db
-    .query("teams")
-    .withIndex("by_session_token", (q: any) => q.eq("sessionToken", sessionToken))
-    .unique();
+  // Preserve existing team sessions while accepting new 64-character device tokens.
+  if (!token || token.length < 24 || token.length > 256) throw new Error("Неверный ключ команды");
+  const tokenHash = await digest(token);
+
+  const legacy = await ctx.db.query("teams")
+    .withIndex("by_session_token", (q: any) => q.eq("sessionToken", tokenHash)).unique();
+  if (legacy) {
+    if (!legacy.active) throw new Error("Команда не найдена или отключена");
+    return legacy;
+  }
+
+  const session = await ctx.db.query("teamSessions")
+    .withIndex("by_token_hash", (q: any) => q.eq("tokenHash", tokenHash)).unique();
+  if (!session) throw new Error("Команда не найдена или отключена");
+  if (session.revokedAt !== undefined || session.expiresAt <= Date.now()) {
+    throw new Error("Сессия команды не найдена, истекла или отозвана");
+  }
+  const team = await ctx.db.get(session.teamId);
   if (!team || !team.active) throw new Error("Команда не найдена или отключена");
+  const link = await ctx.db.query("encounterTeamLinks")
+    .withIndex("by_game_team", (q: any) => q.eq("encounterGameId", session.encounterGameId).eq("encounterTeamId", session.encounterTeamId))
+    .unique();
+  if (!link || link.status !== "verified" || link.teamId !== team._id) {
+    throw new Error("Связь команды Encounter отозвана");
+  }
   return team;
 }
 
@@ -60,19 +79,67 @@ export const createTeam = mutation({
   },
 });
 
+export const mapDiagnostics = query({
+  args: { teamToken: v.string() },
+  handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return {authorized:false,error:"GPS"};
+    let team: any = null;
+    try {
+      team = await requireTeam(ctx, args.teamToken);
+    } catch (error) {
+      return { authorized: false, error: error instanceof Error ? error.message : "Ошибка авторизации" };
+    }
+    const [objects, configs] = await Promise.all([
+      ctx.db.query("mapObjects").collect(),
+      ctx.db.query("gameConfig").collect(),
+    ]);
+    const tokenHash = await digest(args.teamToken);
+    const device = await ctx.db.query("teamSessions").withIndex("by_token_hash", q=>q.eq("tokenHash",tokenHash)).unique();
+    const claims = await ctx.db.query("teamClaims").withIndex("by_team_object", q=>q.eq("teamId",team._id)).collect();
+    const versions = await ctx.db.query("teamEvidence").withIndex("by_team", q=>q.eq("teamId",team._id)).order("desc").take(10);
+    return {
+      authorized: true,
+      gameId: device?.encounterGameId, encounterTeamId: device?.encounterTeamId,
+      inventoryLimit: configs.length===1 ? configs[0].inventoryLimit : 12,
+      claimed: claims.map(row=>row.objectId),
+      history: versions.map(row=>({id:row._id, claim:row.claim, at:row.submittedAt, count:row.evidenceLootIds.length})),
+      teamName: team.name,
+      objectsCount: objects.length,
+      configurationsCount: configs.length,
+      gameStatus: configs.length === 1 ? configs[0].status : "неоднозначно",
+      startsAt: configs.length === 1 ? configs[0].startsAt : null,
+      endsAt: configs.length === 1 ? configs[0].endsAt : null,
+      serverNow: Date.now(),
+      mapHiddenReason: configs.length !== 1 ? "configuration_count" :
+        configs[0].status === "finished" ? "game_finished" :
+        configs[0].status === "live" && Date.now() >= configs[0].endsAt ? "game_time_expired" : "none",
+      availableCount: objects.filter((object) => object.status === "available").length,
+      lockedCount: objects.filter((object) => object.status === "locked").length,
+    };
+  },
+});
+
 export const listMapObjects = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return [];
     const team = await requireTeam(ctx, args.teamToken);
     const configs = await ctx.db.query("gameConfig").collect();
-    // Fail closed if configuration is missing or duplicated; never expose a field map ambiguously.
-    if (configs.length !== 1) return [];
-    const game = configs[0];
-    // Do not expose the field map before the game is live or after it ends.
-    if (game.status !== "live" || Date.now() < game.startsAt || Date.now() >= game.endsAt) return [];
+    // Map preview is safe for authenticated teams even if the organizer has not
+    // configured the game yet or duplicate configs need cleanup. In ambiguous
+    // states, expose locations only and keep every capture disabled.
+    const game = configs.length === 1 ? configs[0] : null;
+    const now = Date.now();
+    // Preview map locations to authenticated teams regardless of game window.
+    // The field interaction remains strictly disabled unless the game is live
+    // and current server time is inside its configured interval.
+    const claimEnabled = Boolean(
+      game && game.status === "live" && now >= game.startsAt && now < game.endsAt
+    );
     const objects = await ctx.db.query("mapObjects").collect();
-    return objects.map(({ _id, code, kind, x, y, status, unique, points, claimedBy }) => ({
-      _id, code, kind, x, y, status, unique, points,
+    return objects.filter(o=>!o.field || (game && game.status!=="setup" && now>=game.startsAt)).map(({ _id, code, title, field, kind, x, y, status, unique, points, claimedBy, reward }) => ({
+      ...(reward ? {reward}:{}), ...(field?{field,title}:{}),
+      _id, code, kind, x, y, status, unique, points, claimEnabled,
       claimedByYou: Boolean(claimedBy && claimedBy === team._id),
     }));
   },
@@ -82,6 +149,7 @@ export const listMapObjects = query({
 export const captureStats = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return [];
     await requireTeam(ctx, args.teamToken);
     const configs = await ctx.db.query("gameConfig").collect();
     if (configs.length !== 1) return [];
@@ -97,28 +165,31 @@ export const captureStats = query({
 export const myInventory = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
-    // A disabled team must not crash the whole client; let the admin re-enable it.
-    if (!args.teamToken || args.teamToken.length < 24) return [];
-    const sessionToken = await digest(args.teamToken);
-    const team = await ctx.db.query("teams")
-      .withIndex("by_session_token", (q) => q.eq("sessionToken", sessionToken))
-      .unique();
-    if (!team || !team.active) return [];
+    if(!await gpsAllowed(ctx,args.teamToken))return [];
+    // Keep the historical empty-list behavior for invalid or disabled teams,
+    // while accepting organizer-issued Encounter device sessions.
+    let team: any;
+    try {
+      team = await requireTeam(ctx, args.teamToken);
+    } catch {
+      return [];
+    }
     const rows = await ctx.db.query("teamInventory")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
     const ownedKeys = await ctx.db.query("teamBonusKeys")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
     const ownedKeyCodes = new Set(await Promise.all(ownedKeys.map(async (owned) => {
       const key = await ctx.db.get(owned.bonusKeyId);
-      return key?.code ?? "";
+      return key?.active ? key.code.toUpperCase() : "";
     })));
     return await Promise.all(rows.map(async (row) => {
       const item = await ctx.db.get(row.lootId);
       if (!item) return null;
-      const isLocked = Boolean(item.requiredBonusKeyCode &&
+      const solved = item.alternateObjectId && await ctx.db.query("teamClaims").withIndex("by_team_object",q=>q.eq("teamId",team._id).eq("objectId",item.alternateObjectId!)).first();
+      const isLocked = Boolean(!solved && item.requiredBonusKeyCode &&
         !ownedKeyCodes.has(item.requiredBonusKeyCode.toUpperCase()));
       return {
-        id: row._id, title: item.title, category: item.category,
+        id: row._id, lootId: row.lootId, title: item.title, category: item.category,
         weight: item.weight, description: item.description, acquiredAt: row.acquiredAt,
         documentLocked: isLocked,
         documentContent: isLocked ? null : (item.documentContent ?? null),
@@ -131,6 +202,7 @@ export const myInventory = query({
 export const claimObject = mutation({
   args: { teamToken: v.string(), objectId: v.id("mapObjects"), fieldCode: v.string() },
   handler: async (ctx, args) => {
+    await enforceGps(ctx,args.teamToken);
     const team = await requireTeam(ctx, args.teamToken);
     const object = await ctx.db.get(args.objectId);
     if (!object) throw new Error("Объект не найден");
@@ -145,10 +217,6 @@ export const claimObject = mutation({
       return { ok: true, duplicate: true, capturePoints: priorClaim.pointsAwarded, items: itemCount };
     }
     if (object.status !== "available") throw new Error("Объект уже недоступен");
-    if (!object.fieldCodeHash) throw new Error("Для этой точки ещё не настроен полевой код");
-    const suppliedFieldCode = await digest(args.fieldCode.trim().toUpperCase());
-    if (suppliedFieldCode !== object.fieldCodeHash) throw new Error("Неверный полевой код. Проверьте код на месте.");
-
     const configs = await ctx.db.query("gameConfig").collect();
     if (configs.length !== 1) throw new Error("Игровая конфигурация не настроена однозначно");
     const config = configs[0];
@@ -156,6 +224,11 @@ export const claimObject = mutation({
     if (config.status !== "live") throw new Error("Игра сейчас не активна");
     if (claimTime < config.startsAt) throw new Error("Игра ещё не началась");
     if (claimTime >= config.endsAt) throw new Error("Время игры завершено");
+    if (!object.fieldCodeHash) throw new Error("Для этой точки ещё не настроен полевой код");
+    const suppliedFieldCode = await digest(args.fieldCode.trim().toUpperCase());
+    if (suppliedFieldCode !== object.fieldCodeHash) throw new Error("Неверный полевой код. Проверьте код на месте.");
+
+
 
     const inventory = await ctx.db.query("teamInventory")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
@@ -174,6 +247,20 @@ export const claimObject = mutation({
     // Use the same timestamp that passed the game-window check for the claim record.
     // A second Date.now() here could cross endsAt between validation and persistence.
     const now = claimTime;
+    // The claim, credit and inventory write share the same transaction.
+    if(object.reward){
+      const {amount,resourceCode}=object.reward;
+      const resource=await ctx.db.query("resourceTypes").withIndex("by_code",q=>q.eq("code",resourceCode)).unique();
+      if(!resource?.active||!Number.isSafeInteger(amount)||amount<=0)throw new Error("Награда недоступна. Свяжитесь с организатором.");
+      const row=await ctx.db.query("teamBalances").withIndex("by_team_resource",q=>q.eq("teamId",team._id).eq("resourceCode",resourceCode)).unique();
+      const before=row?.amount??0;
+      if(!Number.isSafeInteger(before)||before<0||!Number.isSafeInteger(before+amount))throw new Error("Ошибка баланса");
+      const key="claim:"+team._id+":"+object._id;
+      if(await ctx.db.query("economyLedger").withIndex("by_idempotency",q=>q.eq("idempotencyKey",key)).first())throw new Error("Проверьте журнал начислений");
+      if(row)await ctx.db.patch(row._id,{amount:before+amount,updatedAt:now});
+      else await ctx.db.insert("teamBalances",{teamId:team._id,resourceCode,amount,updatedAt:now});
+      await ctx.db.insert("economyLedger",{kind:"reward",resourceCode,amount,toTeamId:team._id,actor:"field",reason:"Захват "+object.code,idempotencyKey:key,createdAt:now});
+    }
     if (object.unique) {
       await ctx.db.patch(object._id, {
         status: "taken", claimedBy: team._id, claimedAt: now,
@@ -197,6 +284,7 @@ export const claimObject = mutation({
 export const submitEvidence = mutation({
   args: { teamToken: v.string(), claim: v.string(), evidenceLootIds: v.array(v.id("lootItems")), idempotencyKey: v.string() },
   handler: async (ctx, args) => {
+    await enforceGps(ctx,args.teamToken);
     const team = await requireTeam(ctx, args.teamToken);
     const claim = args.claim.trim();
     if (claim.length < 10 || claim.length > 2000) throw new Error("Версия должна содержать от 10 до 2000 символов");

@@ -53,3 +53,13 @@
 .encounter-level-app>.shell>header{display:none}
 .encounter-level-app>.shell>footer{display:none}
 @media(max-width:520px){.encounter-level-shell{padding:8px}.encounter-level-header{align-items:flex-start}.encounter-level-status{font-size:9px;padding:7px}.encounter-level-context{gap:7px}.encounter-level-app>.shell{padding:8px 0}}
+
+.enDispatch {padding:16px;border:1px solid #6b837d;border-radius:12px;margin:16px 0}
+.enDispatch summary{cursor:pointer;font-weight:700;font-size:1.15rem}
+.enChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px}
+.enChoices select{max-width:100%;width:100%}
+.enDispatch .dispatch-leaflet-map{height:clamp(300px,54vh,680px)}
+.enDispatch .rank{display:flex;flex-wrap:wrap;justify-content:space-between}
+.enDispatch .leaflet-popup-content{color:#15252c}
+
+.trainingFlag{position:sticky;top:0;z-index:1100;padding:10px;background:#ffe097;color:#2f2204;text-align:center;font-weight:800;font-size:13px;letter-spacing:.08em}

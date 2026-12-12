@@ -333,3 +333,77 @@ describe("organizer sessions", () => {
   });
 
 });
+it("imports a complete private route atomically and opens an archive with a solved task",async()=>{
+ const t=convexTest(schema,modules),adminToken="b".repeat(64),teamToken="a".repeat(64),now=Date.now();
+ await t.run(async ctx=>{
+  await ctx.db.insert("adminSessions",{tokenHash:await hash(adminToken),createdAt:now,lastUsedAt:now,expiresAt:now+600000});
+  await ctx.db.insert("teams",{name:"Тест",sessionToken:await hash(teamToken),active:true,score:0,createdAt:now});
+ });
+ const list=await t.query(api.admin.moscowList,{adminToken});
+ expect(list).toHaveLength(60);
+ expect(list.reduce((sum,p)=>sum+p.amount,0)).toBe(900);
+ const rows=await Promise.all(list.map(async p=>({code:p.code,zone:p.zone,latitude:55,longitude:60,hint:"Ориентир",checked:true,hash:await hash("TEST"+p.code),document:p.code.endsWith("-4")?"Закрытый текст":""})));
+ await expect(t.mutation(api.admin.importMoscow,{adminToken,rows:rows.map((r,i)=>i===59?{...r,checked:false}:r)})).rejects.toThrow("строку");
+ expect(await t.run(ctx=>ctx.db.query("mapObjects").collect())).toHaveLength(0);
+ expect(await t.mutation(api.admin.importMoscow,{adminToken,rows})).toBe(60);
+ await expect(t.mutation(api.admin.importMoscow,{adminToken,rows})).rejects.toThrow("новая база");
+ expect(await t.query(api.game.listMapObjects,{teamToken})).toHaveLength(0);
+ await t.run(async ctx=>{const game=await ctx.db.query("gameConfig").unique();await ctx.db.patch(game!._id,{status:"live",startsAt:now-10000,endsAt:now+600000});});
+ const device="c".repeat(64),playerToken="d".repeat(64),run="e".repeat(32);
+ const credentials={playerToken,teamToken:device,run};
+ await t.run(async ctx=>{
+   const teamId=(await ctx.db.query("teams").unique())!._id;
+   const link={teamId,encounterGameId:"83309",encounterTeamId:"demo"};
+   await ctx.db.insert("encounterTeamLinks",{...link,status:"verified",linkedAt:now});
+   await ctx.db.insert("teamSessions",{...link,source:"encounter_launch",tokenHash:await hash(device),createdAt:now,lastUsedAt:now,expiresAt:now+3600000});
+ });
+ await t.mutation(api.players.registerPlayer,{playerToken,teamToken:device,displayName:"Пеший"});
+ expect(await t.query(api.game.listMapObjects,{teamToken:device})).toHaveLength(0);
+ await t.mutation(api.players.beginGps,credentials);
+ expect(await t.query(api.game.listMapObjects,{teamToken:device})).toHaveLength(0);
+ await t.mutation(api.players.shareMyLocation,{...credentials,accuracy:20,latitude:55.1,longitude:60.1,measuredAt:Date.now()});
+ expect(await t.query(api.game.listMapObjects,{teamToken})).toHaveLength(0);
+ const points=await t.query(api.game.listMapObjects,{teamToken:device});
+ expect(points).toHaveLength(60);
+ const claim=(code:string)=>t.mutation(api.game.claimObject,{teamToken:device,objectId:points.find(p=>p.code===code)!._id,fieldCode:"TEST"+code});
+ await claim("К01-4");
+ expect((await t.query(api.game.myInventory,{teamToken:device}))[0]?.documentContent).toBeNull();
+ await claim("Д01");
+ expect((await t.query(api.game.myInventory,{teamToken:device}))[0]?.documentContent).toBe("Закрытый текст");
+ for(const p of points)await claim(p.code);
+ expect(await t.query(api.game.myInventory,{teamToken:device})).toHaveLength(12);
+ await t.mutation(api.players.stopSharingLocation,{run,playerToken});
+ await expect(claim("Д01")).rejects.toThrow("GPS");
+ expect(await t.query(api.game.listMapObjects,{teamToken:device})).toHaveLength(0);
+ expect((await t.run(ctx=>ctx.db.query("teamBalances").unique()))?.amount).toBe(900);
+});
+
+it("stages six teams, keeps reserves empty and issues matching links only through finish",async()=>{
+ const t=convexTest(schema,modules),adminToken="f".repeat(64),now=Date.now();
+ await t.run(async ctx=>{
+  await ctx.db.insert("adminSessions",{tokenHash:await hash(adminToken),createdAt:now,lastUsedAt:now,expiresAt:now+3600000});
+  await ctx.db.insert("gameConfig",{title:"Москва",mandatoryGps:true,startsAt:now+1000,endsAt:now+14400000,status:"setup",inventoryLimit:12});
+ });
+ const slots=Array.from({length:8},(_,i)=>({slot:i+1,name:i<6?"Crew "+i:"",tid:i<6?String(i+1):""}));
+ const save={adminToken,gameId:"83309",expectedRevision:0,slots};
+ await t.mutation(api.admin.saveRoster343,save);
+ expect(await t.run(ctx=>ctx.db.query("teams").collect())).toHaveLength(0);
+ const accepted=slots.slice(0,6).map(s=>s.tid),bind={adminToken,revision:1,accepted};
+ await expect(t.mutation(api.admin.activate343,{...bind,accepted:["1",""]})).rejects.toThrow("резерв");
+ expect((await t.mutation(api.admin.activate343,bind)).created).toBe(6);
+ expect((await t.mutation(api.admin.activate343,bind)).created).toBe(0);
+ const base={adminToken,encounterGameId:"83309",encounterTeamId:"1"};
+ await expect(t.mutation(api.admin.issueEncounterLaunchTicket,{...base,expiresInHours:1})).rejects.toThrow("финиша");
+ for(const r of slots.slice(0,6)){
+  const issued=await t.mutation(api.admin.issueEncounterLaunchTicket,{...base,encounterTeamId:r.tid});
+  expect(issued.expiresAt).toBe(now+14400000);
+  expect((await t.mutation(api.admin.exchangeEncounterLaunchTicket,{ticket:issued.ticket})).teamName).toBe(r.name);
+ }
+ slots[6]={slot:7,name:"Новая",tid:"1"};
+ await expect(t.mutation(api.admin.saveRoster343,{...save,expectedRevision:1,slots})).rejects.toThrow("Повтор");
+ slots[6].tid="7";
+ await t.mutation(api.admin.saveRoster343,{...save,expectedRevision:1,slots});
+ await t.mutation(api.admin.activate343,{...bind,revision:2,accepted:["7"]});
+ expect(await t.run(ctx=>ctx.db.query("teams").collect())).toHaveLength(7);
+ expect(await t.run(ctx=>ctx.db.query("encounterLaunchTickets").collect())).toHaveLength(6);
+});

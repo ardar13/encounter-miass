@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -217,4 +217,196 @@ describe("individual player identity", () => {
       .rejects.toThrow("Недопустимая точность GPS");
   });
 
+});
+async function liveFixture(){
+ const {t,teamToken,teamId}=await setup();
+ const adminToken="9".repeat(64),playerToken="2".repeat(64),run="4".repeat(32);
+ const game=await t.run(async ctx=>{
+   const now=Date.now();
+   await ctx.db.insert("adminSessions",{tokenHash:await hash(adminToken),createdAt:now,lastUsedAt:now,expiresAt:now+3600000});
+   return ctx.db.insert("gameConfig",{title:"GPS",startsAt:now-600000,endsAt:now+3600000,status:"live",inventoryLimit:12});
+ });
+ await t.mutation(api.players.registerPlayer,{teamToken,playerToken,displayName:"Пилот"});
+ const info={playerToken,teamToken,run};
+ const fix={...info,measuredAt:Date.now(),latitude:55.01,longitude:60.01,accuracy:25};
+ return {t,teamId,adminToken,game,info,fix};
+}
+it("rejects delayed GPS after stop and prevents an old tab stopping a new run",async()=>{
+ const {t,info,fix}=await liveFixture();
+ await expect(t.mutation(api.players.shareMyLocation,fix)).rejects.toThrow("остановлен");
+ await t.mutation(api.players.beginGps,info);
+ await t.mutation(api.players.shareMyLocation,fix);
+ const second={...info,run:"5".repeat(32)};
+ await t.mutation(api.players.beginGps,second);
+ expect((await t.mutation(api.players.stopSharingLocation,{run:info.run,playerToken:info.playerToken})).ok).toBe(false);
+ await t.mutation(api.players.stopSharingLocation,{run:second.run,playerToken:info.playerToken});
+ await expect(t.mutation(api.players.shareMyLocation,{...fix,...second})).rejects.toThrow("остановлен");
+ expect(await t.run(ctx=>ctx.db.query("playerLocations").collect())).toHaveLength(0);
+});
+it("limits GPS to the matching team and drops late positions",async()=>{
+ const {t,info,fix}=await liveFixture();
+ const other="3".repeat(64);
+ await t.run(async ctx=>ctx.db.insert("teams",{name:"Другая",sessionToken:await hash(other),createdAt:Date.now(),score:0,active:true}));
+ await expect(t.mutation(api.players.beginGps,{...info,teamToken:other})).rejects.toThrow("команду");
+ await t.mutation(api.players.beginGps,info);
+ await t.mutation(api.players.shareMyLocation,fix);
+ await expect(t.mutation(api.players.shareMyLocation,{...fix,measuredAt:fix.measuredAt-5000})).rejects.toThrow("старая");
+});
+it("shows missing players and expires GPS at game end even if nobody closes the game",async()=>{
+ const {t,info,fix,adminToken,game}=await liveFixture();
+ await t.mutation(api.players.beginGps,info);
+ await t.mutation(api.players.shareMyLocation,fix);
+ await t.mutation(api.players.registerPlayer,{teamToken:info.teamToken,displayName:"Второй",playerToken:"f".repeat(64)});
+ const live=await t.query(api.admin.liveDispatch,{adminToken});
+ expect(live.roster).toHaveLength(2); expect(live.players).toHaveLength(1);
+ await t.run(ctx=>ctx.db.patch(game,{endsAt:Date.now()-1}));
+ await t.mutation(internal.players.expireGps,{});
+ expect(await t.run(ctx=>ctx.db.query("playerLocations").collect())).toHaveLength(0);
+});
+it("keeps only the latest of two fixes per device for fifty registered players",async()=>{
+ const {t,info,adminToken,fix}=await liveFixture();
+ const devices=[info];
+ for(let i=1;i<50;i++){
+   const playerToken=await hash("device-"+i);
+   await t.mutation(api.players.registerPlayer,{teamToken:info.teamToken,playerToken,displayName:"Тест "+i});
+   devices.push({...info,playerToken});
+ }
+ await Promise.all(devices.map(d=>t.mutation(api.players.beginGps,d)));
+ for(const accuracy of [30,14])await Promise.all(devices.map(d=>t.mutation(api.players.shareMyLocation,{...fix,...d,accuracy,measuredAt:Date.now()})));
+ const live=await t.query(api.admin.liveDispatch,{adminToken});
+ expect(live.players).toHaveLength(50);
+ expect(live.players.every(p=>p.accuracy===14)).toBe(true);
+},30000);
+
+it("rehearses four hours with ten teams, fifty GPS senders and one dispatcher in isolation",async()=>{
+ const {t,info,game,adminToken,fix}=await liveFixture();
+ const start=Date.now(), end=start+4*3600000;
+ const clock=vi.spyOn(Date,"now").mockReturnValue(start);
+ try{
+  await t.run(async ctx=>{
+   await ctx.db.patch(game,{startsAt:start,endsAt:end});
+   const admin=await ctx.db.query("adminSessions").unique();
+   await ctx.db.patch(admin!._id,{expiresAt:start+8*3600000});
+  });
+  const devices=[info];
+  for(let i=0;i<10;i++){
+   const teamToken=i===0?info.teamToken:await hash("crew-"+i);
+   if(i)await t.run(async ctx=>ctx.db.insert("teams",{name:"Экипаж "+i,sessionToken:await hash(teamToken),score:0,createdAt:start,active:true}));
+   for(let j=i===0?1:0;j<5;j++){
+    const playerToken=await hash("test-player-"+i+"-"+j);
+    await t.mutation(api.players.registerPlayer,{teamToken,playerToken,displayName:"Пилот "+i+"-"+j});
+    devices.push({teamToken,playerToken,run:playerToken.slice(0,32)});
+   }
+  }
+  for(const d of devices)await t.mutation(api.players.beginGps,d);
+  for(let n=0;n<480;n++){
+   const measuredAt=start+30000*n;
+   clock.mockReturnValue(measuredAt);
+   await Promise.all(devices.map((d,i)=>t.mutation(api.players.shareMyLocation,{...fix,...d,latitude:55+i/1000,longitude:60+n/10000,measuredAt})));
+   if(n%2===0)await t.mutation(internal.players.expireGps,{});
+   const view=await t.query(api.admin.liveDispatch,{adminToken});
+   expect(view.teams).toHaveLength(10);
+   expect(view.players).toHaveLength(50);
+   expect(view.players.every(p=>p.measuredAt===measuredAt)).toBe(true);
+  }
+  clock.mockReturnValue(end);
+  await t.mutation(internal.players.expireGps,{});
+  expect(await t.run(ctx=>ctx.db.query("playerLocations").collect())).toHaveLength(0);
+ }finally{clock.mockRestore();}
+},180000);
+
+it("allows multiple team members to target one point without GPS or leaking plans",async()=>{
+ const {t,info}=await liveFixture();
+ const other="6".repeat(64),second="8".repeat(64);
+ const objectId=await t.run(async ctx=>{
+  await ctx.db.insert("teams",{name:"Другая",sessionToken:await hash(other),createdAt:Date.now(),score:0,active:true});
+  return ctx.db.insert("mapObjects",{code:"T",title:"Test",x:10,y:15,kind:"cache",points:0,status:"available",unique:false,createdAt:Date.now()});
+ });
+ const teamToken=info.teamToken;
+ await t.mutation(api.players.registerPlayer,{teamToken,playerToken:second,displayName:"Пеший"});
+ await t.mutation(api.players.setDestination,{teamToken,playerToken:info.playerToken,objectId,mode:"car"});
+ await t.mutation(api.players.setDestination,{teamToken,playerToken:second,objectId,mode:"walk"});
+ expect(await t.query(api.players.teamPlans,{teamToken})).toHaveLength(2);
+ expect(await t.query(api.players.teamPlans,{teamToken:other})).toHaveLength(0);
+ await expect(t.mutation(api.players.setDestination,{teamToken:other,playerToken:second,objectId,mode:"walk"})).rejects.toThrow("команду");
+ await t.mutation(api.players.setDestination,{teamToken,playerToken:second,mode:"walk"});
+ expect(await t.query(api.players.teamPlans,{teamToken})).toHaveLength(1);
+});
+
+it("limits GPS to the chosen audience and drops team visibility on restart and stop",async()=>{
+ const {t,info,fix,adminToken}=await liveFixture();
+ const teammate={teamToken:info.teamToken,playerToken:"b".repeat(64)};
+ const enemy={teamToken:"d".repeat(64),playerToken:"e".repeat(64)};
+ await t.run(async ctx=>ctx.db.insert("teams",{name:"Другая",sessionToken:await hash(enemy.teamToken),createdAt:Date.now(),score:0,active:true}));
+ await t.mutation(api.players.registerPlayer,{...teammate,displayName:"Пеший"});
+ await t.mutation(api.players.registerPlayer,{...enemy,displayName:"Другой"});
+ const read=async()=> (await t.query(api.players.squadPositions,teammate)).points;
+ await t.mutation(api.players.beginGps,info);
+ await t.mutation(api.players.shareMyLocation,fix);
+ expect(await read()).toHaveLength(0);
+ expect((await t.query(api.admin.liveDispatch,{adminToken})).players).toHaveLength(1);
+ const run="8".repeat(32);
+ await t.mutation(api.players.beginGps,{...info,run,shareTeam:true});
+ expect(await read()).toHaveLength(0);
+ await t.mutation(api.players.shareMyLocation,{...fix,run});
+ expect(await read()).toMatchObject([{name:"Пилот",lat:fix.latitude,lon:fix.longitude}]);
+ expect((await t.query(api.players.squadPositions,enemy)).points).toHaveLength(0);
+ await expect(t.query(api.players.squadPositions,{...enemy,teamToken:info.teamToken})).rejects.toThrow("команду");
+ await t.mutation(api.players.beginGps,info);
+ expect(await read()).toHaveLength(0);
+ await t.mutation(api.players.shareMyLocation,fix);
+ expect(await read()).toHaveLength(0);
+ await t.mutation(api.players.beginGps,{...info,run,shareTeam:true});
+ await t.mutation(api.players.shareMyLocation,{...fix,run});
+ await t.mutation(api.players.stopSharingLocation,{run,playerToken:info.playerToken});
+ expect(await read()).toHaveLength(0);
+});
+
+it("checks in before kickoff, isolates two phones and resumes only with fresh GPS",async()=>{
+ const {t,info,fix,teamId,game}=await liveFixture();
+ const start=Date.now()+700000;
+ const a={...info,teamToken:"5".repeat(64)},b={teamToken:"6".repeat(64),playerToken:"7".repeat(64),run:"8".repeat(32)};
+ const obj=await t.run(async ctx=>{
+   await ctx.db.patch(game,{mandatoryGps:true,startsAt:start,endsAt:start+14400000});
+   const link={teamId,encounterGameId:"83309",encounterTeamId:"demo"};
+   await ctx.db.insert("encounterTeamLinks",{...link,status:"verified",linkedAt:Date.now()});
+   for(const user of [a,b])await ctx.db.insert("teamSessions",{...link,source:"encounter_launch",tokenHash:await hash(user.teamToken),createdAt:Date.now(),lastUsedAt:Date.now(),expiresAt:start+20000000});
+   return ctx.db.insert("mapObjects",{code:"T",title:"Test",x:10,y:15,kind:"cache",points:0,status:"available",unique:false,createdAt:Date.now()});
+ });
+ await t.mutation(api.players.registerPlayer,{teamToken:b.teamToken,playerToken:b.playerToken,displayName:"Пеший"});
+ const clock=vi.spyOn(Date,"now").mockReturnValue(start-600001);
+ const send=(who:typeof a)=>t.mutation(api.players.shareMyLocation,{...fix,...who,measuredAt:Date.now()});
+ const action=(who:typeof a)=>t.mutation(api.players.setDestination,{teamToken:who.teamToken,playerToken:who.playerToken,mode:"walk",objectId:obj});
+ const map=(who:typeof a)=>t.query(api.game.listMapObjects,{teamToken:who.teamToken});
+ try{
+  await expect(t.mutation(api.players.beginGps,a)).rejects.toThrow("GPS");
+  clock.mockReturnValue(start-600000);
+  await t.mutation(api.players.beginGps,a);
+  await send(a);
+  await t.mutation(internal.players.expireGps,{});
+  expect(await t.query(api.players.admission,a)).toMatchObject({required:true,expires:start-480000});
+  expect(await map(a)).toHaveLength(0);
+  clock.mockReturnValue(start-15000);
+  await send(a);
+  await expect(send({...a,teamToken:b.teamToken})).rejects.toThrow("GPS");
+  clock.mockReturnValue(start);
+  expect(await map(a)).toHaveLength(1);
+  expect(await map(b)).toHaveLength(0);
+  await expect(action(b)).rejects.toThrow("GPS");
+  await t.mutation(api.players.beginGps,b);
+  await send(b);
+  await action(b);
+  clock.mockReturnValue(start+105000);
+  await expect(action(a)).rejects.toThrow("GPS");
+  await action(b);
+  await t.mutation(internal.players.expireGps,{});
+  expect(await map(a)).toHaveLength(0);
+  await send(a);await action(a);
+  await t.mutation(api.players.stopSharingLocation,{run:a.run,playerToken:a.playerToken});
+  await expect(action(a)).rejects.toThrow("GPS");
+  await action(b);
+  clock.mockReturnValue(start+14400000);
+  await expect(send(b)).rejects.toThrow("активной игры");
+  await expect(action(b)).rejects.toThrow("GPS");
+ }finally{clock.mockRestore();}
 });

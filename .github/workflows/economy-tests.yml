@@ -4,10 +4,12 @@ on:
   pull_request:
     branches:
       - main
+      - encounter-sync-foundation
   push:
     branches:
       - feature/economy-foundation
       - encounter-sync-foundation
+      - feature/encounter-team-launch-tickets
 
 permissions:
   contents: read
@@ -38,3 +40,28 @@ jobs:
         run: npm test
       - name: Build application
         run: npm run build
+
+  deploy-preview-backend:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/encounter-team-launch-tickets'
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install exact locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Deploy Preview Convex development functions
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+        shell: bash
+        run: |
+          # Convex expects a literal pipe between deployment name and key.
+          # GitHub secret may have been pasted with the URL-encoded delimiter.
+          CONVEX_DEPLOY_KEY="${CONVEX_DEPLOY_KEY//%7C/|}"
+          CONVEX_DEPLOY_KEY="${CONVEX_DEPLOY_KEY//%7c/|}"
+          export CONVEX_DEPLOY_KEY
+          npx convex dev --once --typecheck disable

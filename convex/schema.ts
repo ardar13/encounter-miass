@@ -20,6 +20,7 @@ export default defineSchema({
 
   // Individual identities are separate from the shared team session.
   players: defineTable({
+    destination:v.optional(v.object({objectId:v.id("mapObjects"),until:v.number(),mode:v.union(v.literal("walk"),v.literal("car"))})),
     teamId: v.id("teams"),
     displayName: v.string(),
     normalizedName: v.string(),
@@ -33,11 +34,16 @@ export default defineSchema({
     createdAt: v.number(),
     lastUsedAt: v.number(),
     consentAt: v.optional(v.number()),
+    gpsRun: v.optional(v.string()),
+    gpsDevice:v.optional(v.string()),
+    gpsForTeam: v.optional(v.boolean()),
+    gpsUntil: v.optional(v.number()),
     revokedAt: v.optional(v.number()),
   }).index("by_token_hash", ["tokenHash"]).index("by_player", ["playerId"]),
 
   // One latest point per player. This table is never exposed through public/team queries.
   playerLocations: defineTable({
+    teamVisible:v.optional(v.boolean()),
     playerId: v.id("players"),
     teamId: v.id("teams"),
     latitude: v.number(),
@@ -50,7 +56,9 @@ export default defineSchema({
 
   mapObjects: defineTable({
     code: v.string(),
+    reward: v.optional(v.object({ resourceCode: v.string(), amount: v.number() })),
     fieldCodeHash: v.optional(v.string()),
+    field: v.optional(v.object({latitude:v.number(),longitude:v.number(),hint:v.string(),minutes:v.number(),task:v.string(),zone:v.string()})),
     title: v.string(),
     kind: v.union(
       v.literal("cache"),
@@ -81,6 +89,7 @@ export default defineSchema({
     weight: v.number(),
     description: v.string(),
     documentContent: v.optional(v.string()),
+    alternateObjectId: v.optional(v.id("mapObjects")),
     requiredBonusKeyCode: v.optional(v.string()),
   }),
 
@@ -113,7 +122,11 @@ export default defineSchema({
     submittedAt: v.number(),
   }).index("by_team", ["teamId"]).index("by_idempotency", ["idempotencyKey"]),
 
+  gpsAdmissions: defineTable({
+    device:v.string(),player:v.id("players"),team:v.id("teams"),game:v.id("gameConfig")
+  }).index("by_device",["device"]).index("by_player",["player"]),
   gameConfig: defineTable({
+    mandatoryGps:v.optional(v.boolean()),
     title: v.string(),
     status: v.union(v.literal("setup"), v.literal("live"), v.literal("finished")),
     startsAt: v.number(),
@@ -165,11 +178,39 @@ export default defineSchema({
     .index("by_source_event", ["sourceEventId"]).index("by_team", ["teamId"])
     .index("by_bonus_key", ["bonusKeyId"]),
 
+  moscowRosters: defineTable({
+    gameId:v.string(),revision:v.number(),
+    slots:v.array(v.object({slot:v.number(),name:v.string(),tid:v.string()}))
+  }).index("by_game",["gameId"]),
   encounterTeamLinks: defineTable({
     encounterGameId: v.string(), encounterTeamId: v.string(), teamId: v.id("teams"),
     status: v.union(v.literal("pending"), v.literal("verified"), v.literal("revoked")),
     linkedAt: v.number(), verifiedAt: v.optional(v.number()),
   }).index("by_game_team", ["encounterGameId", "encounterTeamId"]).index("by_team", ["teamId"]),
+
+  // Bearer launch tickets are stored only as SHA-256 digests. A valid ticket
+  // may mint separate per-device team sessions until expiry or revocation.
+  encounterLaunchTickets: defineTable({
+    tokenHash: v.string(),
+    encounterGameId: v.string(),
+    encounterTeamId: v.string(),
+    teamId: v.id("teams"),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    revokedAt: v.optional(v.number()),
+  }).index("by_token_hash", ["tokenHash"]).index("by_game_team", ["encounterGameId", "encounterTeamId"]),
+
+  teamSessions: defineTable({
+    tokenHash: v.string(),
+    teamId: v.id("teams"),
+    encounterGameId: v.string(),
+    encounterTeamId: v.string(),
+    source: v.literal("encounter_launch"),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    lastUsedAt: v.number(),
+    revokedAt: v.optional(v.number()),
+  }).index("by_token_hash", ["tokenHash"]).index("by_team", ["teamId"]),
 
   bankRates: defineTable({
     version: v.number(), fromResource: v.string(), toResource: v.string(),

@@ -55,6 +55,24 @@ export const logout = mutation({
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
+export const encounterTeamLinksOverview = query({
+  args: { adminToken: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const links = await ctx.db.query("encounterTeamLinks").collect();
+    return await Promise.all(links
+      .sort((left, right) => right.linkedAt - left.linkedAt)
+      .map(async (link) => {
+        const team = await ctx.db.get(link.teamId);
+        return {
+          ...link,
+          teamName: team?.name ?? "Команда удалена",
+          teamActive: team?.active ?? false,
+        };
+      }));
+  },
+});
+
 export const overview = query({
   args: { adminToken: v.string() },
   handler: async (ctx, args) => {
@@ -62,6 +80,11 @@ export const overview = query({
     const objects = await ctx.db.query("mapObjects").collect();
     const teams = await ctx.db.query("teams").collect();
     const config = await getSingleGameConfig(ctx);
+    const reports = await ctx.db.query("teamEvidence").order("desc").take(50);
+    const dossiers = await Promise.all(reports.map(async report=>({
+      id:report._id, team:teams.find(t=>t._id===report.teamId)?.name??"—", submittedAt:report.submittedAt,
+      claim:report.claim, documents:await Promise.all(report.evidenceLootIds.map(async id=>(await ctx.db.get(id))?.title??"—"))
+    })));
     const detailed = await Promise.all(objects.map(async (object) => {
       const links = await ctx.db.query("objectLoot")
         .withIndex("by_object", (q) => q.eq("objectId", object._id)).collect();
@@ -72,7 +95,7 @@ export const overview = query({
       return { ...object, loot: loot.filter(Boolean) };
     }));
     return {
-      objects: detailed.sort((a, b) => a.code.localeCompare(b.code)),
+      dossiers, objects: detailed.sort((a, b) => a.code.localeCompare(b.code)),
       teams: teams.map(({ _id, name, score, active, createdAt }) => ({ _id, name, score, active, createdAt })),
       config,
     };
@@ -106,6 +129,7 @@ export const createObject = mutation({
   args: {
     adminToken: v.string(), code: v.string(), title: v.string(),
     kind: v.union(v.literal("cache"), v.literal("complex"), v.literal("archive"), v.literal("rare")),
+    reward: v.optional(v.object({resourceCode:v.string(),amount:v.number()})),
     x: v.number(), y: v.number(), unique: v.boolean(), points: v.number(), fieldCode: v.string(),
     status: v.union(v.literal("available"), v.literal("locked")),
   },
@@ -120,7 +144,13 @@ export const createObject = mutation({
     if (fieldCode.length < 4 || fieldCode.length > 32) throw new Error("Полевой код должен содержать от 4 до 32 символов");
     const existing = await ctx.db.query("mapObjects").withIndex("by_code", (q) => q.eq("code", code)).unique();
     if (existing) throw new Error("Такой код объекта уже существует");
+    const reward=args.reward;
+    if(reward){
+      const r=await ctx.db.query("resourceTypes").withIndex("by_code",q=>q.eq("code",reward.resourceCode)).unique();
+      if(!r?.active || !Number.isSafeInteger(reward.amount)||reward.amount<=0) throw new Error("Проверьте ресурс и размер награды");
+    }
     return await ctx.db.insert("mapObjects", {
+      ...(reward?{reward}:{}),
       code, fieldCodeHash: await digest(fieldCode), title, kind: args.kind, x: args.x, y: args.y, unique: args.unique,
       points: args.points, status: args.status, createdAt: Date.now(),
     });
@@ -201,6 +231,7 @@ export const setGameStatus = mutation({
         throw new Error("Игровая сессия с зафиксированными итогами неизменяема");
       }
       if (current.status === "live" && args.status === "finished") {
+        for(const pass of await ctx.db.query("gpsAdmissions").collect())await ctx.db.delete(pass._id);
         const sharedLocations = await ctx.db.query("playerLocations").collect();
         for (const location of sharedLocations) await ctx.db.delete(location._id);
       }
@@ -701,7 +732,7 @@ export const liveDispatch = query({
     const configs = await ctx.db.query("gameConfig").collect();
     const config = configs.length === 1 ? configs[0] : null;
     const now = Date.now();
-    if (!config || config.status !== "live" || now < config.startsAt || now >= config.endsAt) {
+    if (!config || config.status !== "live" || now < config.startsAt-(config.mandatoryGps?600000:0) || now >= config.endsAt) {
       return { active: false, gameTitle: config?.title ?? null, players: [] };
     }
     // A manually shared point is considered current for ten minutes only.
@@ -712,15 +743,16 @@ export const liveDispatch = query({
     ]);
     const activeTeams = teams.filter((team) => team.active);
     const activePlayers = allPlayers.filter((player) => player.active && activeTeams.some((team) => team._id === player.teamId));
-    const currentLocations = locations.filter((location) => location.receivedAt >= now - 10 * 60_000);
+    const currentLocations = locations.filter((location) => Math.min(location.measuredAt,location.receivedAt) > now - 10 * 60_000);
     const players = await Promise.all(currentLocations.map(async (location) => {
-      const [player, team] = await Promise.all([ctx.db.get(location.playerId), ctx.db.get(location.teamId)]);
+      const player = activePlayers.find(p=>p._id===location.playerId && p.teamId===location.teamId);
+      const team = activeTeams.find(t=>t._id===location.teamId);
       if (!player?.active || !team?.active) return null;
       return {
         playerId: player._id, playerName: player.displayName, teamId: team._id, teamName: team.name,
         latitude: location.latitude, longitude: location.longitude, accuracy: location.accuracy,
         measuredAt: location.measuredAt, receivedAt: location.receivedAt,
-        signalStatus: location.receivedAt >= now - 2 * 60_000 ? "fresh" as const : "aging" as const,
+        signalStatus: Math.min(location.measuredAt,location.receivedAt) >= now - 2 * 60_000 ? "fresh" as const : "aging" as const,
       };
     }));
     const visiblePlayers = players.filter((player): player is NonNullable<typeof player> => player !== null)
@@ -737,7 +769,12 @@ export const liveDispatch = query({
           points.some((point) => point.signalStatus === "fresh") ? "fresh" as const : "aging" as const,
       };
     }).sort((a, b) => a.teamName.localeCompare(b.teamName));
-    return { active: true, gameTitle: config.title, players: visiblePlayers, teams: teamSummary };
+    const passes=config.mandatoryGps?await ctx.db.query("gpsAdmissions").collect():[];
+    const admitted=new Set(passes.filter(p=>p.game===config._id).map(p=>p.player));
+    return { active:true,gameTitle:config.title,players:visiblePlayers,teams:teamSummary,
+      mandatoryGps:Boolean(config.mandatoryGps),startsAt:config.startsAt,
+      serverNow:now,endsAt:config.endsAt,
+      roster:activePlayers.map(p=>({playerId:p._id,playerName:p.displayName,teamId:p.teamId,...(config.mandatoryGps?{hasPass:admitted.has(p._id)}:{})})) };
   },
 });
 
@@ -831,6 +868,33 @@ export const encounterLinkOverview = query({
   },
 });
 
+/** Create an app team from an authenticated organizer session; no reusable team secret is exposed. */
+export const createTeam = mutation({
+  args: { adminToken: v.string(), name: v.string() },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const name = args.name.trim();
+    if (name.length < 2 || name.length > 40) {
+      throw new Error("Название команды должно содержать от 2 до 40 символов");
+    }
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const privateToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    const sessionToken = await digest(privateToken);
+    const duplicate = await ctx.db.query("teams")
+      .withIndex("by_session_token", (q) => q.eq("sessionToken", sessionToken)).unique();
+    if (duplicate) throw new Error("Не удалось создать уникальную команду, повторите попытку");
+    const teamId = await ctx.db.insert("teams", {
+      name, sessionToken, score: 0, createdAt: Date.now(), active: true,
+    });
+    await ctx.db.insert("actionLog", {
+      action: "team_created_by_admin",
+      detail: `Создана команда приложения «${name}»`,
+      createdAt: Date.now(),
+    });
+    return { teamId, name };
+  },
+});
+
 /** Organizer confirms a one-to-one mapping between an Encounter team and an app team. */
 export const linkEncounterTeam = mutation({
   args: {
@@ -906,4 +970,276 @@ export const revokeEncounterTeamLink = mutation({
     });
     return { ok: true, duplicate: false };
   },
+});
+
+/** Explicitly move an existing Encounter mapping to another app team, preserving the row and audit history. */
+export const reassignEncounterTeamLink = mutation({
+  args: {
+    adminToken: v.string(),
+    linkId: v.id("encounterTeamLinks"),
+    teamId: v.id("teams"),
+  },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const link = await ctx.db.get(args.linkId);
+    if (!link || link.status !== "verified") {
+      throw new Error("Можно переназначить только действующую подтверждённую связь");
+    }
+    const team = await ctx.db.get(args.teamId);
+    if (!team || !team.active) throw new Error("Новая команда приложения не найдена или отключена");
+    if (link.teamId === args.teamId) return { ok: true, duplicate: true };
+
+    const conflicts = await ctx.db.query("encounterTeamLinks")
+      .withIndex("by_team", (q) => q.eq("teamId", args.teamId))
+      .collect();
+    const conflict = conflicts.find((candidate) =>
+      candidate._id !== link._id &&
+      candidate.encounterGameId === link.encounterGameId &&
+      candidate.status === "verified"
+    );
+    if (conflict) {
+      throw new Error("Эта команда приложения уже связана с другой командой в данной игре Encounter");
+    }
+
+    const previousTeam = await ctx.db.get(link.teamId);
+    const now = Date.now();
+    await ctx.db.patch(link._id, { teamId: args.teamId, linkedAt: now, verifiedAt: now });
+    await ctx.db.insert("actionLog", {
+      teamId: args.teamId,
+      action: "encounter_team_link_reassigned",
+      detail: `Связь Encounter ${link.encounterGameId}/${link.encounterTeamId} переназначена: ${previousTeam?.name ?? "неизвестная команда"} → ${team.name}`,
+      createdAt: now,
+    });
+    return { ok: true, duplicate: false };
+  },
+});
+
+/** Issue a team-scoped bearer ticket only for an organizer-verified Encounter mapping. */
+export const issueEncounterLaunchTicket = mutation({
+  args: {
+    adminToken: v.string(),
+    encounterGameId: v.string(),
+    encounterTeamId: v.string(),
+    expiresInHours: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const gameId = args.encounterGameId.trim();
+    const encounterTeamId = args.encounterTeamId.trim();
+    if (!/^[0-9]{1,20}$/.test(gameId) || !/^[0-9]{1,20}$/.test(encounterTeamId)) {
+      throw new Error("Некорректный ID игры или команды Encounter");
+    }
+    const link = await ctx.db.query("encounterTeamLinks")
+      .withIndex("by_game_team", (q) => q.eq("encounterGameId", gameId).eq("encounterTeamId", encounterTeamId))
+      .unique();
+    if (!link || link.status !== "verified") throw new Error("Сначала подтвердите связь команды Encounter с командой приложения");
+    const team = await ctx.db.get(link.teamId);
+    if (!team || !team.active) throw new Error("Команда приложения отключена или не найдена");
+    const hours = args.expiresInHours ?? 72;
+    if (!Number.isFinite(hours) || hours < 1 || hours > 168) throw new Error("Срок действия должен быть от 1 до 168 часов");
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const ticket = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    const now = Date.now();
+    const config=await getSingleGameConfig(ctx);
+    const deadline=now+hours*3600000;
+    if(config?.mandatoryGps){
+      if(gameId!==moscowId||config.status==="finished"||config.endsAt<=now)throw Error("Проверьте игру и время");
+      if(deadline<config.endsAt)throw Error("Ссылка истечёт до финиша. Выпустите её ближе к старту.");
+      const roster=await ctx.db.query("moscowRosters").withIndex("by_game",q=>q.eq("gameId",moscowId)).unique();
+      if(!roster?.slots.some(s=>s.tid===encounterTeamId&&s.name===team.name))throw Error("Команда не совпадает с реестром");
+    }
+    const expiresAt=config?.mandatoryGps?config.endsAt:deadline;
+    await ctx.db.insert("encounterLaunchTickets", {
+      tokenHash: await digest(ticket), encounterGameId: gameId, encounterTeamId,
+      teamId: team._id, createdAt: now, expiresAt,
+    });
+    await ctx.db.insert("actionLog", {
+      teamId: team._id, action: "encounter_launch_ticket_issued",
+      detail: `Создана ссылка запуска Encounter ${gameId}/${encounterTeamId}, действует до ${new Date(expiresAt).toISOString()}`,
+      createdAt: now,
+    });
+    return { ok: true, ticket, expiresAt, teamName: team.name, encounterGameId: gameId, encounterTeamId };
+  },
+});
+
+/** Revoke one launch ticket by its database ID; existing device sessions remain separate. */
+export const revokeEncounterLaunchTicket = mutation({
+  args: { adminToken: v.string(), ticketId: v.id("encounterLaunchTickets") },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.adminToken);
+    const ticket = await ctx.db.get(args.ticketId);
+    if (!ticket) throw new Error("Ссылка запуска не найдена");
+    if (ticket.revokedAt !== undefined) return { ok: true, duplicate: true };
+    await ctx.db.patch(ticket._id, { revokedAt: Date.now() });
+    await ctx.db.insert("actionLog", {
+      teamId: ticket.teamId, action: "encounter_launch_ticket_revoked",
+      detail: `Отозвана ссылка запуска Encounter ${ticket.encounterGameId}/${ticket.encounterTeamId}`,
+      createdAt: Date.now(),
+    });
+    return { ok: true, duplicate: false };
+  },
+});
+
+/** Public exchange: ticket possession is the proof; URL game/team parameters are never trusted. */
+export const exchangeEncounterLaunchTicket = mutation({
+  args: { ticket: v.string() },
+  handler: async (ctx, args) => {
+    if (!/^[a-f0-9]{64}$/i.test(args.ticket)) throw new Error("Некорректная ссылка запуска");
+    const tokenHash = await digest(args.ticket);
+    const ticket = await ctx.db.query("encounterLaunchTickets")
+      .withIndex("by_token_hash", (q) => q.eq("tokenHash", tokenHash)).unique();
+    const now = Date.now();
+    if (!ticket || ticket.revokedAt !== undefined || ticket.expiresAt <= now) {
+      throw new Error("Ссылка запуска недействительна или истекла. Обратитесь к организатору.");
+    }
+    const link = await ctx.db.query("encounterTeamLinks")
+      .withIndex("by_game_team", (q) => q.eq("encounterGameId", ticket.encounterGameId).eq("encounterTeamId", ticket.encounterTeamId))
+      .unique();
+    if (!link || link.status !== "verified" || link.teamId !== ticket.teamId) {
+      throw new Error("Связь команды отозвана. Обратитесь к организатору.");
+    }
+    const team = await ctx.db.get(ticket.teamId);
+    if (!team || !team.active) throw new Error("Команда отключена");
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const teamToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    await ctx.db.insert("teamSessions", {
+      tokenHash: await digest(teamToken), teamId: team._id,
+      encounterGameId: ticket.encounterGameId, encounterTeamId: ticket.encounterTeamId,
+      source: "encounter_launch", createdAt: now, expiresAt: now + 30 * 24 * 60 * 60_000, lastUsedAt: now,
+    });
+    return { ok: true, teamToken, teamName: team.name, encounterGameId: ticket.encounterGameId };
+  },
+});
+
+/** Organizer verifies the previous game externally. Physical codes never travel to players. */
+export const carryArchiveKey = mutation({
+  args:{adminToken:v.string(),teamId:v.id("teams"),slot:v.number()},
+  handler:async(ctx,args)=>{
+    await requireAdmin(ctx,args.adminToken);
+    if(!Number.isInteger(args.slot)||args.slot<1||args.slot>7)throw new Error("Допустимы ключи 1–7");
+    const team=await ctx.db.get(args.teamId);
+    if(!team?.active)throw new Error("Команда отключена");
+    const code="KEY-0"+args.slot;
+    const existing=await ctx.db.query("bonusKeys").withIndex("by_code",q=>q.eq("code",code)).unique();
+    if(existing&&!existing.active)throw new Error("Ключ отключён");
+    const id=existing?._id??await ctx.db.insert("bonusKeys",{code,title:"Архив №"+args.slot,
+      description:"Документы Старгорода",effectCode:"ARCHIVE_"+args.slot,active:true});
+    const owned=await ctx.db.query("teamBonusKeys").withIndex("by_team_key",q=>q.eq("teamId",args.teamId).eq("bonusKeyId",id)).unique();
+    if(owned)return {duplicate:true};
+    if(existing?.maxAwards!==undefined){
+      const awards=await ctx.db.query("teamBonusKeys").withIndex("by_bonus_key",q=>q.eq("bonusKeyId",id)).collect();
+      if(awards.length>=existing.maxAwards) throw new Error("Лимит ключей исчерпан");
+    }
+    const now=Date.now();
+    await ctx.db.insert("teamBonusKeys",{teamId:args.teamId,bonusKeyId:id,sourceEventId:"carry:"+args.teamId+":"+code,acquiredAt:now});
+    await ctx.db.insert("actionLog",{teamId:args.teamId,action:"bonus_key_awarded",detail:"Перенос из первой части · "+code,createdAt:now});
+    return {duplicate:false};
+  },
+});
+
+import {moscow} from "./moscow";
+export const moscowList=query({
+ args:{adminToken:v.string()},
+ handler:async(ctx,{adminToken})=>{await requireAdmin(ctx,adminToken);return moscow;}
+});
+export const importMoscow=mutation({
+ args:{adminToken:v.string(),rows:v.array(v.object({
+   code:v.string(),latitude:v.number(),longitude:v.number(),hint:v.string(),zone:v.string(),
+   hash:v.string(),document:v.string(),checked:v.boolean()
+ }))},
+ handler:async(ctx,{adminToken,rows})=>{
+  await requireAdmin(ctx,adminToken);
+  if(rows.length!==60 || new Set(rows.map(r=>r.code)).size!==60 || new Set(rows.map(r=>r.hash)).size!==60)
+   throw new Error("Нужны 60 разных точек и полевых кодов");
+  if(await ctx.db.query("mapObjects").first() || await ctx.db.query("gameConfig").first() || await ctx.db.query("resourceTypes").first() || await ctx.db.query("teamClaims").first())
+   throw new Error("Нужна новая база без игры, объектов и ресурсов. Тестовые данные сохранены.");
+  const now=Date.now();
+  await ctx.db.insert("gameConfig",{title:"Двенадцать стульев • В Москве",mandatoryGps:true,startsAt:Date.parse("2026-12-19T22:00:00+05:00"),endsAt:Date.parse("2026-12-20T02:00:00+05:00"),inventoryLimit:12,status:"setup"});
+  for(const primary of [true,false])await ctx.db.insert("resourceTypes",{code:primary?"CAPITAL":"INFLUENCE",name:primary?"Капитал":"Влияние",unit:primary?"руб.":"ед.",role:primary?"primary":"special",bankable:primary,convertible:true,transferable:true,active:true});
+  const ids=new Map<string,import("./_generated/dataModel").Id<"mapObjects">>();
+  for(const [i,p] of moscow.entries()){
+   const r=rows.find(x=>x.code===p.code);
+   if(!r || !r.checked || !(r.latitude>=54&&r.latitude<=56&&r.longitude>=59&&r.longitude<=61) || !r.hint.trim() || r.hint.length>350 || !r.zone.trim() || r.zone.length>60 || !/^[0-9a-f]{64}$/.test(r.hash) || (p.code.endsWith("-4")!==Boolean(r.document.trim())) || r.document.length>2000)
+    throw new Error("Проверьте строку "+p.code);
+   const id=await ctx.db.insert("mapObjects",{code:p.code,title:p.title,kind:p.code.startsWith("Д")?"complex":p.code.endsWith("-4")?"archive":"cache",
+    field:{latitude:r.latitude,longitude:r.longitude,hint:r.hint.trim(),zone:r.zone,task:p.task,minutes:p.minutes},
+    x:5+10*(i%10),y:8+16*Math.floor(i/10),points:0,unique:false,status:"available",fieldCodeHash:r.hash,createdAt:now,reward:{resourceCode:"CAPITAL",amount:p.amount}});
+   ids.set(p.code,id);
+  }
+  for(const r of rows.filter(r=>r.code.endsWith("-4"))){
+   const num=r.code.slice(1,3),locked=Number(num)<=7;
+   const lootId=await ctx.db.insert("lootItems",{title:moscow.find(p=>p.code===r.code)!.title,category:"document",weight:1,description:locked?"Архив • ключ или решение Д"+num:"Материалы дела "+num,documentContent:r.document,
+    ...(locked?{requiredBonusKeyCode:"KEY-"+num,alternateObjectId:ids.get("Д"+num)!}:{})});
+   await ctx.db.insert("objectLoot",{objectId:ids.get(r.code)!,lootId});
+  }
+  return ids.size;
+ }
+});
+
+import {gameId as moscowId,normalizeRoster,rowValidator} from "./roster";
+export const roster343=query({
+ args:{adminToken:v.string()},
+ handler:async(ctx,{adminToken})=>{
+  await requireAdmin(ctx,adminToken);
+  const roster=await ctx.db.query("moscowRosters").withIndex("by_game",q=>q.eq("gameId",moscowId)).unique();
+  if(!roster)return null;
+  const slots=normalizeRoster(roster.slots);
+  const links=await ctx.db.query("encounterTeamLinks").withIndex("by_game_team",q=>q.eq("encounterGameId",moscowId)).collect();
+  return {revision:roster.revision,slots,links:links.map(l=>({tid:l.encounterTeamId,status:l.status,teamId:l.teamId}))};
+ }
+});
+export const saveRoster343=mutation({
+ args:{adminToken:v.string(),gameId:v.string(),expectedRevision:v.number(),slots:v.array(rowValidator)},
+ handler:async(ctx,a)=>{
+  await requireAdmin(ctx,a.adminToken);
+  if(a.gameId!==moscowId)throw Error("Реестр только для игры №343");
+  const slots=normalizeRoster(a.slots);
+  const old=await ctx.db.query("moscowRosters").withIndex("by_game",q=>q.eq("gameId",moscowId)).unique();
+  if((old?.revision??0)!==a.expectedRevision)throw Error("Реестр изменён. Обновите список");
+  const game=await getSingleGameConfig(ctx);
+  if(game?.mandatoryGps&&game.status!=="setup")throw Error("Состав закрыт");
+  if(old){
+   for(const [i,prev] of old.slots.entries()){
+    if(!prev.tid||prev.tid===slots[i].tid&&prev.name===slots[i].name)continue;
+    const link=await ctx.db.query("encounterTeamLinks").withIndex("by_game_team",q=>q.eq("encounterGameId",moscowId).eq("encounterTeamId",prev.tid)).unique();
+    if(link)throw Error("Нельзя заменять уже привязанную команду");
+   }
+  }
+  const value={gameId:moscowId,slots,revision:a.expectedRevision+1};
+  if(old)await ctx.db.patch(old._id,value);else await ctx.db.insert("moscowRosters",value);
+  return value.revision;
+ }
+});
+// Only confirmed entrants become scoring teams. Empty slots have no credentials or balance.
+export const activate343=mutation({
+ args:{adminToken:v.string(),revision:v.number(),accepted:v.array(v.string())},
+ handler:async(ctx,a)=>{
+  await requireAdmin(ctx,a.adminToken);
+  const game=await getSingleGameConfig(ctx);
+  if(!game?.mandatoryGps||game.status!=="setup")throw Error("Нужна отдельная игра «В Москве» в подготовке");
+  const roster=await ctx.db.query("moscowRosters").withIndex("by_game",q=>q.eq("gameId",moscowId)).unique();
+  if(!roster||roster.revision!==a.revision)throw Error("Обновите реестр");
+  const slots=normalizeRoster(roster.slots);
+  if(!a.accepted.length||new Set(a.accepted).size!==a.accepted.length)throw Error("Проверьте список допущенных команд");
+  const existing=await ctx.db.query("teams").collect();
+  const links=await ctx.db.query("encounterTeamLinks").collect();
+  if(existing.some(t=>!links.some(l=>l.teamId===t._id&&l.encounterGameId===moscowId&&l.status==="verified"&&slots.some(s=>s.tid===l.encounterTeamId&&s.name===t.name))))throw Error("В базе посторонние команды. Проверьте состав");
+  const now=Date.now();
+  let created=0;
+  for(const tid of a.accepted){
+   const slot=slots.find(s=>s.tid===tid&&!!s.tid);
+   if(!slot)throw Error("Нельзя активировать резерв или чужой ID");
+   const prior=links.find(l=>l.encounterGameId===moscowId&&l.encounterTeamId===tid);
+   if(prior){
+    if(prior.status!=="verified"||!existing.some(t=>t.active&&t._id===prior.teamId&&t.name===slot.name))throw Error("Конфликт привязки");
+    continue;
+   }
+   const sessionToken=await digest(Array.from(crypto.getRandomValues(new Uint8Array(32))).join("-"));
+   const teamId=await ctx.db.insert("teams",{name:slot.name,sessionToken,score:0,createdAt:now,active:true});
+   await ctx.db.insert("encounterTeamLinks",{encounterGameId:moscowId,encounterTeamId:tid,teamId,status:"verified",linkedAt:now,verifiedAt:now});
+   await ctx.db.insert("actionLog",{teamId,action:"roster_activated",detail:"Игра 343 · место "+slot.slot+" · EN "+tid,createdAt:now});
+   created++;
+  }
+  return {created};
+ }
 });
