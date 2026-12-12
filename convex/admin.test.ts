@@ -407,3 +407,23 @@ it("stages six teams, keeps reserves empty and issues matching links only throug
  expect(await t.run(ctx=>ctx.db.query("teams").collect())).toHaveLength(7);
  expect(await t.run(ctx=>ctx.db.query("encounterLaunchTickets").collect())).toHaveLength(6);
 });
+
+it("prepares 343 before route delivery but refuses to start until all checked points are imported",async()=>{
+ const t=convexTest(schema,modules),adminToken="3".repeat(64),now=Date.now();
+ await t.run(async ctx=>{
+  await ctx.db.insert("adminSessions",{tokenHash:await hash(adminToken),createdAt:now,lastUsedAt:now,expiresAt:now+3600000});
+ });
+ const startsAt=Date.parse("2026-12-19T22:00:00+05:00"),endsAt=Date.parse("2026-12-20T02:00:00+05:00");
+ expect(await t.mutation(api.admin.prepareMoscow343,{adminToken})).toEqual({created:true});
+ expect(await t.mutation(api.admin.prepareMoscow343,{adminToken})).toEqual({created:false});
+ const slots=Array.from({length:8},(_,i)=>({slot:i+1,name:i<6?"Crew "+i:"",tid:i<6?String(i+1):""}));
+ await t.mutation(api.admin.saveRoster343,{adminToken,gameId:"83309",expectedRevision:0,slots});
+ expect((await t.mutation(api.admin.activate343,{adminToken,revision:1,accepted:["1"]})).created).toBe(1);
+ const live={adminToken,title:"В Москве",status:"live" as const,startsAt,endsAt,inventoryLimit:12};
+ await expect(t.mutation(api.admin.setGameStatus,live)).rejects.toThrow("60 проверенных точек");
+ const list=await t.query(api.admin.moscowList,{adminToken});
+ const rows=await Promise.all(list.map(async p=>({code:p.code,zone:p.zone,latitude:55,longitude:60,hint:"Ориентир",checked:true,hash:await hash("TEST"+p.code),document:p.code.endsWith("-4")?"Закрытый текст":""})));
+ expect(await t.mutation(api.admin.importMoscow,{adminToken,rows})).toBe(60);
+ expect(await t.run(ctx=>ctx.db.query("teams").collect())).toHaveLength(1);
+ expect(await t.mutation(api.admin.setGameStatus,live)).toEqual({ok:true});
+});

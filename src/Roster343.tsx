@@ -11,6 +11,7 @@ function getId(value:string){
 export default function Roster343({token,game}:{token:string,game:any}){
  const data=useQuery(anyApi.admin.roster343,{adminToken:token});
  const save=useMutation(anyApi.admin.saveRoster343),activate=useMutation(anyApi.admin.activate343);
+ const prepare=useMutation(anyApi.admin.prepareMoscow343);
  const issue=useMutation(anyApi.admin.issueEncounterLaunchTicket);
  const [draft,setDraft]=useState<Row[]|null>(null),[rev,setRev]=useState(0);
  const [notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[accepted,setAccepted]=useState<string[]>([]);
@@ -26,6 +27,9 @@ export default function Roster343({token,game}:{token:string,game:any}){
  return <details className="panel content" onToggle={e=>{if(!e.currentTarget.open)setTask(null);}}>
  <summary>Игра №343 · команды и персональные задания · {rows.filter(r=>r.tid).length}/8</summary>
  <p>Миасс · ID 83309. Сохранение списка не принимает заявки и не выдаёт доступ. Для резервного места укажите название и ссылку на профиль.</p>
+ {!game&&<button disabled={busy} onClick={()=>apply(async()=>{
+   await prepare({adminToken:token});return "Подготовка №343 создана без запуска. Маршрут можно загрузить позже.";
+ })}>Подготовить №343 без запуска</button>}
  <label>Импорт списка JSON<input type="file" accept=".json" disabled={busy} onChange={async e=>{
  const f=e.target.files?.[0];if(!f)return;
  try{const x=JSON.parse(await f.text());if(x.gameId!=="83309"||!Array.isArray(x.slots)||x.slots.length!==8||x.slots.some((r:any,i:number)=>r.slot!==i+1||typeof r.tid!=="string"||typeof r.name!=="string"))throw Error();
@@ -44,7 +48,7 @@ export default function Roster343({token,game}:{token:string,game:any}){
    {/^[1-9]\d*$/.test(r.tid)&&<a style={{color:"#f8cf78"}} href={"https://miass.en.cx/Teams/TeamDetails.aspx?tid="+r.tid} target="_blank" rel="noreferrer">Профиль {r.tid} ↗</a>}
    {!draft&&r.tid&&!link&&activeGame&&game.status==="setup"&&<label><input type="checkbox" style={{width:"auto"}} disabled={busy} checked={accepted.includes(r.tid)} onChange={e=>setAccepted(e.target.checked?[...accepted,r.tid]:accepted.filter(id=>id!==r.tid))}/> Заявка принята в Encounter</label>}
    {!draft&&link?.status==="verified"&&activeGame&&<button disabled={busy} onClick={()=>apply(async()=>{
-     const result=await issue({adminToken:token,encounterGameId:"83309",encounterTeamId:r.tid,expiresInHours:72});
+     const result=await issue({adminToken:token,encounterGameId:"83309",encounterTeamId:r.tid,expiresInHours:168});
      const src=window.location.origin+"/level#ticket="+result.ticket;
      setTask({name:r.name+" · ID "+r.tid,html:'<p>Включите GPS для допуска к игре. Не пересылайте персональную ссылку.</p><a target="_blank" rel="noopener noreferrer" href="'+src+'">Открыть на весь экран</a><iframe title="В Москве" referrerpolicy="no-referrer" allow="geolocation" width="100%" height="780" style="border:0" src="'+src+'"></iframe>'});
      return "Секрет создан до финиша. Для размещения только в персональном задании этой команды.";
