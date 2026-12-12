@@ -134,7 +134,8 @@ export const listMapObjects = query({
       game && game.status === "live" && now >= game.startsAt && now < game.endsAt
     );
     const objects = await ctx.db.query("mapObjects").collect();
-    return objects.map(({ _id, code, kind, x, y, status, unique, points, claimedBy }) => ({
+    return objects.map(({ _id, code, kind, x, y, status, unique, points, claimedBy, reward }) => ({
+      ...(reward ? {reward}:{}),
       _id, code, kind, x, y, status, unique, points, claimEnabled,
       claimedByYou: Boolean(claimedBy && claimedBy === team._id),
     }));
@@ -238,6 +239,20 @@ export const claimObject = mutation({
     // Use the same timestamp that passed the game-window check for the claim record.
     // A second Date.now() here could cross endsAt between validation and persistence.
     const now = claimTime;
+    // The claim, credit and inventory write share the same transaction.
+    if(object.reward){
+      const {amount,resourceCode}=object.reward;
+      const resource=await ctx.db.query("resourceTypes").withIndex("by_code",q=>q.eq("code",resourceCode)).unique();
+      if(!resource?.active||!Number.isSafeInteger(amount)||amount<=0)throw new Error("Награда недоступна. Свяжитесь с организатором.");
+      const row=await ctx.db.query("teamBalances").withIndex("by_team_resource",q=>q.eq("teamId",team._id).eq("resourceCode",resourceCode)).unique();
+      const before=row?.amount??0;
+      if(!Number.isSafeInteger(before)||before<0||!Number.isSafeInteger(before+amount))throw new Error("Ошибка баланса");
+      const key="claim:"+team._id+":"+object._id;
+      if(await ctx.db.query("economyLedger").withIndex("by_idempotency",q=>q.eq("idempotencyKey",key)).first())throw new Error("Проверьте журнал начислений");
+      if(row)await ctx.db.patch(row._id,{amount:before+amount,updatedAt:now});
+      else await ctx.db.insert("teamBalances",{teamId:team._id,resourceCode,amount,updatedAt:now});
+      await ctx.db.insert("economyLedger",{kind:"reward",resourceCode,amount,toTeamId:team._id,actor:"field",reason:"Захват "+object.code,idempotencyKey:key,createdAt:now});
+    }
     if (object.unique) {
       await ctx.db.patch(object._id, {
         status: "taken", claimedBy: team._id, claimedAt: now,

@@ -15,6 +15,11 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [x,setX] = useState("50");
   const [y,setY] = useState("50");
   const [points,setPoints] = useState("5");
+  const awardArchive=useMutation(api.admin.carryArchiveKey);
+  const [recipient,setRecipient]=useState("");
+  const [slot,setSlot]=useState("1");
+  const [rewardCode,setRewardCode]=useState("");
+  const [rewardValue,setRewardValue]=useState("1");
   const [fieldCode,setFieldCode] = useState("");
   const [unique,setUnique] = useState(true);
   const [objectId,setObjectId] = useState("");
@@ -95,7 +100,15 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       {data.dossiers?.map((row:any)=><article className="panel" key={row.id}><b>{row.team} · {new Date(row.submittedAt).toLocaleString("ru-RU")}</b>
       <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{row.claim}</p><small>Улики · {row.documents.join(", ")||"нет"}</small></article>)}
     </details>
+    <details><summary>Перенос семи ключей из Старгорода</summary>
+      <p>Проверьте результат команды в первой части. Каждый ключ открывает документы с соответствующим обозначением KEY-01 … KEY-07.</p>
+      <label>Получатель ключа<select value={recipient} onChange={e=>setRecipient(e.target.value)}><option value="">Выберите команду</option>{data.teams.filter((t:any)=>t.active).map((t:any)=><option key={t._id} value={t._id}>{t.name}</option>)}</select></label>
+      <label>Номер ключа<select value={slot} onChange={e=>setSlot(e.target.value)}>{[1,2,3,4,5,6,7].map(i=><option key={i} value={i}>KEY-0{i}</option>)}</select></label>
+      <button disabled={!recipient} onClick={()=>run(async()=>{const result=await awardArchive({adminToken:token,teamId:recipient,slot:Number(slot)});if(result.duplicate)throw new Error("Этот ключ уже есть у команды");setRecipient("")},"Ключ перенесён")}>Выдать подтверждённый ключ</button>
+    </details>
     <h3>Создать объект карты</h3>
+    <label>Награда за подтверждённый захват<select value={rewardCode} onChange={e=>setRewardCode(e.target.value)}><option value="">Без начисления ресурсов</option>{[...(settlementData?.resources??[]),...(settlementData?.specialResources??[])].map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
+    {rewardCode&&<label>Сумма начисления<input type="number" min="1" step="1" value={rewardValue} onChange={e=>setRewardValue(e.target.value)}/></label>}
     <div className="questions">
       <label>Код<input value={code} onChange={e=>setCode(e.target.value)} placeholder="M-01"/></label>
       <label>Название<input value={title} onChange={e=>setTitle(e.target.value)} placeholder="Папка аукциона"/></label>
@@ -106,9 +119,9 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       <label>Полевой код (наносится на точку)<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)} placeholder="Например, MOSKVA27"/></label>
       <label><input type="checkbox" checked={unique} onChange={e=>setUnique(e.target.checked)}/> Уникальный объект</label>
     </div>
-    <button className="primary" onClick={()=>run(async()=>{if(fieldCode.trim().length<4)throw new Error("Укажите полевой код длиной не менее 4 символов");await create({adminToken:token,code,title,kind,x:Number(x),y:Number(y),points:Number(points),unique,fieldCode,status:"available"});setCode("");setTitle("");setFieldCode("");},"Объект добавлен")}>Добавить объект</button>
+    <button className="primary" onClick={()=>run(async()=>{if(fieldCode.trim().length<4)throw new Error("Укажите полевой код длиной не менее 4 символов");await create({adminToken:token,code,title,kind,x:Number(x),y:Number(y),points:Number(points),unique,fieldCode,status:"available",...(rewardCode?{reward:{resourceCode:rewardCode,amount:Number(rewardValue)}}:{})});setRewardCode("");setCode("");setTitle("");setFieldCode("");},"Объект добавлен")}>Добавить объект</button>
     <h3>Объекты</h3>
-    {data.objects.map((o:any)=><div className="rank" key={o._id}><span><b>{o.code}</b> — {o.title}<br/><small>{o.x}%, {o.y}% · {o.points} стат. очков · {o.loot.length} предметов · {o.status}</small></span><button onClick={()=>run(()=>update({adminToken:token,objectId:o._id,status:o.status==="locked"?"available":o.status==="available"?"locked":"available"}),"Статус объекта изменён")}>{o.status==="locked"?"Открыть":o.status==="taken"?"Сбросить":"Закрыть"}</button><button onClick={()=>setObjectId(o._id)}>Добавить предмет</button></div>)}
+    {data.objects.map((o:any)=><div className="rank" key={o._id}><span><b>{o.code}</b> — {o.title}<br/><small>{o.x}%, {o.y}% · {o.points} стат. очков · {o.reward&&("+"+o.reward.amount+" "+o.reward.resourceCode+" · ")}{o.loot.length} предметов · {o.status}</small></span><button onClick={()=>run(()=>update({adminToken:token,objectId:o._id,status:o.status==="locked"?"available":o.status==="available"?"locked":"available"}),"Статус объекта изменён")}>{o.status==="locked"?"Открыть":o.status==="taken"?"Сбросить":"Закрыть"}</button><button onClick={()=>setObjectId(o._id)}>Добавить предмет</button></div>)}
     {objectId && <div className="panel"><h3>Предмет к объекту</h3><label>Название<input value={lootTitle} onChange={e=>setLootTitle(e.target.value)}/></label><label>Описание<input value={lootDescription} onChange={e=>setLootDescription(e.target.value)}/></label><label>Содержимое документа (если есть)<textarea value={documentContent} onChange={e=>setDocumentContent(e.target.value)} rows={5} placeholder="Полный текст секретного документа"/></label><label>Код ключа для открытия (необязательно)<input value={requiredBonusKeyCode} onChange={e=>setRequiredBonusKeyCode(e.target.value)} placeholder="KEY-01 … KEY-07"/></label><div className="questions"><label>Категория<select value={lootCategory} onChange={e=>setLootCategory(e.target.value as any)}><option value="document">Документ</option><option value="finance">Финансы</option><option value="identity">Личность</option><option value="key">Ключ</option><option value="evidence">Доказательство</option><option value="false_lead">Ложный след</option></select></label><label>Вес<input type="number" value={lootWeight} onChange={e=>setLootWeight(e.target.value)}/></label></div><button className="primary" onClick={()=>run(async()=>{await addLoot({adminToken:token,objectId,title:lootTitle,description:lootDescription,category:lootCategory,weight:Number(lootWeight),documentContent:documentContent||undefined,requiredBonusKeyCode:requiredBonusKeyCode||undefined});setLootTitle("");setLootDescription("");setDocumentContent("");setRequiredBonusKeyCode("");setObjectId("");},"Предмет добавлен")}>Сохранить предмет</button></div>}
     <h3>Создать команду приложения для теста</h3>
     <p>Создаётся отдельная команда с нулевым балансом. Секреты команды в браузер не выводятся.</p>

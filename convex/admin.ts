@@ -129,6 +129,7 @@ export const createObject = mutation({
   args: {
     adminToken: v.string(), code: v.string(), title: v.string(),
     kind: v.union(v.literal("cache"), v.literal("complex"), v.literal("archive"), v.literal("rare")),
+    reward: v.optional(v.object({resourceCode:v.string(),amount:v.number()})),
     x: v.number(), y: v.number(), unique: v.boolean(), points: v.number(), fieldCode: v.string(),
     status: v.union(v.literal("available"), v.literal("locked")),
   },
@@ -143,7 +144,13 @@ export const createObject = mutation({
     if (fieldCode.length < 4 || fieldCode.length > 32) throw new Error("Полевой код должен содержать от 4 до 32 символов");
     const existing = await ctx.db.query("mapObjects").withIndex("by_code", (q) => q.eq("code", code)).unique();
     if (existing) throw new Error("Такой код объекта уже существует");
+    const reward=args.reward;
+    if(reward){
+      const r=await ctx.db.query("resourceTypes").withIndex("by_code",q=>q.eq("code",reward.resourceCode)).unique();
+      if(!r?.active || !Number.isSafeInteger(reward.amount)||reward.amount<=0) throw new Error("Проверьте ресурс и размер награды");
+    }
     return await ctx.db.insert("mapObjects", {
+      ...(reward?{reward}:{}),
       code, fieldCodeHash: await digest(fieldCode), title, kind: args.kind, x: args.x, y: args.y, unique: args.unique,
       points: args.points, status: args.status, createdAt: Date.now(),
     });
@@ -1086,5 +1093,31 @@ export const exchangeEncounterLaunchTicket = mutation({
       source: "encounter_launch", createdAt: now, expiresAt: now + 30 * 24 * 60 * 60_000, lastUsedAt: now,
     });
     return { ok: true, teamToken, teamName: team.name, encounterGameId: ticket.encounterGameId };
+  },
+});
+
+/** Organizer verifies the previous game externally. Physical codes never travel to players. */
+export const carryArchiveKey = mutation({
+  args:{adminToken:v.string(),teamId:v.id("teams"),slot:v.number()},
+  handler:async(ctx,args)=>{
+    await requireAdmin(ctx,args.adminToken);
+    if(!Number.isInteger(args.slot)||args.slot<1||args.slot>7)throw new Error("Допустимы ключи 1–7");
+    const team=await ctx.db.get(args.teamId);
+    if(!team?.active)throw new Error("Команда отключена");
+    const code="KEY-0"+args.slot;
+    const existing=await ctx.db.query("bonusKeys").withIndex("by_code",q=>q.eq("code",code)).unique();
+    if(existing&&!existing.active)throw new Error("Ключ отключён");
+    const id=existing?._id??await ctx.db.insert("bonusKeys",{code,title:"Архив №"+args.slot,
+      description:"Документы Старгорода",effectCode:"ARCHIVE_"+args.slot,active:true});
+    const owned=await ctx.db.query("teamBonusKeys").withIndex("by_team_key",q=>q.eq("teamId",args.teamId).eq("bonusKeyId",id)).unique();
+    if(owned)return {duplicate:true};
+    if(existing?.maxAwards!==undefined){
+      const awards=await ctx.db.query("teamBonusKeys").withIndex("by_bonus_key",q=>q.eq("bonusKeyId",id)).collect();
+      if(awards.length>=existing.maxAwards) throw new Error("Лимит ключей исчерпан");
+    }
+    const now=Date.now();
+    await ctx.db.insert("teamBonusKeys",{teamId:args.teamId,bonusKeyId:id,sourceEventId:"carry:"+args.teamId+":"+code,acquiredAt:now});
+    await ctx.db.insert("actionLog",{teamId:args.teamId,action:"bonus_key_awarded",detail:"Перенос из первой части · "+code,createdAt:now});
+    return {duplicate:false};
   },
 });

@@ -50,6 +50,7 @@ export default defineSchema({
 
   mapObjects: defineTable({
     code: v.string(),
+    reward: v.optional(v.object({ resourceCode: v.string(), amount: v.number() })),
     fieldCodeHash: v.optional(v.string()),
     title: v.string(),
     kind: v.union(
