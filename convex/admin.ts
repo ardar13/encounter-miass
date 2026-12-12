@@ -769,9 +769,12 @@ export const liveDispatch = query({
           points.some((point) => point.signalStatus === "fresh") ? "fresh" as const : "aging" as const,
       };
     }).sort((a, b) => a.teamName.localeCompare(b.teamName));
+    const passes=config.mandatoryGps?await ctx.db.query("gpsAdmissions").collect():[];
+    const admitted=new Set(passes.filter(p=>p.game===config._id).map(p=>p.player));
     return { active:true,gameTitle:config.title,players:visiblePlayers,teams:teamSummary,
+      mandatoryGps:Boolean(config.mandatoryGps),startsAt:config.startsAt,
       serverNow:now,endsAt:config.endsAt,
-      roster:activePlayers.map(p=>({playerId:p._id,playerName:p.displayName,teamId:p.teamId})) };
+      roster:activePlayers.map(p=>({playerId:p._id,playerName:p.displayName,teamId:p.teamId,...(config.mandatoryGps?{hasPass:admitted.has(p._id)}:{})})) };
   },
 });
 

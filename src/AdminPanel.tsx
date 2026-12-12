@@ -131,8 +131,9 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
     <div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Управление операцией</h2><MoscowPanel token={token}/>{data.config?.mandatoryGps&&<p>GPS обязателен для каждого устройства. Допуск с 21:50, старт в 22:00 по Миассу. Включите запуск по расписанию заранее.</p>}
     <div className="rank"><span>Объекты: <b>{data.objects.length}</b></span><span>Команды: <b>{data.teams.length}</b></span><span>Статус: <b>{data.config?.status || "setup"}</b></span></div>
     <details open={dispatchOpen} onToggle={e=>setDispatchOpen(e.currentTarget.open)} className="enDispatch">
-      <summary>Диспетчерская GPS · обновление раз в 30 с · {liveDispatch?.active?"Игра идёт":"Ожидание"}</summary>
+      <summary>Диспетчерская GPS · обновление раз в 30 с · {liveDispatch?.active?(clock<liveDispatch.startsAt?"Проверка GPS":"Игра идёт"):"Ожидание"}</summary>
       {!liveDispatch?<p>Подключаемся…</p>:!liveDispatch.active?<p>Вне игрового времени координаты скрыты.</p>:<>
+        {liveDispatch.mandatoryGps&&<p>GPS подтверждён у {liveDispatch.roster.filter((p:any)=>p.hasPass&&liveDispatch.players.some((f:any)=>f.playerId===p.playerId&&f.age<120000)).length} из {liveDispatch.roster.length} зарегистрированных игроков. Состояние на момент последнего обновления.</p>}
         <p>Профилей {liveDispatch.roster.length} · свежих точек {liveDispatch.players.filter((p:any)=>p.signalStatus==="fresh").length} · без координат {liveDispatch.roster.length-liveDispatch.players.length}</p>
         <div className="enChoices">
         <label>Команда<select value={dispatchTeamFilter} onChange={e=>{setDispatchTeamFilter(e.target.value);setPerson("all")}}>
@@ -154,6 +155,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
               const fix=selectedPoints.find((x:any)=>x.playerId===p.playerId);
               return <div className="rank" key={p.playerId}>
                 <button onClick={()=>setPerson(person===p.playerId?"all":p.playerId)}>{p.playerName}</button>
+                {liveDispatch.mandatoryGps&&<b>{p.hasPass&&fix&&fix.age<120000?"GPS подтверждён":"Нет допуска"}</b>}
                 {fix?<span><b style={{color:fix.signalStatus==="fresh"?"#23ad86":"#c88729"}}>{fix.signalStatus==="fresh"?"Свежая":"Устаревает"}</b> · {Math.round(fix.age/1000)} с · ±{Math.ceil(fix.accuracy)} м<br/><small>{fix.latitude.toFixed(5)}, {fix.longitude.toFixed(5)}</small></span>:<span>Нет координат</span>}
               </div>})}</div>
         })}
