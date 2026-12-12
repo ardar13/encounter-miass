@@ -35,6 +35,7 @@ export default defineSchema({
     lastUsedAt: v.number(),
     consentAt: v.optional(v.number()),
     gpsRun: v.optional(v.string()),
+    gpsDevice:v.optional(v.string()),
     gpsForTeam: v.optional(v.boolean()),
     gpsUntil: v.optional(v.number()),
     revokedAt: v.optional(v.number()),
@@ -121,7 +122,11 @@ export default defineSchema({
     submittedAt: v.number(),
   }).index("by_team", ["teamId"]).index("by_idempotency", ["idempotencyKey"]),
 
+  gpsAdmissions: defineTable({
+    device:v.string(),player:v.id("players"),team:v.id("teams"),game:v.id("gameConfig")
+  }).index("by_device",["device"]).index("by_player",["player"]),
   gameConfig: defineTable({
+    mandatoryGps:v.optional(v.boolean()),
     title: v.string(),
     status: v.union(v.literal("setup"), v.literal("live"), v.literal("finished")),
     startsAt: v.number(),

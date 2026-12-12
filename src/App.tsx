@@ -24,7 +24,7 @@ declare const __APP_PREVIEW__: boolean;
 
 export default function App({ encounterMode = false, initialTeamToken = "", initialTeamName = "" }: { encounterMode?: boolean; initialTeamToken?: string; initialTeamName?: string }) {
   const [mockGps,setMockGps]=useState(false);
-  const [tab, setTab] = useState<Tab>("map");
+  const [requestedTab, setTab] = useState<Tab>("map");
   const [storageAvailable] = useState(() => isPersistentStorageAvailable());
   const [token, setToken] = useState(() => initialTeamToken || readStoredValue(TOKEN_KEY) || "");
   const [teamName, setTeamName] = useState(() => initialTeamName || readStoredValue(NAME_KEY) || "");
@@ -54,10 +54,27 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
 
   const [auctionBidAmounts,setAuctionBidAmounts] = useState<Record<string,string>>({});
 
-  const objects = useQuery(api.game.listMapObjects, token ? { teamToken: token } : "skip") as any[] | undefined;
-  const mapDiagnostics = useQuery(api.game.mapDiagnostics, token ? { teamToken: token } : "skip") as any;
-  const ranking = useQuery(api.game.captureStats, token ? { teamToken: token } : "skip") as any[] | undefined;
-  const inventory = useQuery(api.game.myInventory, token ? { teamToken: token } : "skip") as any[] | undefined;
+  const [gpsRun,onRun]=useState("");
+  const gate=useQuery(api.players.admission,!practice&&token?{teamToken:token,...(playerToken?{playerToken}:{}),...(gpsRun?{run:gpsRun}:{})}:"skip") as any;
+  const [wall,setWall]=useState(Date.now);
+  const correction=useMemo(()=>gate?.now?gate.now-Date.now():0,[gate?.now]);
+  useEffect(()=>{
+   if(!gate?.required)return;
+   const update=()=>setWall(Date.now());
+   update();const id=setInterval(update,1000);document.addEventListener("visibilitychange",update);
+   return ()=>{clearInterval(id);document.removeEventListener("visibilitychange",update);};
+  },[gate?.required]);
+  const serverTime=Math.max(wall,Date.now())+correction;
+  const canStart=!gate?.required||(gate.active&&serverTime>=gate.openAt&&serverTime<gate.end);
+  const verified=Boolean(gpsRun&&gate?.expires>serverTime);
+  const locked=Boolean(!practice&&token&&(!gate||(gate.required&&(!verified||!canStart||serverTime<gate.start))));
+  const play=Boolean(token&&!locked);
+  const tab:Tab=locked&&requestedTab!=="admin"?"team":requestedTab;
+  const countdown=(to:number)=>{const s=Math.max(0,Math.ceil((to-serverTime)/1000));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,"0")).join(":");};
+  const objects = useQuery(api.game.listMapObjects, play ? { teamToken: token } : "skip") as any[] | undefined;
+  const mapDiagnostics = useQuery(api.game.mapDiagnostics, play ? { teamToken: token } : "skip") as any;
+  const ranking = useQuery(api.game.captureStats, play ? { teamToken: token } : "skip") as any[] | undefined;
+  const inventory = useQuery(api.game.myInventory, play ? { teamToken: token } : "skip") as any[] | undefined;
   const register = useMutation(api.game.registerTeam);
   const registerPlayer = useMutation(api.players.registerPlayer);
   const revokePlayerSession = useMutation(api.players.revokeMySession);
@@ -65,24 +82,24 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
   const playerProfile = useQuery(api.players.myProfile, playerToken ? { playerToken } : "skip") as any;
   const claim = useMutation(api.game.claimObject);
   const submit = useMutation(api.game.submitEvidence);
-  const economy = useQuery(api.economy.myEconomy, token ? { teamToken: token } : "skip") as any;
-  const bank = useQuery(api.economy.bankOverview, token && tab==="economy" ? { teamToken: token } : "skip") as any;
-  const tradeTargets = useQuery(api.economy.listTradeTargets, token && tab==="economy" ? { teamToken: token } : "skip") as any[] | undefined;
-  const tradeOffers = useQuery(api.economy.listMyTradeOffers, token && tab==="economy" ? { teamToken: token } : "skip") as any;
+  const economy = useQuery(api.economy.myEconomy, play ? { teamToken: token } : "skip") as any;
+  const bank = useQuery(api.economy.bankOverview, play && tab==="economy" ? { teamToken: token } : "skip") as any;
+  const tradeTargets = useQuery(api.economy.listTradeTargets, play && tab==="economy" ? { teamToken: token } : "skip") as any[] | undefined;
+  const tradeOffers = useQuery(api.economy.listMyTradeOffers, play && tab==="economy" ? { teamToken: token } : "skip") as any;
   const createTradeOffer = useMutation(api.economy.createTradeOffer);
   const respondTrade = useMutation(api.economy.respondToTradeOffer);
   const cancelTrade = useMutation(api.economy.cancelTradeOffer);
   const exchangeBank = useMutation(api.economy.exchangeAtBank);
-  const storeItems = useQuery(api.economy.listStoreCatalog, token && tab==="store" ? { teamToken: token } : "skip") as any[] | undefined;
-  const storeHistory = useQuery(api.economy.listMyStorePurchases, token && tab==="store" ? { teamToken: token } : "skip") as any[] | undefined;
+  const storeItems = useQuery(api.economy.listStoreCatalog, play && tab==="store" ? { teamToken: token } : "skip") as any[] | undefined;
+  const storeHistory = useQuery(api.economy.listMyStorePurchases, play && tab==="store" ? { teamToken: token } : "skip") as any[] | undefined;
   const purchaseStoreItem = useMutation(api.economy.purchaseStoreItem);
-  const auctions = useQuery(api.economy.listAuctions, token && tab==="auction" ? {teamToken:token} : "skip") as any[] | undefined;
+  const auctions = useQuery(api.economy.listAuctions, play && tab==="auction" ? {teamToken:token} : "skip") as any[] | undefined;
   const createAuction = useMutation(api.economy.createAuction);
   const placeAuctionBid = useMutation(api.economy.placeAuctionBid);
   const cancelAuction = useMutation(api.economy.cancelAuction);
 
   const completed = new Set<string>(mapDiagnostics?.claimed ?? []);
-  const plans = useQuery(api.players.teamPlans,token&&tab==="map"?{teamToken:token}:"skip") as any[]|undefined;
+  const plans = useQuery(api.players.teamPlans,play&&tab==="map"?{teamToken:token}:"skip") as any[]|undefined;
   const destination = useMutation(api.players.setDestination);
   const [stamp,setStamp]=useState(Date.now);
   useEffect(()=>{const id=setInterval(()=>setStamp(Date.now()),10000);return ()=>clearInterval(id);},[]);
@@ -327,17 +344,23 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
         ranking:"Статистика захватов показывает активность. Итог зависит от остатка капитала.",
         team:"Создайте тренировочный позывной. Настоящие координаты не запрашиваются.",
         admin:""
-      })[tab]}</div><button onClick={()=>window.location.reload()}>Сбросить тренировку</button></header>:<header><div className="eyebrow">ENCOUNTER • ОПЕРАЦИЯ «МОСКВА»</div><h1>Двенадцать стульев</h1><p>Общий игровой мир. Уникальную улику забирает только одна команда.</p><span className="pill">● СЕРВЕРНОЕ ПОДКЛЮЧЕНИЕ</span>{__APP_PREVIEW__ && <div className="notice" role="status"><b>ТЕСТОВЫЙ СТЕНД</b> · Данные изолированы от боевой версии. Не используйте реальные игровые коды и команды.</div>}</header>}
+      })[tab]}</div><button onClick={()=>window.location.reload()}>Сбросить тренировку</button></header>:<header><div className="eyebrow">ENCOUNTER • ОПЕРАЦИЯ «МОСКВА»</div><h1>Двенадцать стульев</h1><p>Штурм · свободный порядок точек · общий результат команды.</p><span className="pill">● СЕРВЕРНОЕ ПОДКЛЮЧЕНИЕ</span>{__APP_PREVIEW__ && <div className="notice" role="status"><b>ТЕСТОВЫЙ СТЕНД</b> · Данные изолированы от боевой версии. Не используйте реальные игровые коды и команды.</div>}</header>}
     {!storageAvailable && <div className="notice" role="alert"><b>Внимание: нет надёжного локального хранилища.</b> Браузер блокирует сохранение данных сайта. Не начинайте регистрацию и финансовые операции: после перезагрузки устройства ключи и незавершённые запросы могут быть потеряны. Разрешите хранение данных сайта в настройках браузера.</div>}
     <section className="brief"><b>{teamName || "КОМАНДА НЕ АВТОРИЗОВАНА"}</b><span>Предметов: {inventory?.length ?? "—"} · Вес: {weight}/{capacity} · Стат. очки захватов: {score}</span></section>
     {token&&mapDiagnostics?.authorized&&<div className="brief" aria-live="polite">
       <span>{mapDiagnostics.gameId ? "EN "+mapDiagnostics.gameId+" · команда "+mapDiagnostics.encounterTeamId : teamName} · Изучено {completed.size} из {objects?.length??"…"} · Версий {history.length===10?"10+":history.length}</span>
-      <b>{mapDiagnostics.gameStatus==="live"&&mapDiagnostics.endsAt>mapDiagnostics.serverNow?"До "+new Date(mapDiagnostics.endsAt).toLocaleTimeString("ru-RU",{timeZone:"Asia/Yekaterinburg",hour:"2-digit",minute:"2-digit"})+" по Миассу":"Захват закрыт"}</b>
+      <b>{gate?.required?"До финиша "+countdown(gate.end):mapDiagnostics.gameStatus==="live"&&mapDiagnostics.endsAt>mapDiagnostics.serverNow?"До "+new Date(mapDiagnostics.endsAt).toLocaleTimeString("ru-RU",{timeZone:"Asia/Yekaterinburg",hour:"2-digit",minute:"2-digit"})+" по Миассу":"Захват закрыт"}</b>
     </div>}
-    <nav>{([["map","Карта"],["inventory","Инвентарь"],["store","Магазин"],["auction","Аукцион"],["economy","Экономика"],["dossier","Досье"],["ranking","Рейтинг"],["team","Команда"],...(!encounterMode?[["admin","Админ"]]:[])] as [Tab,string][]).map(([id,label])=><button className={tab===id?"active":""} key={id} onClick={()=>{setNotice("");setTab(id)}}>{label}</button>)}</nav>
-    {!practice&&token&&<Gps key={playerToken} playerToken={playerToken} teamToken={token} ready={Boolean(playerProfile&&playerProfile.teamName===teamName)} shared={Boolean(playerLocationStatus?.sharing)} showSetup={tab==="team"}/>}
+    {(!locked||!encounterMode)&&<nav>{([["map","Карта"],["inventory","Инвентарь"],["store","Магазин"],["auction","Аукцион"],["economy","Экономика"],["dossier","Досье"],["ranking","Рейтинг"],["team","Команда"],...(!encounterMode?[["admin","Админ"]]:[])] as [Tab,string][]).map(([id,label])=><button disabled={locked&&id!=="admin"&&id!=="team"} className={tab===id?"active":""} key={id} onClick={()=>{setNotice("");setTab(id)}}>{label}</button>)}</nav>}
+    {locked&&<section className="panel content" aria-live="polite">
+      <div className="eyebrow">ДОПУСК К ИГРЕ · {teamName}</div>
+      <h2>{!gate?"Проверяем условия входа…":serverTime>=gate.end?"Игра завершена":!gate.active?"Ждём разрешения организатора":serverTime<gate.openAt?"До проверки GPS "+countdown(gate.openAt):!playerToken?"Создайте личный позывной":!verified?"Подтвердите позицию по GPS":"GPS подтверждён · до старта "+countdown(gate.start)}</h2>
+      {gate?.required&&serverTime<gate.end&&<p>Каждый игрок включает GPS на своём телефоне. Игровые действия откроются после старта и первой принятой позиции. Если остановить передачу или более двух минут нет свежих данных, доступ приостановится. Прогресс команды сохранится.</p>}
+      {gate?.required&&<p>Держите игру открытой. После возвращения из навигатора дождитесь обновления. Показ позиции сокомандникам по желанию.</p>}
+    </section>}
+    {!practice&&token&&<Gps onRun={onRun} canStart={canStart} key={playerToken+":"+token} playerToken={playerToken} teamToken={token} ready={Boolean(playerProfile&&playerProfile.teamName===teamName)} shared={Boolean(playerLocationStatus?.sharing)} showSetup={tab==="team"}/>}
     {practice&&playerToken&&tab==="team"&&<section className="panel content"><button onClick={()=>setMockGps(!mockGps)}>{mockGps?"Остановить учебный GPS":"Показать учебную метку GPS"}</button>{mockGps&&<p>● Учебная метка · ±15 м. Откройте «Карта» и нажмите на свой позывной. Координаты не собираются.</p>}</section>}
-    {token&&!playerToken&&tab==="map"&&<button onClick={()=>setTab("team")}>Мой позывной и GPS</button>}
+    {play&&!playerToken&&tab==="map"&&<button onClick={()=>setTab("team")}>Мой позывной и GPS</button>}
     {!token && tab !== "admin" ? <section className="panel content"><div className="eyebrow">ДОСТУП К ОПЕРАЦИИ</div><h2>Регистрация команды</h2><p>Введите название команды и код доступа, выданный организатором.</p><div className="questions"><label>Название команды<input value={registerName} onChange={e=>setRegisterName(e.target.value)} placeholder="Например, Остап Бендер"/></label><label>Код доступа<input value={accessCode} onChange={e=>setAccessCode(e.target.value)} type="password" placeholder="Код игры"/></label></div><button className="primary" disabled={!storageAvailable||registerName.trim().length<2||!accessCode} onClick={doRegister}>Зарегистрировать команду</button></section> :
     <>
       {tab==="map"&&<section className="layout"><div className="panel"><div className="eyebrow">ОБЩАЯ КАРТА / {objects?.length ?? "…"} ОБЪЕКТОВ</div>{cityPins.length>0?<Suspense fallback={<p>Загрузка карты…</p>}><CityMap key={token+":"+playerToken} teamToken={token} playerToken={playerToken} mockName={mockGps&&playerToken?playerProfile?.displayName??"":""} pins={cityPins} selected={selected} pick={selectPoint} demo={practice}/></Suspense>:<><div className="map">{objects?.some(o=>o.field)?<small>Схема по номерам · координаты в карточках</small>:<><span className="district d1">СТАРЫЙ ГОРОД</span><span className="district d2">ЦЕНТР</span><span className="district d3">МАШГОРОДОК</span><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 42L24 34L38 43L59 36L80 48L100 42M18 0L28 25L23 48L38 72L34 100M62 0L58 25L69 52L64 75L82 100M0 82L25 70L48 78L72 66L100 79"/></svg></>}{objects?.map((o,i)=><button key={o._id} className={`marker ${o.status} ${selected===o._id?"selected":""}`} style={{left:o.x+"%",top:o.y+"%"}} aria-label={"Точка "+(i+1)+" "+o.code} onClick={()=>selectPoint(o._id)}>{completed.has(o._id)?"✓":i+1}</button>)}</div><div className="legend">🟡 Доступно　⚪ Изъято　🟠 Закрыто</div></>}<details style={{padding:"12px"}}>

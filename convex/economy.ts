@@ -1,3 +1,4 @@
+import {gpsAllowed,enforceGps} from "./admission";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
@@ -60,6 +61,7 @@ function validStoredBalance(value: number, label: string) {
 export const myEconomy = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return {team:"",resources:[],tradeableResources:[],bonusKeys:[],ledger:[]};
     const team = await requireTeam(ctx, args.teamToken);
     const [balances, ownedKeys, sent, received] = await Promise.all([
       ctx.db.query("teamBalances").withIndex("by_team", (q) => q.eq("teamId", team._id)).collect(),
@@ -97,6 +99,7 @@ export const myEconomy = query({
 export const listTradeTargets = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return [];
     const team = await requireTeam(ctx, args.teamToken);
     return (await ctx.db.query("teams").collect())
       .filter((other) => other.active && other._id !== team._id)
@@ -187,6 +190,7 @@ export const createTradeOffer = mutation({
     expiresAt: v.number(), idempotencyKey: v.string(),
   },
   handler: async (ctx, args) => {
+    await enforceGps(ctx,args.teamToken);
     const sender = await requireTeam(ctx, args.teamToken);
     const offered = normalizeTradeLines(args.offeredResources, "Предлагаемая сторона");
     const requested = normalizeTradeLines(args.requestedResources, "Запрашиваемая сторона");
@@ -245,6 +249,7 @@ export const createTradeOffer = mutation({
 export const listMyTradeOffers = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return {incoming:[],outgoing:[]};
     const team = await requireTeam(ctx, args.teamToken);
     const [incoming, outgoing] = await Promise.all([
       ctx.db.query("tradeOffers").withIndex("by_recipient_status", (q) => q.eq("toTeamId", team._id).eq("status", "pending")).collect(),
@@ -257,6 +262,7 @@ export const listMyTradeOffers = query({
 export const respondToTradeOffer = mutation({
   args: { teamToken: v.string(), offerId: v.id("tradeOffers"), decision: v.union(v.literal("accept"), v.literal("reject")) },
   handler: async (ctx, args) => {
+    await enforceGps(ctx,args.teamToken);
     const team = await requireTeam(ctx, args.teamToken);
     const offer = await ctx.db.get(args.offerId);
     if (!offer) throw new Error("Предложение не найдено");
@@ -351,6 +357,7 @@ export const expireTradeOffer = internalMutation({
 export const cancelTradeOffer = mutation({
   args: { teamToken: v.string(), offerId: v.id("tradeOffers") },
   handler: async (ctx, args) => {
+    await enforceGps(ctx,args.teamToken);
     const team = await requireTeam(ctx, args.teamToken);
     const offer = await ctx.db.get(args.offerId);
     if (!offer || offer.fromTeamId !== team._id) throw new Error("Предложение не найдено");
@@ -371,6 +378,7 @@ export const transferResource = mutation({
     resourceCode: v.string(), amount: v.number(), idempotencyKey: v.string(),
   },
   handler: async (ctx, args) => {
+    await enforceGps(ctx,args.teamToken);
     const sender = await requireTeam(ctx, args.teamToken);
     positiveInteger(args.amount, "Количество");
     if (sender._id === args.recipientTeamId) throw new Error("Нельзя переводить ресурс своей команде");
@@ -581,6 +589,7 @@ export const awardBonusKey = internalMutation({
 export const bankOverview = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return {rates:[],balances:[]};
     const team = await requireTeam(ctx, args.teamToken);
     const rates = await ctx.db.query("bankRates").collect();
     const activeRates = rates.filter((rate) => rate.active && rate.effectiveFrom <= Date.now() &&
@@ -604,6 +613,7 @@ export const exchangeAtBank = mutation({
     idempotencyKey: v.string(),
   },
   handler: async (ctx, args) => {
+    await enforceGps(ctx,args.teamToken);
     const team = await requireTeam(ctx, args.teamToken);
     positiveInteger(args.amountIn, "Количество для обмена");
     const key = args.idempotencyKey.trim();
@@ -698,6 +708,7 @@ export const exchangeAtBank = mutation({
 export const listStoreCatalog = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return [];
     const team = await requireTeam(ctx, args.teamToken);
     const items = (await ctx.db.query("storeCatalog").withIndex("by_active", (q) => q.eq("active", true)).collect())
       .sort((a, b) => a.title.localeCompare(b.title));
@@ -723,6 +734,7 @@ export const listStoreCatalog = query({
 export const purchaseStoreItem = mutation({
   args: { teamToken: v.string(), catalogItemId: v.id("storeCatalog"), idempotencyKey: v.string() },
   handler: async (ctx, args) => {
+    await enforceGps(ctx,args.teamToken);
     const team = await requireTeam(ctx, args.teamToken);
     const key = args.idempotencyKey.trim();
     if (key.length < 8 || key.length > 120) throw new Error("Некорректный ключ покупки");
@@ -800,6 +812,7 @@ export const purchaseStoreItem = mutation({
 export const listMyStorePurchases = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return [];
     const team = await requireTeam(ctx, args.teamToken);
     const purchases = await ctx.db.query("storePurchases")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
@@ -819,6 +832,7 @@ export const listMyStorePurchases = query({
 export const listAuctions = query({
   args: { teamToken: v.string() },
   handler: async (ctx,args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return [];
     const team = await requireTeam(ctx,args.teamToken);
     const rows = await ctx.db.query("auctions").collect();
     return await Promise.all(rows.sort((a,b)=>(a.status==="open"?0:1)-(b.status==="open"?0:1)||b.createdAt-a.createdAt).map(async (auction)=>{
@@ -855,6 +869,7 @@ export const createAuction = mutation({
     endsAt:v.number(), idempotencyKey:v.string(),
   },
   handler:async(ctx,args)=>{
+    await enforceGps(ctx,args.teamToken);
     const seller=await requireTeam(ctx,args.teamToken);
     const lotCode=args.lotResourceCode.trim().toUpperCase(), bidCode=args.bidResourceCode.trim().toUpperCase();
     positiveInteger(args.lotAmount,"Размер лота");
@@ -901,6 +916,7 @@ export const createAuction = mutation({
 export const placeAuctionBid = mutation({
   args:{teamToken:v.string(),auctionId:v.id("auctions"),amount:v.number(),idempotencyKey:v.string()},
   handler:async(ctx,args)=>{
+    await enforceGps(ctx,args.teamToken);
     const bidder=await requireTeam(ctx,args.teamToken);
     positiveInteger(args.amount,"Ставка");
     const key=args.idempotencyKey.trim();
@@ -962,6 +978,7 @@ export const placeAuctionBid = mutation({
 export const cancelAuction = mutation({
   args:{teamToken:v.string(),auctionId:v.id("auctions")},
   handler:async(ctx,args)=>{
+    await enforceGps(ctx,args.teamToken);
     const seller=await requireTeam(ctx,args.teamToken);
     const auction=await ctx.db.get(args.auctionId);
     if(!auction) throw new Error("Аукцион не найден");

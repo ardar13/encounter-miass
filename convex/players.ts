@@ -1,3 +1,4 @@
+import {deviceId,dropPass,enforceGps,gpsAllowed,freshFor,checkIn} from "./admission";
 import { mutation, query, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 
@@ -143,8 +144,9 @@ export const revokeMySession = mutation({
     const location = await ctx.db.query("playerLocations")
       .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
     if (location) await ctx.db.delete(location._id);
+    await dropPass(ctx,player._id);
     await ctx.db.patch(player._id,{destination:undefined});
-    await ctx.db.patch(session._id, { revokedAt: Date.now(), consentAt: undefined, gpsRun: undefined, gpsForTeam:undefined, gpsUntil: undefined });
+    await ctx.db.patch(session._id, { revokedAt: Date.now(), consentAt: undefined, gpsRun: undefined, gpsForTeam:undefined,gpsDevice:undefined, gpsUntil: undefined });
     return { ok: true };
   },
 });
@@ -158,11 +160,19 @@ export const beginGps = mutation({
     if(parent._id!==team._id||!/^[a-f0-9]{32}$/.test(args.run))throw new Error("Проверьте команду и профиль");
     const games=await ctx.db.query("gameConfig").collect();
     const now=Date.now(), game=games[0];
-    if(games.length!==1||game.status!=="live"||now<game.startsAt||now>=game.endsAt)throw new Error("GPS доступен только во время игры");
+    if(games.length!==1||game.status!=="live"||now<game.startsAt-(game.mandatoryGps?checkIn:0)||now>=game.endsAt)throw new Error("GPS доступен только во время игры");
+    const device=await deviceId(args.teamToken);
+    if(game.mandatoryGps){
+     const binding=await ctx.db.query("teamSessions").withIndex("by_token_hash",q=>q.eq("tokenHash",device)).unique();
+     if(!binding||binding.teamId!==team._id)throw Error("Войдите через персональное задание Encounter");
+     const other=await ctx.db.query("gpsAdmissions").withIndex("by_device",q=>q.eq("device",device)).unique();
+     if(other&&other.player!==player._id)await ctx.db.delete(other._id);
+    }
+    await dropPass(ctx,player._id);
     // Never reclassify a previously collected point when starting a new session.
     const previous=await ctx.db.query("playerLocations").withIndex("by_player",q=>q.eq("playerId",player._id)).unique();
     if(previous)await ctx.db.delete(previous._id);
-    await ctx.db.patch(session._id,{gpsRun:args.run,gpsUntil:game.endsAt,consentAt:now,gpsForTeam:args.shareTeam===true});
+    await ctx.db.patch(session._id,{gpsRun:args.run,gpsUntil:game.endsAt,consentAt:now,gpsForTeam:args.shareTeam===true,gpsDevice:device});
     return {endsAt:game.endsAt,serverNow:now};
   }
 });
@@ -198,9 +208,10 @@ export const shareMyLocation = mutation({
       throw new Error("Игровая конфигурация не настроена однозначно");
     }
     const config = configs[0];
-    if (config.status !== "live" || now < config.startsAt || now >= config.endsAt) {
+    if (config.status !== "live" || now < config.startsAt-(config.mandatoryGps?checkIn:0) || now >= config.endsAt) {
       throw new Error("Передача геопозиции доступна только во время активной игры");
     }
+    if(config.mandatoryGps&&(!args.run||!args.teamToken||!session.gpsDevice||session.gpsDevice!==await deviceId(args.teamToken)))throw Error("Сеанс GPS остановлен");
     if(args.run!==undefined){
       if(!args.teamToken || !session.gpsRun || session.gpsRun!==args.run || !session.gpsUntil || session.gpsUntil<=now
         || (await requireTeam(ctx,args.teamToken))._id!==team._id)throw new Error("Сеанс GPS остановлен");
@@ -224,6 +235,12 @@ export const shareMyLocation = mutation({
     };
     if (existing) await ctx.db.patch(existing._id, location);
     else await ctx.db.insert("playerLocations", location);
+    if(config.mandatoryGps){
+      const device=session.gpsDevice!;
+      const pass=await ctx.db.query("gpsAdmissions").withIndex("by_device",q=>q.eq("device",device)).unique();
+      if(pass&&pass.player!==player._id)throw Error("Сеанс GPS остановлен");
+      if(!pass)await ctx.db.insert("gpsAdmissions",{device,player:player._id,team:team._id,game:config._id});
+    }
     return { ok: true, receivedAt: now, accuracy: args.accuracy };
   },
 });
@@ -249,10 +266,11 @@ export const stopSharingLocation = mutation({
   handler: async (ctx, args) => {
     const { player, session } = await requirePlayer(ctx, args.playerToken);
     if(args.run && session.gpsRun!==args.run)return {ok:false};
+    await dropPass(ctx,player._id);
     const location = await ctx.db.query("playerLocations")
       .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
     if (location) await ctx.db.delete(location._id);
-    await ctx.db.patch(session._id, { consentAt: undefined, gpsRun: undefined, gpsForTeam:undefined, gpsUntil: undefined, lastUsedAt: Date.now() });
+    await ctx.db.patch(session._id, { consentAt: undefined, gpsRun: undefined, gpsForTeam:undefined,gpsDevice:undefined, gpsUntil: undefined, lastUsedAt: Date.now() });
     return { ok: true };
   },
 });
@@ -260,12 +278,13 @@ export const stopSharingLocation = mutation({
 export const expireGps=internalMutation({
   args:{},handler:async(ctx)=>{
     const games=await ctx.db.query("gameConfig").collect(), now=Date.now();
-    const live=games.length===1 && games[0].status==="live" && now>=games[0].startsAt && now<games[0].endsAt;
+    const live=games.length===1 && games[0].status==="live" && now>=games[0].startsAt-(games[0].mandatoryGps?checkIn:0) && now<games[0].endsAt;
     for(const point of await ctx.db.query("playerLocations").collect()){
+      if(!live||Math.min(point.measuredAt,point.receivedAt)<=now-freshFor)await dropPass(ctx,point.playerId);
       if(!live||Math.min(point.measuredAt,point.receivedAt)<=now-600000)await ctx.db.delete(point._id);
     }
     if(!live)for(const s of await ctx.db.query("playerSessions").collect()){
-      if(s.gpsRun||s.consentAt)await ctx.db.patch(s._id,{gpsRun:undefined,gpsForTeam:undefined,gpsUntil:undefined,consentAt:undefined});
+      if(s.gpsRun||s.consentAt)await ctx.db.patch(s._id,{gpsRun:undefined,gpsForTeam:undefined,gpsDevice:undefined,gpsUntil:undefined,consentAt:undefined});
     }
   }
 });
@@ -273,6 +292,7 @@ export const expireGps=internalMutation({
 export const teamPlans=query({
  args:{teamToken:v.string()},
  handler:async(ctx,{teamToken})=>{
+   if(!await gpsAllowed(ctx,teamToken))return [];
    const team=await requireTeam(ctx,teamToken);
    const members=await ctx.db.query("players").withIndex("by_team",q=>q.eq("teamId",team._id)).collect();
    return members.flatMap(p=>p.active&&p.destination?[{...p.destination,name:p.displayName}]:[]);
@@ -283,6 +303,7 @@ export const setDestination=mutation({
  handler:async(ctx,a)=>{
    const {player,team}=await requirePlayer(ctx,a.playerToken);
    if((await requireTeam(ctx,a.teamToken))._id!==team._id)throw Error("Проверьте команду");
+   await enforceGps(ctx,a.teamToken,player._id);
    if(!a.objectId){await ctx.db.patch(player._id,{destination:undefined});return;}
    const now=Date.now(),g=await ctx.db.query("gameConfig").unique();
    if(!g||g.status!=="live"||now<g.startsAt||now>=g.endsAt)throw Error("Игра не идёт");
@@ -298,6 +319,7 @@ export const squadPositions=query({
    const {team}=await requirePlayer(ctx,args.playerToken);
    const member=await requireTeam(ctx,args.teamToken);
    if(member._id!==team._id)throw Error("Проверьте команду и профиль");
+   await enforceGps(ctx,args.teamToken);
    const game=await ctx.db.query("gameConfig").unique(),now=Date.now();
    if(!game||game.status!=="live"||now<game.startsAt||now>=game.endsAt)return {now,until:now,points:[]};
    const fixes=await ctx.db.query("playerLocations").withIndex("by_team",q=>q.eq("teamId",team._id)).collect();
@@ -310,5 +332,24 @@ export const squadPositions=query({
     points.push({name:player.displayName,lat:f.latitude,lon:f.longitude,accuracy:Math.ceil(f.accuracy),at});
    }
    return {now,until:game.endsAt,points};
+ }
+});
+
+export const admission=query({
+ args:{teamToken:v.string(),playerToken:v.optional(v.string()),run:v.optional(v.string())},
+ handler:async(ctx,a)=>{
+   const games=await ctx.db.query("gameConfig").collect();
+   if(!games.some(g=>g.mandatoryGps))return {required:false};
+   const g=games[0],now=Date.now();
+   const base={required:true,now,start:g.startsAt,end:g.endsAt,active:games.length===1&&g.status==="live",openAt:g.startsAt-checkIn,expires:0};
+   if(!a.playerToken||!a.run||!base.active)return base;
+   try{
+    const {player,session,team}=await requirePlayer(ctx,a.playerToken);
+    if(session.gpsRun!==a.run||session.gpsDevice!==await deviceId(a.teamToken)||(await requireTeam(ctx,a.teamToken))._id!==team._id)return base;
+    const pass=await ctx.db.query("gpsAdmissions").withIndex("by_player",q=>q.eq("player",player._id)).unique();
+    if(!pass||pass.device!==session.gpsDevice||pass.game!==g._id)return base;
+    const loc=await ctx.db.query("playerLocations").withIndex("by_player",q=>q.eq("playerId",player._id)).unique();
+    return loc?{...base,expires:Math.min(g.endsAt,Math.min(loc.measuredAt,loc.receivedAt)+freshFor)}:base;
+   }catch{return base;}
  }
 });

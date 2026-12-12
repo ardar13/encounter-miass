@@ -2,8 +2,8 @@ import {useEffect,useRef,useState} from "react";
 import {useMutation} from "convex/react";
 import {anyApi} from "convex/server";
 
-type Props={playerToken:string,teamToken:string,ready:boolean,shared:boolean,showSetup:boolean}
-export default function Gps({playerToken,teamToken,ready,shared,showSetup}:Props){
+type Props={onRun:(run:string)=>void,canStart:boolean,playerToken:string,teamToken:string,ready:boolean,shared:boolean,showSetup:boolean}
+export default function Gps({onRun,canStart,playerToken,teamToken,ready,shared,showSetup}:Props){
   const begin=useMutation(anyApi.players.beginGps);
   const send=useMutation(anyApi.players.shareMyLocation);
   const stop=useMutation(anyApi.players.stopSharingLocation);
@@ -14,17 +14,17 @@ export default function Gps({playerToken,teamToken,ready,shared,showSetup}:Props
   const [deadline,setDeadline]=useState(0);
   function finish(msg:string,force=false){
     const old=active.current;
-    active.current="";setRun("");setDeadline(0);setStatus(msg);
+    active.current="";setRun("");onRun("");setDeadline(0);setStatus(msg);
     if((old||force)&&playerToken)void stop({playerToken,...(old?{run:old}:{})}).then(result=>{
       if(!result.ok){if(!active.current)setStatus("Сеанс сменился. Проверьте GPS на другой вкладке.");return;}
       if(!active.current)setStatus(msg+" Передача выключена.");
     }).catch(()=>{if(!active.current)setStatus("GPS выключен на телефоне. Сервер не подтвердил удаление. Повторите после подключения.");});
   }
   async function start(shareTeam:boolean){
-    if(!ready||active.current)return;
+    if(!ready||!canStart||active.current)return;
     if(!navigator.geolocation||!window.isSecureContext){setStatus("Геолокация недоступна в этом браузере.");return;}
     const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
-    active.current=id;setRun(id);setTeamMode(shareTeam);setStatus("Проверяем время игры…");
+    active.current=id;setRun(id);onRun(id);setTeamMode(shareTeam);setStatus("Проверяем время игры…");
     try{
       const data=await begin({playerToken,teamToken,run:id,shareTeam});
       if(active.current!==id)return;
@@ -66,15 +66,15 @@ export default function Gps({playerToken,teamToken,ready,shared,showSetup}:Props
     tick();
     return ()=>{closed=true;window.clearInterval(timer);document.removeEventListener("visibilitychange",visible);window.removeEventListener("pagehide",exit);};
   },[run,deadline,ready,playerToken,teamToken]);
-  useEffect(()=>()=>{const id=active.current;active.current="";if(id)void stop({playerToken,run:id}).catch(()=>{});},[playerToken,teamToken]);
+  useEffect(()=>()=>{const id=active.current;active.current="";if(id)onRun("");if(id)void stop({playerToken,run:id}).catch(()=>{});},[playerToken,teamToken]);
   if(!playerToken||(!showSetup&&!run&&!shared&&!status))return null;
   return <section className="panel content" aria-label="Геопозиция">
     <strong>{run?(teamMode?"🟢 GPS · организатор и команда":"🟢 GPS · только организатор"):"GPS выключен"}</strong>
     <p role="status">{status}</p>
     {showSetup&&!run&&<><p>По вашему согласию организатор будет получать последнюю точку примерно раз в 30 секунд, пока игра открыта на экране. История маршрута не ведётся. Через 10 минут без обновлений точка исчезнет с карты. После перезагрузки включите GPS заново.</p>
-    <button className="primary" disabled={!ready} onClick={()=>start(false)}>Только организатору</button>
+    <button className="primary" disabled={!ready||!canStart} onClick={()=>start(false)}>Включить GPS · только организатору</button>
     <p>Если выберете второй вариант, ваш позывной и точное положение будут также видны игрокам с доступом по ссылке вашей команды. Не пересылайте ссылку посторонним. Командная карта обновляется раз в 30 секунд и скрывает точки старше двух минут. Для смены режима сначала остановите GPS.</p>
-    <button className="primary" disabled={!ready} onClick={()=>start(true)}>Разрешаю GPS организатору и команде</button></>}
+    <button className="primary" disabled={!ready||!canStart} onClick={()=>start(true)}>Разрешаю GPS организатору и команде</button></>}
     {(run||shared)&&<button onClick={()=>finish("Запрошено удаление точки.",true)}>Остановить GPS и удалить точку</button>}
   </section>;
 }

@@ -128,7 +128,7 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={async()=>{try{const result = await login({adminSecret:secret});setToken(result.token);setSecret("");setEnabled(true);}catch(e){onNotice(e instanceof Error?e.message:"Ошибка проверки ключа");}}}>Открыть панель</button></section>;
   if (!data) return <section className="panel content"><h2>Загрузка панели…</h2><button onClick={()=>{void logout({adminToken:token});setEnabled(false);setToken("");setSecret("");}}>Закрыть</button></section>;
   return <section className="panel content">
-    <div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Управление операцией</h2><MoscowPanel token={token}/>
+    <div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Управление операцией</h2><MoscowPanel token={token}/>{data.config?.mandatoryGps&&<p>GPS обязателен для каждого устройства. Допуск с 21:50, старт в 22:00 по Миассу. Включите запуск по расписанию заранее.</p>}
     <div className="rank"><span>Объекты: <b>{data.objects.length}</b></span><span>Команды: <b>{data.teams.length}</b></span><span>Статус: <b>{data.config?.status || "setup"}</b></span></div>
     <details open={dispatchOpen} onToggle={e=>setDispatchOpen(e.currentTarget.open)} className="enDispatch">
       <summary>Диспетчерская GPS · обновление раз в 30 с · {liveDispatch?.active?"Игра идёт":"Ожидание"}</summary>
@@ -226,9 +226,9 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
     {launchHtml && <div className="panel"><b>HTML для персонального задания Encounter</b><p>Вставь этот код в HTML первого задания, назначенного только указанной команде. Ссылка — секретный ключ команды.</p><textarea readOnly value={launchHtml} rows={4} /><button onClick={()=>{void navigator.clipboard?.writeText(launchHtml).then(()=>onNotice("HTML скопирован")).catch(()=>onNotice("Не удалось скопировать автоматически — выдели текст вручную"));}}>Скопировать HTML</button></div>}
 
     <h3>Состояние игры</h3>
-    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
-    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
-    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
+    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:data.config?.mandatoryGps?data.config.startsAt:Date.now(),endsAt:data.config?.mandatoryGps?data.config.endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
+    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:data.config?.mandatoryGps?data.config.startsAt:Date.now(),endsAt:data.config?.mandatoryGps?data.config.endsAt:Date.now()+14400000,inventoryLimit:12}),data.config?.mandatoryGps?"Старт по расписанию разрешён":"Игра запущена")}>{data.config?.mandatoryGps?"Разрешить старт по расписанию":"Запустить"}</button>
+    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:data.config?.mandatoryGps?data.config.startsAt:Date.now(),endsAt:data.config?.mandatoryGps?data.config.endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
 
 
     <h3>Журнал действий</h3>

@@ -231,6 +231,7 @@ export const setGameStatus = mutation({
         throw new Error("Игровая сессия с зафиксированными итогами неизменяема");
       }
       if (current.status === "live" && args.status === "finished") {
+        for(const pass of await ctx.db.query("gpsAdmissions").collect())await ctx.db.delete(pass._id);
         const sharedLocations = await ctx.db.query("playerLocations").collect();
         for (const location of sharedLocations) await ctx.db.delete(location._id);
       }
@@ -731,7 +732,7 @@ export const liveDispatch = query({
     const configs = await ctx.db.query("gameConfig").collect();
     const config = configs.length === 1 ? configs[0] : null;
     const now = Date.now();
-    if (!config || config.status !== "live" || now < config.startsAt || now >= config.endsAt) {
+    if (!config || config.status !== "live" || now < config.startsAt-(config.mandatoryGps?600000:0) || now >= config.endsAt) {
       return { active: false, gameTitle: config?.title ?? null, players: [] };
     }
     // A manually shared point is considered current for ten minutes only.
@@ -1142,7 +1143,7 @@ export const importMoscow=mutation({
   if(await ctx.db.query("mapObjects").first() || await ctx.db.query("gameConfig").first() || await ctx.db.query("resourceTypes").first() || await ctx.db.query("teamClaims").first())
    throw new Error("Нужна новая база без игры, объектов и ресурсов. Тестовые данные сохранены.");
   const now=Date.now();
-  await ctx.db.insert("gameConfig",{title:"Двенадцать стульев • В Москве",startsAt:Date.parse("2026-12-19T22:00:00+05:00"),endsAt:Date.parse("2026-12-20T02:00:00+05:00"),inventoryLimit:12,status:"setup"});
+  await ctx.db.insert("gameConfig",{title:"Двенадцать стульев • В Москве",mandatoryGps:true,startsAt:Date.parse("2026-12-19T22:00:00+05:00"),endsAt:Date.parse("2026-12-20T02:00:00+05:00"),inventoryLimit:12,status:"setup"});
   for(const primary of [true,false])await ctx.db.insert("resourceTypes",{code:primary?"CAPITAL":"INFLUENCE",name:primary?"Капитал":"Влияние",unit:primary?"руб.":"ед.",role:primary?"primary":"special",bankable:primary,convertible:true,transferable:true,active:true});
   const ids=new Map<string,import("./_generated/dataModel").Id<"mapObjects">>();
   for(const [i,p] of moscow.entries()){

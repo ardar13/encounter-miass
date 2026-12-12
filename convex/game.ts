@@ -1,3 +1,4 @@
+import {gpsAllowed,enforceGps} from "./admission";
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
@@ -81,6 +82,7 @@ export const createTeam = mutation({
 export const mapDiagnostics = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return {authorized:false,error:"GPS"};
     let team: any = null;
     try {
       team = await requireTeam(ctx, args.teamToken);
@@ -120,6 +122,7 @@ export const mapDiagnostics = query({
 export const listMapObjects = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return [];
     const team = await requireTeam(ctx, args.teamToken);
     const configs = await ctx.db.query("gameConfig").collect();
     // Map preview is safe for authenticated teams even if the organizer has not
@@ -146,6 +149,7 @@ export const listMapObjects = query({
 export const captureStats = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return [];
     await requireTeam(ctx, args.teamToken);
     const configs = await ctx.db.query("gameConfig").collect();
     if (configs.length !== 1) return [];
@@ -161,6 +165,7 @@ export const captureStats = query({
 export const myInventory = query({
   args: { teamToken: v.string() },
   handler: async (ctx, args) => {
+    if(!await gpsAllowed(ctx,args.teamToken))return [];
     // Keep the historical empty-list behavior for invalid or disabled teams,
     // while accepting organizer-issued Encounter device sessions.
     let team: any;
@@ -197,6 +202,7 @@ export const myInventory = query({
 export const claimObject = mutation({
   args: { teamToken: v.string(), objectId: v.id("mapObjects"), fieldCode: v.string() },
   handler: async (ctx, args) => {
+    await enforceGps(ctx,args.teamToken);
     const team = await requireTeam(ctx, args.teamToken);
     const object = await ctx.db.get(args.objectId);
     if (!object) throw new Error("Объект не найден");
@@ -278,6 +284,7 @@ export const claimObject = mutation({
 export const submitEvidence = mutation({
   args: { teamToken: v.string(), claim: v.string(), evidenceLootIds: v.array(v.id("lootItems")), idempotencyKey: v.string() },
   handler: async (ctx, args) => {
+    await enforceGps(ctx,args.teamToken);
     const team = await requireTeam(ctx, args.teamToken);
     const claim = args.claim.trim();
     if (claim.length < 10 || claim.length > 2000) throw new Error("Версия должна содержать от 10 до 2000 символов");
