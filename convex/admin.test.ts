@@ -377,3 +377,33 @@ it("imports a complete private route atomically and opens an archive with a solv
  expect(await t.query(api.game.listMapObjects,{teamToken:device})).toHaveLength(0);
  expect((await t.run(ctx=>ctx.db.query("teamBalances").unique()))?.amount).toBe(900);
 });
+
+it("stages six teams, keeps reserves empty and issues matching links only through finish",async()=>{
+ const t=convexTest(schema,modules),adminToken="f".repeat(64),now=Date.now();
+ await t.run(async ctx=>{
+  await ctx.db.insert("adminSessions",{tokenHash:await hash(adminToken),createdAt:now,lastUsedAt:now,expiresAt:now+3600000});
+  await ctx.db.insert("gameConfig",{title:"Москва",mandatoryGps:true,startsAt:now+1000,endsAt:now+14400000,status:"setup",inventoryLimit:12});
+ });
+ const slots=Array.from({length:8},(_,i)=>({slot:i+1,name:i<6?"Crew "+i:"",tid:i<6?String(i+1):""}));
+ const save={adminToken,gameId:"83309",expectedRevision:0,slots};
+ await t.mutation(api.admin.saveRoster343,save);
+ expect(await t.run(ctx=>ctx.db.query("teams").collect())).toHaveLength(0);
+ const accepted=slots.slice(0,6).map(s=>s.tid),bind={adminToken,revision:1,accepted};
+ await expect(t.mutation(api.admin.activate343,{...bind,accepted:["1",""]})).rejects.toThrow("резерв");
+ expect((await t.mutation(api.admin.activate343,bind)).created).toBe(6);
+ expect((await t.mutation(api.admin.activate343,bind)).created).toBe(0);
+ const base={adminToken,encounterGameId:"83309",encounterTeamId:"1"};
+ await expect(t.mutation(api.admin.issueEncounterLaunchTicket,{...base,expiresInHours:1})).rejects.toThrow("финиша");
+ for(const r of slots.slice(0,6)){
+  const issued=await t.mutation(api.admin.issueEncounterLaunchTicket,{...base,encounterTeamId:r.tid});
+  expect(issued.expiresAt).toBe(now+14400000);
+  expect((await t.mutation(api.admin.exchangeEncounterLaunchTicket,{ticket:issued.ticket})).teamName).toBe(r.name);
+ }
+ slots[6]={slot:7,name:"Новая",tid:"1"};
+ await expect(t.mutation(api.admin.saveRoster343,{...save,expectedRevision:1,slots})).rejects.toThrow("Повтор");
+ slots[6].tid="7";
+ await t.mutation(api.admin.saveRoster343,{...save,expectedRevision:1,slots});
+ await t.mutation(api.admin.activate343,{...bind,revision:2,accepted:["7"]});
+ expect(await t.run(ctx=>ctx.db.query("teams").collect())).toHaveLength(7);
+ expect(await t.run(ctx=>ctx.db.query("encounterLaunchTickets").collect())).toHaveLength(6);
+});

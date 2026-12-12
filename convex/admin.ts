@@ -1040,7 +1040,15 @@ export const issueEncounterLaunchTicket = mutation({
     const bytes = crypto.getRandomValues(new Uint8Array(32));
     const ticket = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
     const now = Date.now();
-    const expiresAt = now + hours * 60 * 60_000;
+    const config=await getSingleGameConfig(ctx);
+    const deadline=now+hours*3600000;
+    if(config?.mandatoryGps){
+      if(gameId!==moscowId||config.status==="finished"||config.endsAt<=now)throw Error("Проверьте игру и время");
+      if(deadline<config.endsAt)throw Error("Ссылка истечёт до финиша. Выпустите её ближе к старту.");
+      const roster=await ctx.db.query("moscowRosters").withIndex("by_game",q=>q.eq("gameId",moscowId)).unique();
+      if(!roster?.slots.some(s=>s.tid===encounterTeamId&&s.name===team.name))throw Error("Команда не совпадает с реестром");
+    }
+    const expiresAt=config?.mandatoryGps?config.endsAt:deadline;
     await ctx.db.insert("encounterLaunchTickets", {
       tokenHash: await digest(ticket), encounterGameId: gameId, encounterTeamId,
       teamId: team._id, createdAt: now, expiresAt,
@@ -1165,5 +1173,73 @@ export const importMoscow=mutation({
    await ctx.db.insert("objectLoot",{objectId:ids.get(r.code)!,lootId});
   }
   return ids.size;
+ }
+});
+
+import {gameId as moscowId,normalizeRoster,rowValidator} from "./roster";
+export const roster343=query({
+ args:{adminToken:v.string()},
+ handler:async(ctx,{adminToken})=>{
+  await requireAdmin(ctx,adminToken);
+  const roster=await ctx.db.query("moscowRosters").withIndex("by_game",q=>q.eq("gameId",moscowId)).unique();
+  if(!roster)return null;
+  const slots=normalizeRoster(roster.slots);
+  const links=await ctx.db.query("encounterTeamLinks").withIndex("by_game_team",q=>q.eq("encounterGameId",moscowId)).collect();
+  return {revision:roster.revision,slots,links:links.map(l=>({tid:l.encounterTeamId,status:l.status,teamId:l.teamId}))};
+ }
+});
+export const saveRoster343=mutation({
+ args:{adminToken:v.string(),gameId:v.string(),expectedRevision:v.number(),slots:v.array(rowValidator)},
+ handler:async(ctx,a)=>{
+  await requireAdmin(ctx,a.adminToken);
+  if(a.gameId!==moscowId)throw Error("Реестр только для игры №343");
+  const slots=normalizeRoster(a.slots);
+  const old=await ctx.db.query("moscowRosters").withIndex("by_game",q=>q.eq("gameId",moscowId)).unique();
+  if((old?.revision??0)!==a.expectedRevision)throw Error("Реестр изменён. Обновите список");
+  const game=await getSingleGameConfig(ctx);
+  if(game?.mandatoryGps&&game.status!=="setup")throw Error("Состав закрыт");
+  if(old){
+   for(const [i,prev] of old.slots.entries()){
+    if(!prev.tid||prev.tid===slots[i].tid&&prev.name===slots[i].name)continue;
+    const link=await ctx.db.query("encounterTeamLinks").withIndex("by_game_team",q=>q.eq("encounterGameId",moscowId).eq("encounterTeamId",prev.tid)).unique();
+    if(link)throw Error("Нельзя заменять уже привязанную команду");
+   }
+  }
+  const value={gameId:moscowId,slots,revision:a.expectedRevision+1};
+  if(old)await ctx.db.patch(old._id,value);else await ctx.db.insert("moscowRosters",value);
+  return value.revision;
+ }
+});
+// Only confirmed entrants become scoring teams. Empty slots have no credentials or balance.
+export const activate343=mutation({
+ args:{adminToken:v.string(),revision:v.number(),accepted:v.array(v.string())},
+ handler:async(ctx,a)=>{
+  await requireAdmin(ctx,a.adminToken);
+  const game=await getSingleGameConfig(ctx);
+  if(!game?.mandatoryGps||game.status!=="setup")throw Error("Нужна отдельная игра «В Москве» в подготовке");
+  const roster=await ctx.db.query("moscowRosters").withIndex("by_game",q=>q.eq("gameId",moscowId)).unique();
+  if(!roster||roster.revision!==a.revision)throw Error("Обновите реестр");
+  const slots=normalizeRoster(roster.slots);
+  if(!a.accepted.length||new Set(a.accepted).size!==a.accepted.length)throw Error("Проверьте список допущенных команд");
+  const existing=await ctx.db.query("teams").collect();
+  const links=await ctx.db.query("encounterTeamLinks").collect();
+  if(existing.some(t=>!links.some(l=>l.teamId===t._id&&l.encounterGameId===moscowId&&l.status==="verified"&&slots.some(s=>s.tid===l.encounterTeamId&&s.name===t.name))))throw Error("В базе посторонние команды. Проверьте состав");
+  const now=Date.now();
+  let created=0;
+  for(const tid of a.accepted){
+   const slot=slots.find(s=>s.tid===tid&&!!s.tid);
+   if(!slot)throw Error("Нельзя активировать резерв или чужой ID");
+   const prior=links.find(l=>l.encounterGameId===moscowId&&l.encounterTeamId===tid);
+   if(prior){
+    if(prior.status!=="verified"||!existing.some(t=>t.active&&t._id===prior.teamId&&t.name===slot.name))throw Error("Конфликт привязки");
+    continue;
+   }
+   const sessionToken=await digest(Array.from(crypto.getRandomValues(new Uint8Array(32))).join("-"));
+   const teamId=await ctx.db.insert("teams",{name:slot.name,sessionToken,score:0,createdAt:now,active:true});
+   await ctx.db.insert("encounterTeamLinks",{encounterGameId:moscowId,encounterTeamId:tid,teamId,status:"verified",linkedAt:now,verifiedAt:now});
+   await ctx.db.insert("actionLog",{teamId,action:"roster_activated",detail:"Игра 343 · место "+slot.slot+" · EN "+tid,createdAt:now});
+   created++;
+  }
+  return {created};
  }
 });

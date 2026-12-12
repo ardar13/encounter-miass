@@ -178,6 +178,10 @@ export default defineSchema({
     .index("by_source_event", ["sourceEventId"]).index("by_team", ["teamId"])
     .index("by_bonus_key", ["bonusKeyId"]),
 
+  moscowRosters: defineTable({
+    gameId:v.string(),revision:v.number(),
+    slots:v.array(v.object({slot:v.number(),name:v.string(),tid:v.string()}))
+  }).index("by_game",["gameId"]),
   encounterTeamLinks: defineTable({
     encounterGameId: v.string(), encounterTeamId: v.string(), teamId: v.id("teams"),
     status: v.union(v.literal("pending"), v.literal("verified"), v.literal("revoked")),
