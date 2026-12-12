@@ -1,3 +1,4 @@
+import {relief} from "./lightCity";
 import {useEffect,useRef,useState} from "react";
 import L from "leaflet";
 import {darkStyle,type Pin,type Coord} from "./cityModel";
@@ -24,7 +25,7 @@ export default function CityMap(props:Props){
  useEffect(()=>{
   let dead=false,dispose=()=>{},bad=0,loaded=false;
   const root=node.current!;
-  const fallback=()=>{if(!dead){setFlat(true);setTilted(false);setInfo("Объёмная карта недоступна. Включена резервная 2D.");}};
+  const fallback=()=>{if(!dead){setFlat(true);setTilted(tilt.current);setInfo("Объёмная карта недоступна. Включена резервная 2D.");}};
   const makePin=(p:Pin)=>{
    const b=document.createElement("button");b.type="button";b.className="cityPin";
    b.dataset.kind=p.done?"done":p.disabled?"off":p.busy?"busy":p.kind;
@@ -40,15 +41,16 @@ export default function CityMap(props:Props){
    const map=L.map(root,{maxZoom:19,scrollWheelZoom:false,attributionControl:true});
    const tiles=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
    tiles.on("tileerror",()=>{if(++bad>3&&!dead)setInfo("Подложка не загружена. Координаты доступны в списке точек.");});
+   const light=relief(map,m=>{if(!dead)setInfo(m);});
    const overview=()=>map.fitBounds(coords().map(latlng),{padding:[36,36],maxZoom:16});
    const focus=(xy:Coord)=>map.setView(latlng(xy),17);
    let me:L.CircleMarker|undefined;
-   engine.current={overview,focus,tilt:()=>{},locate:xy=>{me?.remove();me=L.circleMarker(latlng(xy),{color:"white",fillColor:"#1482ff",fillOpacity:1,radius:8}).addTo(map);focus(xy);},
+   engine.current={overview,focus,tilt:on=>{setTilted(on);light.toggle(on);},locate:xy=>{me?.remove();me=L.circleMarker(latlng(xy),{color:"white",fillColor:"#1482ff",fillOpacity:1,radius:8}).addTo(map);focus(xy);},
     draw:()=>{marks.splice(0).forEach(m=>m.remove());for(const p of latest.current.pins){
      const m=L.marker(latlng(p.xy),{keyboard:false,icon:L.divIcon({className:"cityWrap",html:makePin(p),iconSize:[32,32]})}).addTo(map);
      m.on("click",()=>latest.current.pick(p.id));marks.push(m);
     }}};
-   overview();if(position())focus(position()!);engine.current.draw();dispose=()=>map.remove();
+   overview();if(position())focus(position()!);engine.current.draw();if(tilt.current)light.toggle(true);dispose=()=>{light.remove();map.remove();};
   }else{
    setInfo("Загружаем улицы Миасса…");
    const timeout=setTimeout(()=>{if(!loaded)fallback();},15000);
@@ -94,11 +96,12 @@ export default function CityMap(props:Props){
   <div className="cityTools">
    <strong>МИАСС</strong>
    <button aria-pressed={!tilted} onClick={()=>engine.current?.tilt(false)}>2D</button>
-   <button aria-pressed={tilted} disabled={flat} onClick={()=>engine.current?.tilt(true)}>3D</button>
+   <button aria-pressed={tilted} onClick={()=>engine.current?.tilt(true)}>3D</button>
    <button onClick={()=>engine.current?.overview()}>Все точки</button>
    {props.demo?<small>Учебные метки · выезжать не нужно</small>:<button onClick={locate}>Где я</button>}
   </div>
   <div ref={node} className="citySurface" key={flat?"leaf":"gl"} aria-label="Карта Миасса"/>
+  {flat&&tilted&&<small>© <a style={{color:"inherit"}} href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · <a style={{color:"inherit"}} href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a> · OpenStreetMap</small>}
   {info&&<p role="status">{info}</p>}{gps&&<p>{gps}</p>}
   {selected&&<button className="cityChoice" onClick={()=>document.querySelector(".layout .side")?.scrollIntoView({block:"start"})}>{selected.label} · Карточка ↓</button>}
   <div className="cityKey"><span>● Квитанция</span><span>● Задача</span><span>● Архив</span><span>● В пути</span><span>✓ Взято</span></div>
