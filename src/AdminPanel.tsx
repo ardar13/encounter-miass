@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, useEffect } from "react";
 const DispatchMap = lazy(() => import("./DispatchMap"));
 import { anyApi } from "convex/server";
 import { useMutation, useQuery } from "convex/react";
@@ -80,7 +80,18 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const createStoreItem = useMutation(api.admin.createStoreItem);
   const setStoreItemActive = useMutation(api.admin.setStoreItemActive);
   const auctionOverview = useQuery(api.admin.auctionOverview, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
-  const liveDispatch = useQuery(api.admin.liveDispatch, enabled && token ? {adminToken:token} : "skip") as any;
+  const dispatchData = useQuery(api.admin.liveDispatch, enabled && token ? {adminToken:token} : "skip") as any;
+  const [clock,setClock]=useState(Date.now);
+  const [person,setPerson]=useState("all");
+  useEffect(()=>{
+    if(!enabled)return;
+    const update=()=>setClock(Date.now());
+    const timer=window.setInterval(update,10000);
+    window.addEventListener("focus",update);
+    return ()=>{clearInterval(timer);window.removeEventListener("focus",update);};
+  },[enabled]);
+  const liveDispatch=dispatchView(dispatchData,clock);
+  const selectedPoints=(liveDispatch?.players??[]).filter((p:any)=>(dispatchTeamFilter==="all"||p.teamId===dispatchTeamFilter)&&(person==="all"||person===p.playerId));
   const activityLog = useQuery(api.admin.activityLog, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
   const adminCancelAuction = useMutation(api.economy.adminCancelAuction);
   const createAppTeam = useMutation(api.admin.createTeam);
@@ -96,6 +107,35 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   return <section className="panel content">
     <div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Управление операцией</h2>
     <div className="rank"><span>Объекты: <b>{data.objects.length}</b></span><span>Команды: <b>{data.teams.length}</b></span><span>Статус: <b>{data.config?.status || "setup"}</b></span></div>
+    <details open className="enDispatch">
+      <summary>Диспетчерская GPS · {liveDispatch?.active?"Игра идёт":"Ожидание"}</summary>
+      {!liveDispatch?<p>Подключаемся…</p>:!liveDispatch.active?<p>Вне игрового времени координаты скрыты.</p>:<>
+        <p>Профилей {liveDispatch.roster.length} · свежих точек {liveDispatch.players.filter((p:any)=>p.signalStatus==="fresh").length} · без координат {liveDispatch.roster.length-liveDispatch.players.length}</p>
+        <div className="enChoices">
+        <label>Команда<select value={dispatchTeamFilter} onChange={e=>{setDispatchTeamFilter(e.target.value);setPerson("all")}}>
+          <option value="all">Все команды</option>
+          {liveDispatch.teams.map((team:any)=><option key={team.teamId} value={team.teamId}>{team.teamName} · {liveDispatch.players.filter((p:any)=>p.teamId===team.teamId).length}/{team.activePlayerCount}</option>)}
+        </select></label>
+        <label>Позывной<select value={person} onChange={e=>setPerson(e.target.value)}>
+          <option value="all">Все игроки</option>
+          {liveDispatch.roster.filter((p:any)=>dispatchTeamFilter==="all"||p.teamId===dispatchTeamFilter).map((p:any)=><option key={p.playerId} value={p.playerId}>{p.playerName} · {liveDispatch.teams.find((t:any)=>t.teamId===p.teamId)?.teamName}</option>)}
+        </select></label></div>
+        {selectedPoints.length?<Suspense fallback={<p>Загружаем карту…</p>}><DispatchMap players={selectedPoints}/></Suspense>:<p>Для выбранных игроков нет свежих координат.</p>}
+        <p>До 2 мин — свежий сигнал. До 10 мин — последняя известная позиция. Затем метка скрывается. Выберите позывной, чтобы приблизить игрока.</p>
+        {liveDispatch.teams.filter((team:any)=>dispatchTeamFilter==="all"||team.teamId===dispatchTeamFilter).map((team:any)=>{
+          const list=liveDispatch.roster.filter((p:any)=>p.teamId===team.teamId&&(person==="all"||person===p.playerId));
+          if(person!=="all"&&!list.length)return null;
+          return <div key={team.teamId}><h4>{team.teamName} · {list.length}</h4>
+            {!list.length&&<p>Нет зарегистрированных игроков</p>}
+            {list.map((p:any)=>{
+              const fix=selectedPoints.find((x:any)=>x.playerId===p.playerId);
+              return <div className="rank" key={p.playerId}>
+                <button onClick={()=>setPerson(person===p.playerId?"all":p.playerId)}>{p.playerName}</button>
+                {fix?<span><b style={{color:fix.signalStatus==="fresh"?"#23ad86":"#c88729"}}>{fix.signalStatus==="fresh"?"Свежая":"Устаревает"}</b> · {Math.round(fix.age/1000)} с · ±{Math.ceil(fix.accuracy)} м<br/><small>{fix.latitude.toFixed(5)}, {fix.longitude.toFixed(5)}</small></span>:<span>Нет координат</span>}
+              </div>})}</div>
+        })}
+      </>}
+    </details>
     <details><summary>Досье команд · последние 50 версий ({data.dossiers?.length??0})</summary>
       {data.dossiers?.map((row:any)=><article className="panel" key={row.id}><b>{row.team} · {new Date(row.submittedAt).toLocaleString("ru-RU")}</b>
       <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{row.claim}</p><small>Улики · {row.documents.join(", ")||"нет"}</small></article>)}
@@ -167,37 +207,6 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
     <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
     <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
 
-
-    <h3>Диспетчерская: геопозиции игроков</h3>
-    <p>Показываются только последние точки, которые игроки отправили вручную. Фоновое отслеживание не используется. Данные доступны только организатору во время активной игры.</p>
-    {!liveDispatch ? <p>Загрузка геопозиций…</p> : !liveDispatch.active ? <p>Игра не активна. Геопозиции скрыты.</p> : <>
-      <div className="rank"><span>Команд в игре</span><b>{liveDispatch.teams.length}</b><span>Игроков с актуальной точкой</span><b>{liveDispatch.players.length}</b></div>
-      <h4>Сводка по командам</h4>
-      {liveDispatch.teams.map((team:any)=><div className="rank" key={team.teamId}>
-        <span><b>{team.teamName}</b><br/><small>Игроков: {team.activePlayerCount} · передали точку: {team.sharingPlayerCount}
-          {team.lastReceivedAt ? ` · последняя: ${new Date(team.lastReceivedAt).toLocaleTimeString()}` : " · координат нет"}</small></span>
-        <b>{team.signalStatus === "fresh" ? "Сигнал свежий" : team.signalStatus === "aging" ? "Сигнал устаревает" : "Нет сигнала"}</b>
-      </div>)}
-      <h4>Карта последних точек</h4>
-      <label>Показать команду
-        <select value={dispatchTeamFilter} onChange={e=>setDispatchTeamFilter(e.target.value)}>
-          <option value="all">Все команды</option>
-          {liveDispatch.teams.map((team:any)=><option key={team.teamId} value={team.teamId}>{team.teamName}</option>)}
-        </select>
-      </label>
-      {(() => {
-        const points = liveDispatch.players.filter((p:any)=>dispatchTeamFilter==="all" || p.teamId===dispatchTeamFilter);
-        return points.length
-          ? <Suspense fallback={<p>Загружаем карту…</p>}><DispatchMap players={points} /></Suspense>
-          : <p>Для выбранной команды нет актуальных координат.</p>;
-      })()}
-      <p><small>Карта показывает только последние добровольно отправленные координаты. История перемещений не собирается; точки старше 10 минут скрываются.</small></p>
-      <h4>Последние координаты</h4>
-      {liveDispatch.players.filter((p:any)=>dispatchTeamFilter==="all" || p.teamId===dispatchTeamFilter).length === 0 ? <p>Пока нет игроков, добровольно передавших координаты.</p> : liveDispatch.players.filter((p:any)=>dispatchTeamFilter==="all" || p.teamId===dispatchTeamFilter).map((player:any)=><div className="rank" key={player.playerId}>
-        <span><b>{player.teamName}</b> · {player.playerName}<br/><small>{player.signalStatus === "fresh" ? "Свежая точка" : "Точка старше 2 минут"} · точность ±{Math.round(player.accuracy)} м · получено {new Date(player.receivedAt).toLocaleTimeString()}</small></span>
-        <a href={`https://www.openstreetmap.org/?mlat=${player.latitude}&mlon=${player.longitude}#map=17/${player.latitude}/${player.longitude}`} target="_blank" rel="noreferrer">Открыть карту</a>
-      </div>)}
-    </>}
 
     <h3>Журнал действий</h3>
     <p>Последние 100 записанных событий. Журнал показывает только действия, которые приложение действительно сохранило; отсутствие события не означает, что действие не происходило.</p>
@@ -361,4 +370,14 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
 
     <button onClick={()=>{void logout({adminToken:token});setEnabled(false);setToken("");setSecret("");}}>Закрыть панель</button>
   </section>;
+}
+
+function dispatchView(data:any,now:number){
+  if(!data?.active)return data;
+  if(now>=data.endsAt)return {active:false};
+  const players=data.players.map((p:any)=>{
+    const age=Math.max(0,now-Math.min(p.measuredAt,p.receivedAt));
+    return {...p,age,signalStatus:age<=120000?"fresh":"aging"};
+  }).filter((p:any)=>p.age<600000);
+  return {...data,players,roster:data.roster??players};
 }

@@ -742,7 +742,7 @@ export const liveDispatch = query({
     ]);
     const activeTeams = teams.filter((team) => team.active);
     const activePlayers = allPlayers.filter((player) => player.active && activeTeams.some((team) => team._id === player.teamId));
-    const currentLocations = locations.filter((location) => location.receivedAt >= now - 10 * 60_000);
+    const currentLocations = locations.filter((location) => Math.min(location.measuredAt,location.receivedAt) > now - 10 * 60_000);
     const players = await Promise.all(currentLocations.map(async (location) => {
       const [player, team] = await Promise.all([ctx.db.get(location.playerId), ctx.db.get(location.teamId)]);
       if (!player?.active || !team?.active) return null;
@@ -750,7 +750,7 @@ export const liveDispatch = query({
         playerId: player._id, playerName: player.displayName, teamId: team._id, teamName: team.name,
         latitude: location.latitude, longitude: location.longitude, accuracy: location.accuracy,
         measuredAt: location.measuredAt, receivedAt: location.receivedAt,
-        signalStatus: location.receivedAt >= now - 2 * 60_000 ? "fresh" as const : "aging" as const,
+        signalStatus: Math.min(location.measuredAt,location.receivedAt) >= now - 2 * 60_000 ? "fresh" as const : "aging" as const,
       };
     }));
     const visiblePlayers = players.filter((player): player is NonNullable<typeof player> => player !== null)
@@ -767,7 +767,9 @@ export const liveDispatch = query({
           points.some((point) => point.signalStatus === "fresh") ? "fresh" as const : "aging" as const,
       };
     }).sort((a, b) => a.teamName.localeCompare(b.teamName));
-    return { active: true, gameTitle: config.title, players: visiblePlayers, teams: teamSummary };
+    return { active:true,gameTitle:config.title,players:visiblePlayers,teams:teamSummary,
+      serverNow:now,endsAt:config.endsAt,
+      roster:activePlayers.map(p=>({playerId:p._id,playerName:p.displayName,teamId:p.teamId})) };
   },
 });
 

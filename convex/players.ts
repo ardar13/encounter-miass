@@ -1,4 +1,4 @@
-import { mutation, query } from "./_generated/server";
+import { mutation, query, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 
 async function digest(value: string): Promise<string> {
@@ -143,16 +143,32 @@ export const revokeMySession = mutation({
     const location = await ctx.db.query("playerLocations")
       .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
     if (location) await ctx.db.delete(location._id);
-    await ctx.db.patch(session._id, { revokedAt: Date.now(), consentAt: undefined });
+    await ctx.db.patch(session._id, { revokedAt: Date.now(), consentAt: undefined, gpsRun: undefined, gpsUntil: undefined });
     return { ok: true };
   },
 });
 
 
-/** Explicit, one-shot location share. No background tracking or location history. */
+export const beginGps = mutation({
+  args:{playerToken:v.string(), teamToken:v.string(),run:v.string()},
+  handler:async(ctx,args)=>{
+    const {team,session}=await requirePlayer(ctx,args.playerToken);
+    const parent=await requireTeam(ctx,args.teamToken);
+    if(parent._id!==team._id||!/^[a-f0-9]{32}$/.test(args.run))throw new Error("Проверьте команду и профиль");
+    const games=await ctx.db.query("gameConfig").collect();
+    const now=Date.now(), game=games[0];
+    if(games.length!==1||game.status!=="live"||now<game.startsAt||now>=game.endsAt)throw new Error("GPS доступен только во время игры");
+    await ctx.db.patch(session._id,{gpsRun:args.run,gpsUntil:game.endsAt,consentAt:now});
+    return {endsAt:game.endsAt,serverNow:now};
+  }
+});
+
+// Keep compatibility with the earlier explicit single-fix client.
+
 export const shareMyLocation = mutation({
   args: {
     playerToken: v.string(),
+    run:v.optional(v.string()), teamToken:v.optional(v.string()),
     latitude: v.number(),
     longitude: v.number(),
     accuracy: v.number(),
@@ -181,10 +197,16 @@ export const shareMyLocation = mutation({
     if (config.status !== "live" || now < config.startsAt || now >= config.endsAt) {
       throw new Error("Передача геопозиции доступна только во время активной игры");
     }
-    const consentAt = now;
+    if(args.run!==undefined){
+      if(!args.teamToken || !session.gpsRun || session.gpsRun!==args.run || !session.gpsUntil || session.gpsUntil<=now
+        || (await requireTeam(ctx,args.teamToken))._id!==team._id)throw new Error("Сеанс GPS остановлен");
+      if(Math.abs(now-args.measuredAt)>60000)throw new Error("Дождитесь свежей точки GPS");
+    }
+    const consentAt = args.run ? session.consentAt??now : now;
     await ctx.db.patch(session._id, { consentAt, lastUsedAt: now });
     const existing = await ctx.db.query("playerLocations")
       .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
+    if(existing && existing.measuredAt>args.measuredAt)throw new Error("Получена более старая точка GPS");
     const location = {
       playerId: player._id,
       teamId: team._id,
@@ -218,13 +240,27 @@ export const myLocationStatus = query({
 
 /** Stops sharing immediately and deletes the only stored point for this player. */
 export const stopSharingLocation = mutation({
-  args: { playerToken: v.string() },
+  args: { playerToken: v.string(), run:v.optional(v.string()) },
   handler: async (ctx, args) => {
     const { player, session } = await requirePlayer(ctx, args.playerToken);
+    if(args.run && session.gpsRun!==args.run)return {ok:false};
     const location = await ctx.db.query("playerLocations")
       .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
     if (location) await ctx.db.delete(location._id);
-    await ctx.db.patch(session._id, { consentAt: undefined, lastUsedAt: Date.now() });
+    await ctx.db.patch(session._id, { consentAt: undefined, gpsRun: undefined, gpsUntil: undefined, lastUsedAt: Date.now() });
     return { ok: true };
   },
+});
+
+export const expireGps=internalMutation({
+  args:{},handler:async(ctx)=>{
+    const games=await ctx.db.query("gameConfig").collect(), now=Date.now();
+    const live=games.length===1 && games[0].status==="live" && now>=games[0].startsAt && now<games[0].endsAt;
+    for(const point of await ctx.db.query("playerLocations").collect()){
+      if(!live||Math.min(point.measuredAt,point.receivedAt)<=now-600000)await ctx.db.delete(point._id);
+    }
+    if(!live)for(const s of await ctx.db.query("playerSessions").collect()){
+      if(s.gpsRun||s.consentAt)await ctx.db.patch(s._id,{gpsRun:undefined,gpsUntil:undefined,consentAt:undefined});
+    }
+  }
 });

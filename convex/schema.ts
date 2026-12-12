@@ -33,6 +33,8 @@ export default defineSchema({
     createdAt: v.number(),
     lastUsedAt: v.number(),
     consentAt: v.optional(v.number()),
+    gpsRun: v.optional(v.string()),
+    gpsUntil: v.optional(v.number()),
     revokedAt: v.optional(v.number()),
   }).index("by_token_hash", ["tokenHash"]).index("by_player", ["playerId"]),
 
