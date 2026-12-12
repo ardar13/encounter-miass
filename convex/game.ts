@@ -134,8 +134,8 @@ export const listMapObjects = query({
       game && game.status === "live" && now >= game.startsAt && now < game.endsAt
     );
     const objects = await ctx.db.query("mapObjects").collect();
-    return objects.map(({ _id, code, kind, x, y, status, unique, points, claimedBy, reward }) => ({
-      ...(reward ? {reward}:{}),
+    return objects.filter(o=>!o.field || (game && game.status!=="setup" && now>=game.startsAt)).map(({ _id, code, title, field, kind, x, y, status, unique, points, claimedBy, reward }) => ({
+      ...(reward ? {reward}:{}), ...(field?{field,title}:{}),
       _id, code, kind, x, y, status, unique, points, claimEnabled,
       claimedByYou: Boolean(claimedBy && claimedBy === team._id),
     }));
@@ -180,7 +180,8 @@ export const myInventory = query({
     return await Promise.all(rows.map(async (row) => {
       const item = await ctx.db.get(row.lootId);
       if (!item) return null;
-      const isLocked = Boolean(item.requiredBonusKeyCode &&
+      const solved = item.alternateObjectId && await ctx.db.query("teamClaims").withIndex("by_team_object",q=>q.eq("teamId",team._id).eq("objectId",item.alternateObjectId!)).first();
+      const isLocked = Boolean(!solved && item.requiredBonusKeyCode &&
         !ownedKeyCodes.has(item.requiredBonusKeyCode.toUpperCase()));
       return {
         id: row._id, lootId: row.lootId, title: item.title, category: item.category,

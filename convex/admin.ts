@@ -1124,3 +1124,42 @@ export const carryArchiveKey = mutation({
     return {duplicate:false};
   },
 });
+
+import {moscow} from "./moscow";
+export const moscowList=query({
+ args:{adminToken:v.string()},
+ handler:async(ctx,{adminToken})=>{await requireAdmin(ctx,adminToken);return moscow;}
+});
+export const importMoscow=mutation({
+ args:{adminToken:v.string(),rows:v.array(v.object({
+   code:v.string(),latitude:v.number(),longitude:v.number(),hint:v.string(),zone:v.string(),
+   hash:v.string(),document:v.string(),checked:v.boolean()
+ }))},
+ handler:async(ctx,{adminToken,rows})=>{
+  await requireAdmin(ctx,adminToken);
+  if(rows.length!==60 || new Set(rows.map(r=>r.code)).size!==60 || new Set(rows.map(r=>r.hash)).size!==60)
+   throw new Error("Нужны 60 разных точек и полевых кодов");
+  if(await ctx.db.query("mapObjects").first() || await ctx.db.query("gameConfig").first() || await ctx.db.query("resourceTypes").first() || await ctx.db.query("teamClaims").first())
+   throw new Error("Нужна новая база без игры, объектов и ресурсов. Тестовые данные сохранены.");
+  const now=Date.now();
+  await ctx.db.insert("gameConfig",{title:"Двенадцать стульев • В Москве",startsAt:Date.parse("2026-12-19T22:00:00+05:00"),endsAt:Date.parse("2026-12-20T02:00:00+05:00"),inventoryLimit:12,status:"setup"});
+  for(const primary of [true,false])await ctx.db.insert("resourceTypes",{code:primary?"CAPITAL":"INFLUENCE",name:primary?"Капитал":"Влияние",unit:primary?"руб.":"ед.",role:primary?"primary":"special",bankable:primary,convertible:true,transferable:true,active:true});
+  const ids=new Map<string,import("./_generated/dataModel").Id<"mapObjects">>();
+  for(const [i,p] of moscow.entries()){
+   const r=rows.find(x=>x.code===p.code);
+   if(!r || !r.checked || !(r.latitude>=54&&r.latitude<=56&&r.longitude>=59&&r.longitude<=61) || !r.hint.trim() || r.hint.length>350 || !r.zone.trim() || r.zone.length>60 || !/^[0-9a-f]{64}$/.test(r.hash) || (p.code.endsWith("-4")!==Boolean(r.document.trim())) || r.document.length>2000)
+    throw new Error("Проверьте строку "+p.code);
+   const id=await ctx.db.insert("mapObjects",{code:p.code,title:p.title,kind:p.code.startsWith("Д")?"complex":p.code.endsWith("-4")?"archive":"cache",
+    field:{latitude:r.latitude,longitude:r.longitude,hint:r.hint.trim(),zone:r.zone,task:p.task,minutes:p.minutes},
+    x:5+10*(i%10),y:8+16*Math.floor(i/10),points:0,unique:false,status:"available",fieldCodeHash:r.hash,createdAt:now,reward:{resourceCode:"CAPITAL",amount:p.amount}});
+   ids.set(p.code,id);
+  }
+  for(const r of rows.filter(r=>r.code.endsWith("-4"))){
+   const num=r.code.slice(1,3),locked=Number(num)<=7;
+   const lootId=await ctx.db.insert("lootItems",{title:moscow.find(p=>p.code===r.code)!.title,category:"document",weight:1,description:locked?"Архив • ключ или решение Д"+num:"Материалы дела "+num,documentContent:r.document,
+    ...(locked?{requiredBonusKeyCode:"KEY-"+num,alternateObjectId:ids.get("Д"+num)!}:{})});
+   await ctx.db.insert("objectLoot",{objectId:ids.get(r.code)!,lootId});
+  }
+  return ids.size;
+ }
+});

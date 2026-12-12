@@ -333,3 +333,30 @@ describe("organizer sessions", () => {
   });
 
 });
+it("imports a complete private route atomically and opens an archive with a solved task",async()=>{
+ const t=convexTest(schema,modules),adminToken="b".repeat(64),teamToken="a".repeat(64),now=Date.now();
+ await t.run(async ctx=>{
+  await ctx.db.insert("adminSessions",{tokenHash:await hash(adminToken),createdAt:now,lastUsedAt:now,expiresAt:now+600000});
+  await ctx.db.insert("teams",{name:"Тест",sessionToken:await hash(teamToken),active:true,score:0,createdAt:now});
+ });
+ const list=await t.query(api.admin.moscowList,{adminToken});
+ expect(list).toHaveLength(60);
+ expect(list.reduce((sum,p)=>sum+p.amount,0)).toBe(900);
+ const rows=await Promise.all(list.map(async p=>({code:p.code,zone:p.zone,latitude:55,longitude:60,hint:"Ориентир",checked:true,hash:await hash("TEST"+p.code),document:p.code.endsWith("-4")?"Закрытый текст":""})));
+ await expect(t.mutation(api.admin.importMoscow,{adminToken,rows:rows.map((r,i)=>i===59?{...r,checked:false}:r)})).rejects.toThrow("строку");
+ expect(await t.run(ctx=>ctx.db.query("mapObjects").collect())).toHaveLength(0);
+ expect(await t.mutation(api.admin.importMoscow,{adminToken,rows})).toBe(60);
+ await expect(t.mutation(api.admin.importMoscow,{adminToken,rows})).rejects.toThrow("новая база");
+ expect(await t.query(api.game.listMapObjects,{teamToken})).toHaveLength(0);
+ await t.run(async ctx=>{const game=await ctx.db.query("gameConfig").unique();await ctx.db.patch(game!._id,{status:"live",startsAt:now-10000,endsAt:now+600000});});
+ const points=await t.query(api.game.listMapObjects,{teamToken});
+ expect(points).toHaveLength(60);
+ const claim=(code:string)=>t.mutation(api.game.claimObject,{teamToken,objectId:points.find(p=>p.code===code)!._id,fieldCode:"TEST"+code});
+ await claim("К01-4");
+ expect((await t.query(api.game.myInventory,{teamToken}))[0]?.documentContent).toBeNull();
+ await claim("Д01");
+ expect((await t.query(api.game.myInventory,{teamToken}))[0]?.documentContent).toBe("Закрытый текст");
+ for(const p of points)await claim(p.code);
+ expect(await t.query(api.game.myInventory,{teamToken})).toHaveLength(12);
+ expect((await t.run(ctx=>ctx.db.query("teamBalances").unique()))?.amount).toBe(900);
+});

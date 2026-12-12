@@ -54,6 +54,7 @@ export default defineSchema({
     code: v.string(),
     reward: v.optional(v.object({ resourceCode: v.string(), amount: v.number() })),
     fieldCodeHash: v.optional(v.string()),
+    field: v.optional(v.object({latitude:v.number(),longitude:v.number(),hint:v.string(),minutes:v.number(),task:v.string(),zone:v.string()})),
     title: v.string(),
     kind: v.union(
       v.literal("cache"),
@@ -84,6 +85,7 @@ export default defineSchema({
     weight: v.number(),
     description: v.string(),
     documentContent: v.optional(v.string()),
+    alternateObjectId: v.optional(v.id("mapObjects")),
     requiredBonusKeyCode: v.optional(v.string()),
   }),
 
