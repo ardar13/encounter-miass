@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
@@ -277,3 +277,40 @@ it("keeps only the latest of two fixes per device for fifty registered players",
  expect(live.players).toHaveLength(50);
  expect(live.players.every(p=>p.accuracy===14)).toBe(true);
 },30000);
+
+it("rehearses four hours with ten teams, fifty GPS senders and one dispatcher in isolation",async()=>{
+ const {t,info,game,adminToken,fix}=await liveFixture();
+ const start=Date.now(), end=start+4*3600000;
+ const clock=vi.spyOn(Date,"now").mockReturnValue(start);
+ try{
+  await t.run(async ctx=>{
+   await ctx.db.patch(game,{startsAt:start,endsAt:end});
+   const admin=await ctx.db.query("adminSessions").unique();
+   await ctx.db.patch(admin!._id,{expiresAt:start+8*3600000});
+  });
+  const devices=[info];
+  for(let i=0;i<10;i++){
+   const teamToken=i===0?info.teamToken:await hash("crew-"+i);
+   if(i)await t.run(async ctx=>ctx.db.insert("teams",{name:"Экипаж "+i,sessionToken:await hash(teamToken),score:0,createdAt:start,active:true}));
+   for(let j=i===0?1:0;j<5;j++){
+    const playerToken=await hash("test-player-"+i+"-"+j);
+    await t.mutation(api.players.registerPlayer,{teamToken,playerToken,displayName:"Пилот "+i+"-"+j});
+    devices.push({teamToken,playerToken,run:playerToken.slice(0,32)});
+   }
+  }
+  for(const d of devices)await t.mutation(api.players.beginGps,d);
+  for(let n=0;n<480;n++){
+   const measuredAt=start+30000*n;
+   clock.mockReturnValue(measuredAt);
+   await Promise.all(devices.map((d,i)=>t.mutation(api.players.shareMyLocation,{...fix,...d,latitude:55+i/1000,longitude:60+n/10000,measuredAt})));
+   if(n%2===0)await t.mutation(internal.players.expireGps,{});
+   const view=await t.query(api.admin.liveDispatch,{adminToken});
+   expect(view.teams).toHaveLength(10);
+   expect(view.players).toHaveLength(50);
+   expect(view.players.every(p=>p.measuredAt===measuredAt)).toBe(true);
+  }
+  clock.mockReturnValue(end);
+  await t.mutation(internal.players.expireGps,{});
+  expect(await t.run(ctx=>ctx.db.query("playerLocations").collect())).toHaveLength(0);
+ }finally{clock.mockRestore();}
+},180000);

@@ -203,7 +203,7 @@ export const shareMyLocation = mutation({
       if(Math.abs(now-args.measuredAt)>60000)throw new Error("Дождитесь свежей точки GPS");
     }
     const consentAt = args.run ? session.consentAt??now : now;
-    await ctx.db.patch(session._id, { consentAt, lastUsedAt: now });
+    if (!args.run || now-session.lastUsedAt>=300000) await ctx.db.patch(session._id, { consentAt, lastUsedAt: now });
     const existing = await ctx.db.query("playerLocations")
       .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
     if(existing && existing.measuredAt>args.measuredAt)throw new Error("Получена более старая точка GPS");
