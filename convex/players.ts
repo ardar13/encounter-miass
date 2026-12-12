@@ -143,6 +143,7 @@ export const revokeMySession = mutation({
     const location = await ctx.db.query("playerLocations")
       .withIndex("by_player", (q) => q.eq("playerId", player._id)).unique();
     if (location) await ctx.db.delete(location._id);
+    await ctx.db.patch(player._id,{destination:undefined});
     await ctx.db.patch(session._id, { revokedAt: Date.now(), consentAt: undefined, gpsRun: undefined, gpsUntil: undefined });
     return { ok: true };
   },
@@ -263,4 +264,26 @@ export const expireGps=internalMutation({
       if(s.gpsRun||s.consentAt)await ctx.db.patch(s._id,{gpsRun:undefined,gpsUntil:undefined,consentAt:undefined});
     }
   }
+});
+
+export const teamPlans=query({
+ args:{teamToken:v.string()},
+ handler:async(ctx,{teamToken})=>{
+   const team=await requireTeam(ctx,teamToken);
+   const members=await ctx.db.query("players").withIndex("by_team",q=>q.eq("teamId",team._id)).collect();
+   return members.flatMap(p=>p.active&&p.destination?[{...p.destination,name:p.displayName}]:[]);
+ }
+});
+export const setDestination=mutation({
+ args:{teamToken:v.string(),playerToken:v.string(),objectId:v.optional(v.id("mapObjects")),mode:v.union(v.literal("walk"),v.literal("car"))},
+ handler:async(ctx,a)=>{
+   const {player,team}=await requirePlayer(ctx,a.playerToken);
+   if((await requireTeam(ctx,a.teamToken))._id!==team._id)throw Error("Проверьте команду");
+   if(!a.objectId){await ctx.db.patch(player._id,{destination:undefined});return;}
+   const now=Date.now(),g=await ctx.db.query("gameConfig").unique();
+   if(!g||g.status!=="live"||now<g.startsAt||now>=g.endsAt)throw Error("Игра не идёт");
+   const obj=await ctx.db.get(a.objectId);
+   if(obj?.status!=="available"||await ctx.db.query("teamClaims").withIndex("by_team_object",q=>q.eq("teamId",team._id).eq("objectId",a.objectId!)).first())throw Error("Точка недоступна");
+   await ctx.db.patch(player._id,{destination:{objectId:a.objectId,mode:a.mode,until:Math.min(g.endsAt,now+15*60000)}});
+ }
 });

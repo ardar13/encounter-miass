@@ -16,6 +16,7 @@ export const localOnly={
 };
 const names:Record<string,string>={CAPITAL:"Капитал",INFLUENCE:"Влияние",PASS:"Пропуск"};
 export function training(){
+ let plans:any[]=[];
  const team="Учебный экипаж", rival="Контора «Рога»";
  const funds:Record<string,number>={CAPITAL:100,INFLUENCE:5,PASS:1};
  const journal:any[]=[],bag:any[]=[],claimed:string[]=[],history:any[]=[],orders:any[]=[],outgoing:any[]=[];
@@ -37,6 +38,7 @@ export function training(){
  function read(key:string):any{
    const resources=Object.entries(funds).map(([code,amount])=>({name:names[code],code,amount,unit:"ед."}));
    switch(key){
+     case "teamPlans":return plans;
      case "listMapObjects":return objects;
      case "mapDiagnostics":return {authorized:true,inventoryLimit:12,claimed,history,gameStatus:"live",endsAt:rehearsal?Date.now()+3600000:finish,serverNow:Date.now()};
      case "myInventory":return [...bag];
@@ -56,6 +58,7 @@ export function training(){
  function act(key:string,a:any):any{
    const now=Date.now();close();
    switch(key){
+    case "setDestination":plans=a.objectId?[{objectId:a.objectId,mode:a.mode,name:player,until:Date.now()+900000}]:[];return;
     case "registerPlayer":player=a.displayName;return {...a,teamName:team};
     case "revokeMySession":player="";break;
     case "claimObject":{

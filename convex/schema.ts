@@ -20,6 +20,7 @@ export default defineSchema({
 
   // Individual identities are separate from the shared team session.
   players: defineTable({
+    destination:v.optional(v.object({objectId:v.id("mapObjects"),until:v.number(),mode:v.union(v.literal("walk"),v.literal("car"))})),
     teamId: v.id("teams"),
     displayName: v.string(),
     normalizedName: v.string(),

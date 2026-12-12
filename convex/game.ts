@@ -211,10 +211,6 @@ export const claimObject = mutation({
       return { ok: true, duplicate: true, capturePoints: priorClaim.pointsAwarded, items: itemCount };
     }
     if (object.status !== "available") throw new Error("Объект уже недоступен");
-    if (!object.fieldCodeHash) throw new Error("Для этой точки ещё не настроен полевой код");
-    const suppliedFieldCode = await digest(args.fieldCode.trim().toUpperCase());
-    if (suppliedFieldCode !== object.fieldCodeHash) throw new Error("Неверный полевой код. Проверьте код на месте.");
-
     const configs = await ctx.db.query("gameConfig").collect();
     if (configs.length !== 1) throw new Error("Игровая конфигурация не настроена однозначно");
     const config = configs[0];
@@ -222,6 +218,11 @@ export const claimObject = mutation({
     if (config.status !== "live") throw new Error("Игра сейчас не активна");
     if (claimTime < config.startsAt) throw new Error("Игра ещё не началась");
     if (claimTime >= config.endsAt) throw new Error("Время игры завершено");
+    if (!object.fieldCodeHash) throw new Error("Для этой точки ещё не настроен полевой код");
+    const suppliedFieldCode = await digest(args.fieldCode.trim().toUpperCase());
+    if (suppliedFieldCode !== object.fieldCodeHash) throw new Error("Неверный полевой код. Проверьте код на месте.");
+
+
 
     const inventory = await ctx.db.query("teamInventory")
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();

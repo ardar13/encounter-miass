@@ -314,3 +314,21 @@ it("rehearses four hours with ten teams, fifty GPS senders and one dispatcher in
   expect(await t.run(ctx=>ctx.db.query("playerLocations").collect())).toHaveLength(0);
  }finally{clock.mockRestore();}
 },180000);
+
+it("allows multiple team members to target one point without GPS or leaking plans",async()=>{
+ const {t,info}=await liveFixture();
+ const other="6".repeat(64),second="8".repeat(64);
+ const objectId=await t.run(async ctx=>{
+  await ctx.db.insert("teams",{name:"Другая",sessionToken:await hash(other),createdAt:Date.now(),score:0,active:true});
+  return ctx.db.insert("mapObjects",{code:"T",title:"Test",x:10,y:15,kind:"cache",points:0,status:"available",unique:false,createdAt:Date.now()});
+ });
+ const teamToken=info.teamToken;
+ await t.mutation(api.players.registerPlayer,{teamToken,playerToken:second,displayName:"Пеший"});
+ await t.mutation(api.players.setDestination,{teamToken,playerToken:info.playerToken,objectId,mode:"car"});
+ await t.mutation(api.players.setDestination,{teamToken,playerToken:second,objectId,mode:"walk"});
+ expect(await t.query(api.players.teamPlans,{teamToken})).toHaveLength(2);
+ expect(await t.query(api.players.teamPlans,{teamToken:other})).toHaveLength(0);
+ await expect(t.mutation(api.players.setDestination,{teamToken:other,playerToken:second,objectId,mode:"walk"})).rejects.toThrow("команду");
+ await t.mutation(api.players.setDestination,{teamToken,playerToken:second,mode:"walk"});
+ expect(await t.query(api.players.teamPlans,{teamToken})).toHaveLength(1);
+});
