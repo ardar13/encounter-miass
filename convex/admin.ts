@@ -744,7 +744,8 @@ export const liveDispatch = query({
     const activePlayers = allPlayers.filter((player) => player.active && activeTeams.some((team) => team._id === player.teamId));
     const currentLocations = locations.filter((location) => Math.min(location.measuredAt,location.receivedAt) > now - 10 * 60_000);
     const players = await Promise.all(currentLocations.map(async (location) => {
-      const [player, team] = await Promise.all([ctx.db.get(location.playerId), ctx.db.get(location.teamId)]);
+      const player = activePlayers.find(p=>p._id===location.playerId && p.teamId===location.teamId);
+      const team = activeTeams.find(t=>t._id===location.teamId);
       if (!player?.active || !team?.active) return null;
       return {
         playerId: player._id, playerName: player.displayName, teamId: team._id, teamName: team.name,

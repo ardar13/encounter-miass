@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState, useEffect } from "react";
 const DispatchMap = lazy(() => import("./DispatchMap"));
 import { anyApi } from "convex/server";
-import { useMutation, useQuery } from "convex/react";
+import { useConvex, useMutation, useQuery } from "convex/react";
 const api = anyApi;
 export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void }) {
   const [secret,setSecret] = useState("");
@@ -80,7 +80,29 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const createStoreItem = useMutation(api.admin.createStoreItem);
   const setStoreItemActive = useMutation(api.admin.setStoreItemActive);
   const auctionOverview = useQuery(api.admin.auctionOverview, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
-  const dispatchData = useQuery(api.admin.liveDispatch, enabled && token ? {adminToken:token} : "skip") as any;
+  const client = useConvex();
+  const [dispatchOpen,setDispatchOpen] = useState(true);
+  const [snapshot,setSnapshot] = useState<{key:string,data:any}>();
+  const dispatchData = enabled && dispatchOpen && snapshot?.key===token ? snapshot.data : undefined;
+  useEffect(()=>{
+    setSnapshot(undefined);
+    if(!enabled || !token || !dispatchOpen) return;
+    let closed=false, busy=false;
+    const load=async()=>{
+      if(closed || busy || document.hidden) return;
+      busy=true;
+      try {
+        const data=await client.query(api.admin.liveDispatch,{adminToken:token});
+        if(!closed)setSnapshot({key:token,data});
+      } catch {
+        if(!closed)setSnapshot(undefined);
+      } finally {busy=false;}
+    };
+    void load();
+    const timer=setInterval(load,30000);
+    document.addEventListener("visibilitychange",load);
+    return ()=>{closed=true;clearInterval(timer);document.removeEventListener("visibilitychange",load);};
+  },[enabled,token,client,dispatchOpen]);
   const [clock,setClock]=useState(Date.now);
   const [person,setPerson]=useState("all");
   useEffect(()=>{
@@ -107,8 +129,8 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   return <section className="panel content">
     <div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Управление операцией</h2>
     <div className="rank"><span>Объекты: <b>{data.objects.length}</b></span><span>Команды: <b>{data.teams.length}</b></span><span>Статус: <b>{data.config?.status || "setup"}</b></span></div>
-    <details open className="enDispatch">
-      <summary>Диспетчерская GPS · {liveDispatch?.active?"Игра идёт":"Ожидание"}</summary>
+    <details open={dispatchOpen} onToggle={e=>setDispatchOpen(e.currentTarget.open)} className="enDispatch">
+      <summary>Диспетчерская GPS · обновление раз в 30 с · {liveDispatch?.active?"Игра идёт":"Ожидание"}</summary>
       {!liveDispatch?<p>Подключаемся…</p>:!liveDispatch.active?<p>Вне игрового времени координаты скрыты.</p>:<>
         <p>Профилей {liveDispatch.roster.length} · свежих точек {liveDispatch.players.filter((p:any)=>p.signalStatus==="fresh").length} · без координат {liveDispatch.roster.length-liveDispatch.players.length}</p>
         <div className="enChoices">
