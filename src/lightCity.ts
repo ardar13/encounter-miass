@@ -11,8 +11,8 @@ function loadDecoder(){
 }
 export function relief(map:L.Map,status:(message:string)=>void){
  const canvas=document.createElement("canvas");
- canvas.style.cssText="position:absolute;inset:0;pointer-events:none;z-index:430";
- map.getContainer().appendChild(canvas);
+ canvas.style.cssText="position:absolute;top:0;left:0;pointer-events:none";
+ map.getPanes().overlayPane.appendChild(canvas);
  const ctx=canvas.getContext("2d")!;
  const cache=new Map<string,Shape[]>();
  let active=false,epoch=0,url="",abort=new AbortController();
@@ -47,6 +47,7 @@ export function relief(map:L.Map,status:(message:string)=>void){
    const results=await Promise.allSettled(jobs);
    if(epoch!==id)return;
    const size=map.getSize(),dpr=Math.min(devicePixelRatio,2);
+   L.DomUtil.setPosition(canvas,map.containerPointToLayerPoint([0,0]));
    canvas.width=size.x*dpr;canvas.height=size.y*dpr;
    canvas.style.width=size.x+"px";canvas.style.height=size.y+"px";ctx.scale(dpr,dpr);
    const shapes=results.flatMap(r=>r.status==="fulfilled"?r.value:[]);

@@ -25,7 +25,7 @@ export default function CityMap(props:Props){
  useEffect(()=>{
   let dead=false,dispose=()=>{},bad=0,loaded=false;
   const root=node.current!;
-  const fallback=()=>{if(!dead){setFlat(true);setTilted(tilt.current);setInfo("Объёмная карта недоступна. Включена резервная 2D.");}};
+  const fallback=()=>{if(!dead){setFlat(true);setTilted(tilt.current);setInfo("Включён резервный режим карты.");}};
   const makePin=(p:Pin)=>{
    const b=document.createElement("button");b.type="button";b.className="cityPin";
    b.dataset.kind=p.done?"done":p.disabled?"off":p.busy?"busy":p.kind;
@@ -63,8 +63,8 @@ export default function CityMap(props:Props){
     map.setStyle("https://tiles.openfreemap.org/styles/bright",{transformStyle:(_:any,next:any)=>darkStyle(next)});
     map.addControl(new gl.NavigationControl({visualizePitch:true}),"top-right");
     map.getCanvas().addEventListener("webglcontextlost",fallback);
-    map.on("error",()=>{if(!loaded&&++bad>8)fallback();});
-    map.on("load",()=>{if(dead)return;loaded=true;clearTimeout(timeout);setInfo("");});
+    map.on("error",()=>{if(++bad>8)fallback();});
+    map.on("load",()=>{if(dead)return;loaded=true;bad=0;clearTimeout(timeout);setInfo("");});
     map.on("pitchend",()=>{if(!dead)setTilted(map.getPitch()>15);});
     const overview=()=>map.fitBounds(coords().reduce((bounds:any,xy)=>bounds.extend(xy),new gl.LngLatBounds()),{padding:55,maxZoom:16,duration:0,pitch:0,bearing:0});
     const focus=(xy:Coord)=>map.easeTo({center:xy,zoom:Math.max(16.6,map.getZoom()),duration:450});
