@@ -91,6 +91,10 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   return <section className="panel content">
     <div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Управление операцией</h2>
     <div className="rank"><span>Объекты: <b>{data.objects.length}</b></span><span>Команды: <b>{data.teams.length}</b></span><span>Статус: <b>{data.config?.status || "setup"}</b></span></div>
+    <details><summary>Досье команд · последние 50 версий ({data.dossiers?.length??0})</summary>
+      {data.dossiers?.map((row:any)=><article className="panel" key={row.id}><b>{row.team} · {new Date(row.submittedAt).toLocaleString("ru-RU")}</b>
+      <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{row.claim}</p><small>Улики · {row.documents.join(", ")||"нет"}</small></article>)}
+    </details>
     <h3>Создать объект карты</h3>
     <div className="questions">
       <label>Код<input value={code} onChange={e=>setCode(e.target.value)} placeholder="M-01"/></label>

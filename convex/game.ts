@@ -91,8 +91,16 @@ export const mapDiagnostics = query({
       ctx.db.query("mapObjects").collect(),
       ctx.db.query("gameConfig").collect(),
     ]);
+    const tokenHash = await digest(args.teamToken);
+    const device = await ctx.db.query("teamSessions").withIndex("by_token_hash", q=>q.eq("tokenHash",tokenHash)).unique();
+    const claims = await ctx.db.query("teamClaims").withIndex("by_team_object", q=>q.eq("teamId",team._id)).collect();
+    const versions = await ctx.db.query("teamEvidence").withIndex("by_team", q=>q.eq("teamId",team._id)).order("desc").take(10);
     return {
       authorized: true,
+      gameId: device?.encounterGameId, encounterTeamId: device?.encounterTeamId,
+      inventoryLimit: configs.length===1 ? configs[0].inventoryLimit : 12,
+      claimed: claims.map(row=>row.objectId),
+      history: versions.map(row=>({id:row._id, claim:row.claim, at:row.submittedAt, count:row.evidenceLootIds.length})),
       teamName: team.name,
       objectsCount: objects.length,
       configurationsCount: configs.length,
@@ -166,7 +174,7 @@ export const myInventory = query({
       .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
     const ownedKeyCodes = new Set(await Promise.all(ownedKeys.map(async (owned) => {
       const key = await ctx.db.get(owned.bonusKeyId);
-      return key?.code ?? "";
+      return key?.active ? key.code.toUpperCase() : "";
     })));
     return await Promise.all(rows.map(async (row) => {
       const item = await ctx.db.get(row.lootId);
@@ -174,7 +182,7 @@ export const myInventory = query({
       const isLocked = Boolean(item.requiredBonusKeyCode &&
         !ownedKeyCodes.has(item.requiredBonusKeyCode.toUpperCase()));
       return {
-        id: row._id, title: item.title, category: item.category,
+        id: row._id, lootId: row.lootId, title: item.title, category: item.category,
         weight: item.weight, description: item.description, acquiredAt: row.acquiredAt,
         documentLocked: isLocked,
         documentContent: isLocked ? null : (item.documentContent ?? null),

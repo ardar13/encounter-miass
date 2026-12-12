@@ -80,6 +80,11 @@ export const overview = query({
     const objects = await ctx.db.query("mapObjects").collect();
     const teams = await ctx.db.query("teams").collect();
     const config = await getSingleGameConfig(ctx);
+    const reports = await ctx.db.query("teamEvidence").order("desc").take(50);
+    const dossiers = await Promise.all(reports.map(async report=>({
+      id:report._id, team:teams.find(t=>t._id===report.teamId)?.name??"—", submittedAt:report.submittedAt,
+      claim:report.claim, documents:await Promise.all(report.evidenceLootIds.map(async id=>(await ctx.db.get(id))?.title??"—"))
+    })));
     const detailed = await Promise.all(objects.map(async (object) => {
       const links = await ctx.db.query("objectLoot")
         .withIndex("by_object", (q) => q.eq("objectId", object._id)).collect();
@@ -90,7 +95,7 @@ export const overview = query({
       return { ...object, loot: loot.filter(Boolean) };
     }));
     return {
-      objects: detailed.sort((a, b) => a.code.localeCompare(b.code)),
+      dossiers, objects: detailed.sort((a, b) => a.code.localeCompare(b.code)),
       teams: teams.map(({ _id, name, score, active, createdAt }) => ({ _id, name, score, active, createdAt })),
       config,
     };
