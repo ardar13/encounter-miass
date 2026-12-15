@@ -53,7 +53,7 @@ export default function EncounterLevel() {
       });
       return ()=>{cancelled=true;};
     }
-    if(!readStoredValue("encounter_team_token"))setError("Нет ссылки запуска для вашей команды. <a href={rehearsalEntry} target="_top">Откройте игру в Encounter</a>.");
+    if(!readStoredValue("encounter_team_token"))setError("Команда не подключена. Откройте второй уровень через Encounter.");
     setLoading(false);
   },[exchange]);
 
