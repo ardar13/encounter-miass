@@ -221,6 +221,16 @@ export const setGameStatus = mutation({
       if (!allowed[current.status]?.includes(args.status)) {
         throw new Error("Недопустимый переход статуса игры: разрешён только setup → live → finished");
       }
+      if (current.mandatoryGps) {
+        if (value.startsAt !== moscowConfig.startsAt || value.endsAt !== moscowConfig.endsAt || value.inventoryLimit !== moscowConfig.inventoryLimit) {
+          throw new Error("Сохраните утверждённые время игры №343 и лимит инвентаря");
+        }
+        if (args.status === "live") {
+          const points = await ctx.db.query("mapObjects").collect();
+          const checked = new Set(points.filter(p => p.field).map(p => p.code));
+          if (!moscow.every(p => checked.has(p.code))) throw new Error("Сначала загрузите 60 проверенных точек");
+        }
+      }
       const settled = await ctx.db.query("settlementResults").collect();
       if (settled.some((row) => row.gameConfigId === current._id) &&
           (value.title !== current.title ||
@@ -1138,6 +1148,35 @@ export const carryArchiveKey = mutation({
 });
 
 import {moscow} from "./moscow";
+const moscowConfig = {
+ title: "Двенадцать стульев • В Москве",
+ mandatoryGps: true,
+ startsAt: Date.parse("2026-12-19T22:00:00+05:00"),
+ endsAt: Date.parse("2026-12-20T02:00:00+05:00"),
+ inventoryLimit: 12,
+ status: "setup" as const,
+};
+
+function isMoscowSetup(game: any) {
+ return game?.mandatoryGps === true && game.status === "setup" &&
+   game.startsAt === moscowConfig.startsAt && game.endsAt === moscowConfig.endsAt &&
+   game.inventoryLimit === moscowConfig.inventoryLimit;
+}
+
+export const prepareMoscow343 = mutation({
+ args: {adminToken:v.string()},
+ handler: async (ctx,{adminToken}) => {
+  await requireAdmin(ctx,adminToken);
+  const game=await getSingleGameConfig(ctx);
+  if(isMoscowSetup(game)) return {created:false};
+  if(game || await ctx.db.query("mapObjects").first() || await ctx.db.query("teams").first() ||
+     await ctx.db.query("resourceTypes").first() || await ctx.db.query("teamClaims").first())
+   throw new Error("Для №343 нужна отдельная чистая база");
+  await ctx.db.insert("gameConfig",moscowConfig);
+  return {created:true};
+ },
+});
+
 export const moscowList=query({
  args:{adminToken:v.string()},
  handler:async(ctx,{adminToken})=>{await requireAdmin(ctx,adminToken);return moscow;}
@@ -1151,10 +1190,11 @@ export const importMoscow=mutation({
   await requireAdmin(ctx,adminToken);
   if(rows.length!==60 || new Set(rows.map(r=>r.code)).size!==60 || new Set(rows.map(r=>r.hash)).size!==60)
    throw new Error("Нужны 60 разных точек и полевых кодов");
-  if(await ctx.db.query("mapObjects").first() || await ctx.db.query("gameConfig").first() || await ctx.db.query("resourceTypes").first() || await ctx.db.query("teamClaims").first())
-   throw new Error("Нужна новая база без игры, объектов и ресурсов. Тестовые данные сохранены.");
+  const game=await getSingleGameConfig(ctx);
+  if((game && !isMoscowSetup(game)) || await ctx.db.query("mapObjects").first() || await ctx.db.query("resourceTypes").first() || await ctx.db.query("teamClaims").first())
+   throw new Error("Нужна новая база или подготовка №343 без загруженных объектов и ресурсов. Существующие данные сохранены.");
   const now=Date.now();
-  await ctx.db.insert("gameConfig",{title:"Двенадцать стульев • В Москве",mandatoryGps:true,startsAt:Date.parse("2026-12-19T22:00:00+05:00"),endsAt:Date.parse("2026-12-20T02:00:00+05:00"),inventoryLimit:12,status:"setup"});
+  if(!game) await ctx.db.insert("gameConfig",moscowConfig);
   for(const primary of [true,false])await ctx.db.insert("resourceTypes",{code:primary?"CAPITAL":"INFLUENCE",name:primary?"Капитал":"Влияние",unit:primary?"руб.":"ед.",role:primary?"primary":"special",bankable:primary,convertible:true,transferable:true,active:true});
   const ids=new Map<string,import("./_generated/dataModel").Id<"mapObjects">>();
   for(const [i,p] of moscow.entries()){

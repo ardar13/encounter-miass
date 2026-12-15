@@ -45,7 +45,7 @@ export default function MoscowPanel({token}:{token:string}){
  }
  return <details className="panel content"><summary>В Москве · 60 точек · 19 декабря, 22:00–02:00</summary>
  <p>План • 36 квитанций, 12 документов и 12 задач. До 900 капитала. Время указано без дороги. Список ниже — шаблон для новой базы.</p>
- <p>Загрузите лист «Маршрут» в CSV UTF-8 или вставьте A1:L61. Проверка выполняется в браузере. Запись создаст игру в режиме подготовки, два ресурса и точки. Автостарта нет.</p>
+ <p>Загрузите лист «Маршрут» в CSV UTF-8 или вставьте A1:L61. Проверка выполняется в браузере. Запись создаст или дополнит подготовку игры №343, добавит два ресурса и точки. Автостарта нет.</p>
  <input type="file" accept=".csv,.tsv,.txt" disabled={busy} onChange={async e=>{const f=e.target.files?.[0];change("");if(f)change(await f.text());}}/>
  <textarea aria-label="Маршрут" autoComplete="off" disabled={busy} value={raw} onChange={e=>change(e.target.value)}/>
  <button disabled={!raw||busy||!catalog} onClick={prepare}>Проверить список</button>
