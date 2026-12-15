@@ -5,3 +5,9 @@ dist
 .convex
 
 /public/ml-*/
+
+# Private organizer imports and local overrides
+Miass-343.json
+Miass-60.xlsx
+.env.*.local
+.env.production

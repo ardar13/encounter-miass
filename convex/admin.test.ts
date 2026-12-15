@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { convexTest } from "convex-test";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -399,11 +399,23 @@ it("stages six teams, keeps reserves empty and issues matching links only throug
   expect(issued.expiresAt).toBe(now+14400000);
   expect((await t.mutation(api.admin.exchangeEncounterLaunchTicket,{ticket:issued.ticket})).teamName).toBe(r.name);
  }
+ await t.run(async ctx=>{
+  for(const primary of [true,false])await ctx.db.insert("resourceTypes",{code:primary?"CAPITAL":"INFLUENCE",name:"Test",unit:"ед.",role:primary?"primary":"special",bankable:primary,convertible:true,transferable:true,active:true});
+  const g=await ctx.db.query("gameConfig").unique();await ctx.db.patch(g!._id,{startsAt:Date.now()+600000});
+ });
+ expect((await t.mutation(api.admin.setupEconomy343,{adminToken})).added).toBe(18);
+ expect((await t.mutation(api.admin.setupEconomy343,{adminToken})).added).toBe(0);
+ const snapshot=await t.query(api.admin.checkpoint343,{adminToken});
+ expect(snapshot.teams).toHaveLength(6);
+ expect(snapshot.teams.every(t=>t.access&&t.funds.length===3)).toBe(true);
+ expect(JSON.stringify(snapshot)).not.toMatch(/sessionToken|tokenHash|latitude|fieldCode/);
  slots[6]={slot:7,name:"Новая",tid:"1"};
  await expect(t.mutation(api.admin.saveRoster343,{...save,expectedRevision:1,slots})).rejects.toThrow("Повтор");
  slots[6].tid="7";
  await t.mutation(api.admin.saveRoster343,{...save,expectedRevision:1,slots});
  await t.mutation(api.admin.activate343,{...bind,revision:2,accepted:["7"]});
+ expect((await t.mutation(api.admin.setupEconomy343,{adminToken})).added).toBe(3);
+ expect((await t.query(api.admin.checkpoint343,{adminToken})).teams.filter(t=>!t.access)).toHaveLength(1);
  expect(await t.run(ctx=>ctx.db.query("teams").collect())).toHaveLength(7);
  expect(await t.run(ctx=>ctx.db.query("encounterLaunchTickets").collect())).toHaveLength(6);
 });
@@ -426,4 +438,49 @@ it("prepares 343 before route delivery but refuses to start until all checked po
  expect(await t.mutation(api.admin.importMoscow,{adminToken,rows})).toBe(60);
  expect(await t.run(ctx=>ctx.db.query("teams").collect())).toHaveLength(1);
  expect(await t.mutation(api.admin.setGameStatus,live)).toEqual({ok:true});
+});
+
+describe("private release staging", () => {
+  const request = () => ({
+    gameId:"83309", revision:1,
+    slots:Array.from({length:8},(_,i)=>({slot:i+1,name:i<6?"Crew "+i:"",tid:i<6?String(i+1):""})),
+  });
+
+  it("can safely repeat a six plus two import with GPS, no accounts and no access", async()=>{
+    const t=convexTest(schema,modules), input=request();
+    const before=process.env.ADMIN_SECRET;
+    try {
+      delete process.env.ADMIN_SECRET;
+      for(let i=0;i<2;i++) expect(await t.mutation(internal.admin.stage343,input)).toBe("STAGED_343");
+      expect(await t.query(internal.admin.verifyStaged343,input)).toBe("NO_ADMIN_343");
+      process.env.ADMIN_SECRET=secret;
+      expect(await t.query(internal.admin.verifyStaged343,input)).toBe("SETUP_343_6_PLUS_2_NO_ACCESS");
+      await t.run(async ctx=>{
+        const cfg=await ctx.db.query("gameConfig").unique();
+        expect(cfg).toMatchObject({status:"setup",mandatoryGps:true,startsAt:Date.parse("2026-12-19T22:00:00+05:00"), endsAt:Date.parse("2026-12-20T02:00:00+05:00")});
+        expect(await ctx.db.query("moscowRosters").unique()).toMatchObject(input);
+        for (const k of ["teams","players","encounterLaunchTickets","encounterTeamLinks","mapObjects","adminSessions"] as const) {
+          expect(await ctx.db.query(k).first()).toBeNull();
+        }
+      });
+      const changed=request();changed.slots[2].name="Edited";
+      await expect(t.mutation(internal.admin.stage343,changed)).rejects.toThrow("Перезапись");
+      expect(await t.query(internal.admin.verifyStaged343,input)).toBe("SETUP_343_6_PLUS_2_NO_ACCESS");
+    } finally { if(before===undefined)delete process.env.ADMIN_SECRET;else process.env.ADMIN_SECRET=before; }
+  });
+  it("fails closed on other games, duplicate IDs, occupied reserves or a populated database",async()=>{
+    const t=convexTest(schema,modules);
+    const wrong=request(); wrong.slots[1].tid="1";
+    const extra=request();extra.slots[7]={name:"New",tid:"12",slot:8};
+    for (const invalid of [wrong,extra,{...request(),gameId:"0"},{...request(),revision:2}]) {
+      await expect(t.mutation(internal.admin.stage343,invalid)).rejects.toThrow();
+    }
+    await t.run(ctx=>ctx.db.insert("teams",{name:"Existing",sessionToken:"unit",active:true,score:0,createdAt:Date.now()}));
+    await expect(t.mutation(internal.admin.stage343,request())).rejects.toThrow("уже есть");
+    await t.run(async ctx=>{
+      expect(await ctx.db.query("gameConfig").first()).toBeNull();
+      expect(await ctx.db.query("moscowRosters").first()).toBeNull();
+      expect((await ctx.db.query("teams").unique())?.name).toBe("Existing");
+    });
+  });
 });

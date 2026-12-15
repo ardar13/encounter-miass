@@ -26,3 +26,29 @@ during qualification. Timestamps use Miass (UTC+05:00): game 19 December 2026
    candidate refuses start while checked points are missing. Complete balance,
    auction settlement, real-phone GPS, final accounting and contingency tests
    before enabling the start. See issue #9 for the full release gate.
+
+## One-time provisioning
+
+The standalone `npm run provision:343` job is for an empty Production
+deployment only. It never runs in normal builds. Keep the deployment key
+and the reviewed private roster out of Git and out of any VITE variable.
+Scope both Sensitive settings (EN343_DEPLOY_KEY, EN343_ROSTER) to the
+specific release branch on Vercel Preview. Restrict changes to that branch.
+Pin EN343_DEPLOYMENT to the verified Production name and EN343_PROVISION_SHA
+to the exact reviewed commit. Do not select the Production website target.
+
+The job checks for existing rows before deployment. It gets the client
+origin from the authenticated Convex CLI, checks the deployment identity
+before the push, builds the site without passing the private settings to
+Vite, and stages the approved roster through an internal mutation. The
+readback requires setup, GPS, the six exact entries, two empty reserves
+and no other game data. If absent, a new ADMIN_SECRET is generated in the
+build environment and stored only in Convex. Retrieve it in the Convex
+dashboard. Never print it in build logs. If a partial operation has written
+data, inspect it in Convex before proceeding. Never delete existing data to
+make the empty-database check pass.
+
+After verification save the returned client origin and host for ordinary
+guarded builds, revoke the temporary deployment key in Convex, and clear the
+one-time settings in Vercel. No participant should receive this deployment
+until the remaining admission, route and launch checks have passed.

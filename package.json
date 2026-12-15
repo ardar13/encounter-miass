@@ -9,6 +9,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "provision:343": "node scripts/provision-343.mjs",
     "dev:convex": "convex dev",
     "test": "vitest run",
     "test:watch": "vitest"

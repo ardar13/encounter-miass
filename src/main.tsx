@@ -7,7 +7,9 @@ import "./style.css";
 import "leaflet/dist/leaflet.css";
 
 const configuredConvexUrl = (import.meta as ImportMeta & { env?: { VITE_CONVEX_URL?: string } }).env?.VITE_CONVEX_URL;
-const convexUrl = configuredConvexUrl || "https://trustworthy-oyster-725.eu-west-1.convex.cloud";
+declare const __APP_RELEASE_343__: boolean;
+if (__APP_RELEASE_343__ && !configuredConvexUrl) throw Error("Нет подключения к базе №343");
+const convexUrl = configuredConvexUrl || (__APP_RELEASE_343__ ? "" : "https://trustworthy-oyster-725.eu-west-1.convex.cloud");
 import {practice,rehearsal,opening,phase,tickDemo} from "./practice";
 function Classroom(){
  const [now,setNow]=React.useState(Date.now);
