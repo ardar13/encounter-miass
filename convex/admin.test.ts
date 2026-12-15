@@ -399,11 +399,23 @@ it("stages six teams, keeps reserves empty and issues matching links only throug
   expect(issued.expiresAt).toBe(now+14400000);
   expect((await t.mutation(api.admin.exchangeEncounterLaunchTicket,{ticket:issued.ticket})).teamName).toBe(r.name);
  }
+ await t.run(async ctx=>{
+  for(const primary of [true,false])await ctx.db.insert("resourceTypes",{code:primary?"CAPITAL":"INFLUENCE",name:"Test",unit:"ед.",role:primary?"primary":"special",bankable:primary,convertible:true,transferable:true,active:true});
+  const g=await ctx.db.query("gameConfig").unique();await ctx.db.patch(g!._id,{startsAt:Date.now()+600000});
+ });
+ expect((await t.mutation(api.admin.setupEconomy343,{adminToken})).added).toBe(18);
+ expect((await t.mutation(api.admin.setupEconomy343,{adminToken})).added).toBe(0);
+ const snapshot=await t.query(api.admin.checkpoint343,{adminToken});
+ expect(snapshot.teams).toHaveLength(6);
+ expect(snapshot.teams.every(t=>t.access&&t.funds.length===3)).toBe(true);
+ expect(JSON.stringify(snapshot)).not.toMatch(/sessionToken|tokenHash|latitude|fieldCode/);
  slots[6]={slot:7,name:"Новая",tid:"1"};
  await expect(t.mutation(api.admin.saveRoster343,{...save,expectedRevision:1,slots})).rejects.toThrow("Повтор");
  slots[6].tid="7";
  await t.mutation(api.admin.saveRoster343,{...save,expectedRevision:1,slots});
  await t.mutation(api.admin.activate343,{...bind,revision:2,accepted:["7"]});
+ expect((await t.mutation(api.admin.setupEconomy343,{adminToken})).added).toBe(3);
+ expect((await t.query(api.admin.checkpoint343,{adminToken})).teams.filter(t=>!t.access)).toHaveLength(1);
  expect(await t.run(ctx=>ctx.db.query("teams").collect())).toHaveLength(7);
  expect(await t.run(ctx=>ctx.db.query("encounterLaunchTickets").collect())).toHaveLength(6);
 });

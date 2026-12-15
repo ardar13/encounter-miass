@@ -1243,3 +1243,86 @@ export const activate343=mutation({
   return {created};
  }
 });
+
+/** Optional organizer-approved preset, never applied from the player UI. */
+export const setupEconomy343=mutation({
+ args:{adminToken:v.string()},
+ handler:async(ctx,{adminToken})=>{
+  await requireAdmin(ctx,adminToken);
+  const g=await getSingleGameConfig(ctx),now=Date.now();
+  if(!g?.mandatoryGps||g.status!=="setup"||g.startsAt<=now)throw Error("Требуется подготовка игры №343 до старта");
+  const teams=await ctx.db.query("teams").collect();
+  if(!teams.length||teams.length>8)throw Error("Сначала активируйте участников");
+  const links=await ctx.db.query("encounterTeamLinks").collect();
+  if(teams.some(t=>!t.active||!links.some(l=>l.teamId===t._id&&l.status==="verified"&&l.encounterGameId===moscowId)))throw Error("Проверьте состав участников");
+  const resources=await ctx.db.query("resourceTypes").collect();
+  if(!resources.some(r=>r.code==="CAPITAL"&&r.active&&r.role==="primary"&&r.bankable)||!resources.some(r=>r.code==="INFLUENCE"&&r.active&&r.role==="special"&&r.convertible))throw Error("Проверьте ресурсы игры");
+  const prior=await ctx.db.query("actionLog").filter(q=>q.eq(q.field("action"),"economy_preset_343")).first();
+  if(!prior){
+   if(resources.some(r=>r.code==="PASS")||await ctx.db.query("bankRates").first()||await ctx.db.query("settlementRules").first()||await ctx.db.query("storeCatalog").first()||await ctx.db.query("teamBalances").first())throw Error("Обнаружены ручные настройки. Они не изменены.");
+   await ctx.db.insert("resourceTypes",{code:"PASS",name:"Пропуск",unit:"шт.",role:"special",transferable:true,bankable:false,convertible:false,active:true});
+   await ctx.db.insert("settlementRules",{version:1,status:"draft",primaryResourceCode:"CAPITAL",resourceValues:[{resourceCode:"CAPITAL",numerator:1,denominator:1}],effectiveAt:g.startsAt,createdAt:now});
+   await ctx.db.insert("bankRates",{version:1,fromResource:"CAPITAL",toResource:"INFLUENCE",rateNumerator:1,rateDenominator:2,feeBasisPoints:0,effectiveFrom:g.startsAt,effectiveTo:g.endsAt,active:true});
+   for(const item of [
+     {code:"PASS_DESK",title:"Билет на торги",priceResourceCode:"CAPITAL",priceAmount:4,rewardResourceCode:"PASS",rewardAmount:1,perTeamLimit:3},
+     {code:"PASS_OFFICE",title:"Рекомендация",priceResourceCode:"INFLUENCE",priceAmount:2,rewardResourceCode:"PASS",rewardAmount:1,perTeamLimit:3},
+     {code:"REFUND",title:"Возврат комплекта",priceResourceCode:"PASS",priceAmount:3,rewardResourceCode:"CAPITAL",rewardAmount:10,perTeamLimit:2}
+   ])await ctx.db.insert("storeCatalog",{...item,description:"Лимит на команду — "+item.perTeamLimit,stockSold:0,active:true,createdAt:now});
+   await ctx.db.insert("actionLog",{action:"economy_preset_343",detail:"Подготовлен банк, магазин и черновик зачёта по капиталу",createdAt:now});
+  }
+  let added=0;
+  for(const t of teams){
+   for(const [code,amount] of [["CAPITAL",100],["INFLUENCE",5],["PASS",1]] as const){
+    const key="343-init-"+t._id+"-"+code;
+    const row=await ctx.db.query("teamBalances").withIndex("by_team_resource",q=>q.eq("teamId",t._id).eq("resourceCode",code)).unique();
+    const entry=await ctx.db.query("economyLedger").withIndex("by_idempotency",q=>q.eq("idempotencyKey",key)).unique();
+    if(row||entry){
+     if(!row||row.amount!==amount||entry?.amount!==amount||entry.toTeamId!==t._id||entry.resourceCode!==code)throw Error("Расхождение начального баланса. Изменения отменены.");
+     continue;
+    }
+    await ctx.db.insert("teamBalances",{teamId:t._id,resourceCode:code,amount,updatedAt:now});
+    await ctx.db.insert("economyLedger",{kind:"admin_adjustment",toTeamId:t._id,actor:"admin",amount,resourceCode:code,idempotencyKey:key,reason:"Стартовый баланс №343",createdAt:now});
+    added++;
+   }
+  }
+  return {added};
+ }
+});
+export const checkpoint343=query({
+ args:{adminToken:v.string()},
+ handler:async(ctx,{adminToken})=>{
+  await requireAdmin(ctx,adminToken);
+  const now=Date.now(),g=await getSingleGameConfig(ctx);
+  if(!g?.mandatoryGps)throw Error("Нет конфигурации игры №343");
+  const [roster,teams,links,tickets,balances,claims,objects,rules,rates,items,auctions,trades,keys,owned]=await Promise.all([
+   ctx.db.query("moscowRosters").withIndex("by_game",q=>q.eq("gameId",moscowId)).unique(),
+   ctx.db.query("teams").collect(),ctx.db.query("encounterTeamLinks").collect(),ctx.db.query("encounterLaunchTickets").collect(),
+   ctx.db.query("teamBalances").collect(),ctx.db.query("teamClaims").collect(),ctx.db.query("mapObjects").collect(),
+   ctx.db.query("settlementRules").collect(),ctx.db.query("bankRates").collect(),ctx.db.query("storeCatalog").collect(),
+   ctx.db.query("auctions").withIndex("by_status_end",q=>q.eq("status","open")).collect(),ctx.db.query("tradeOffers").withIndex("by_status",q=>q.eq("status","pending")).collect(),
+   ctx.db.query("bonusKeys").collect(),ctx.db.query("teamBonusKeys").collect()
+  ]);
+  const warnings:string[]=[];
+  if(!roster)warnings.push("Нет реестра");
+  if(!teams.length||teams.length>8)warnings.push("Проверьте состав команд");
+  if(objects.length!==60||objects.some(o=>!o.field||!o.fieldCodeHash))warnings.push("Не заполнены 60 точек");
+  if(!rules.some(r=>r.status==="locked"&&r.primaryResourceCode==="CAPITAL"))warnings.push("Не зафиксированы правила зачёта");
+  if(!rates.some(r=>r.active&&r.effectiveFrom<=g.startsAt&&(r.effectiveTo??Infinity)>=g.endsAt))warnings.push("Нет курса на всю игру");
+  if(!items.some(i=>i.active))warnings.push("Магазин пуст");
+  const rows=teams.map(t=>{
+   const link=links.find(l=>l.teamId===t._id&&l.encounterGameId===moscowId&&l.status==="verified");
+   const slot=roster?.slots.find(s=>s.tid===link?.encounterTeamId&&s.name===t.name);
+   if(!slot||!t.active)warnings.push(t.name+" · проверьте привязку");
+   const access=tickets.some(x=>x.teamId===t._id&&x.encounterGameId===moscowId&&x.encounterTeamId===link?.encounterTeamId&&!x.revokedAt&&x.expiresAt>=g.endsAt&&x.expiresAt>now);
+   if(!access&&now<g.endsAt)warnings.push(t.name+" · нет ключа до финиша");
+   const funds=balances.filter(b=>b.teamId===t._id).map(b=>({resource:b.resourceCode,amount:b.amount}));
+   if(!funds.some(b=>b.resource==="CAPITAL"))warnings.push(t.name+" · нет капитала");
+   return {id:t._id,slot:slot?.slot??null,tid:link?.encounterTeamId??null,name:t.name,access,funds,
+    archives:owned.filter(k=>k.teamId===t._id).map(k=>keys.find(item=>item._id===k.bonusKeyId)?.title??"—"),
+    claims:claims.filter(c=>c.teamId===t._id).map(c=>({code:objects.find(o=>o._id===c.objectId)?.code??"—",at:c.claimedAt}))};
+  });
+  return {game:moscowId,at:now,status:g.status,start:g.startsAt,end:g.endsAt,warnings,teams:rows,
+   auctions:auctions.map(a=>({seller:a.sellerTeamId,resource:a.lotResourceCode,quantity:a.lotAmount,bidder:a.highestBidderId,price:a.highestBidAmount,currency:a.bidResourceCode,end:a.endsAt})),
+   offers:trades.map(t=>({from:t.fromTeamId,to:t.toTeamId,offered:t.offeredResources,requested:t.requestedResources,end:t.expiresAt}))};
+ }
+});

@@ -1,5 +1,5 @@
 import {useState} from "react";
-import {useQuery,useMutation} from "convex/react";
+import {useQuery,useMutation,useConvex} from "convex/react";
 import {anyApi} from "convex/server";
 
 type Row={slot:number,name:string,tid:string};
@@ -9,6 +9,9 @@ function getId(value:string){
  return url?url[1]:value.trim();
 }
 export default function Roster343({token,game}:{token:string,game:any}){
+ const client=useConvex();
+ const preset=useMutation(anyApi.admin.setupEconomy343);
+ const [report,setReport]=useState<any>();
  const data=useQuery(anyApi.admin.roster343,{adminToken:token});
  const save=useMutation(anyApi.admin.saveRoster343),activate=useMutation(anyApi.admin.activate343);
  const issue=useMutation(anyApi.admin.issueEncounterLaunchTicket);
@@ -57,6 +60,25 @@ export default function Roster343({token,game}:{token:string,game:any}){
  {!draft&&accepted.length>0&&<button disabled={busy} onClick={()=>apply(async()=>{
    const r=await activate({adminToken:token,revision:data.revision,accepted});setAccepted([]);return "Создано команд в приложении — "+r.created;
  })}>Привязать отмеченные команды ({accepted.length})</button>}
+ {activeGame&&<details><summary>Экономика и резервная ведомость</summary>
+ <p>Пробный набор на команду — 100 капитала, 5 влияния и 1 пропуск. Банк меняет 2 капитала на 1 влияние. Пропуск стоит 4 капитала или 2 влияния. Комплект из трёх пропусков возвращает 10 капитала. В зачёт идёт остаток капитала.</p>
+ {game.status==="setup"&&<button disabled={busy||!!draft} onClick={()=>apply(async()=>{
+  const r=await preset({adminToken:token});
+  return "Добавлено балансов — "+r.added+". После сверки зафиксируйте правила расчёта версии 1.";
+ })}>Применить набор к активированным командам</button>}
+ <button disabled={busy} onClick={()=>apply(async()=>{
+   const value=await client.query(anyApi.admin.checkpoint343,{adminToken:token});
+   setReport(value);return "Ведомость обновлена.";
+ })}>Сверить состав, доступы и баланс</button>
+ {report&&<><p>Состояние на {new Date(report.at).toLocaleString("ru-RU",{timeZone:"Asia/Yekaterinburg"})} по Миассу. Открыто торгов — {report.auctions.length}, обменов — {report.offers.length}.</p>
+ {report.warnings.map((w:string,i:number)=><p key={i}>{w}</p>)}
+ {report.teams.map((t:any)=><p key={t.id}>{t.name} · {t.claims.length} точек · {t.funds.map((f:any)=>f.resource+" "+f.amount).join(" · ")} · архивов {t.archives.length}</p>)}
+ <button onClick={()=>{
+  const href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));
+  const a=document.createElement("a");a.href=href;a.download="EN343-"+report.at+".json";a.click();setTimeout(()=>URL.revokeObjectURL(href),30000);
+ }}>Скачать ведомость без ключей доступа и GPS</button>
+ <p>Перед финишем обновите ведомость. Незавершённые торги и обмены требуют сверки. Файл пригоден для ручного контроля и не заменяет полную копию базы.</p></>}
+ </details>}
  <p role="status">{notice}</p>
  {privateTask&&<><b>Только для {privateTask.name}</b><textarea readOnly value={privateTask.html}/><button onClick={()=>setTask(null)}>Скрыть ключ</button></>}
  </details>;
