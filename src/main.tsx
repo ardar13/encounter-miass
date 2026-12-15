@@ -6,8 +6,7 @@ import EncounterLevel from "./EncounterLevel";
 import "./style.css";
 import "leaflet/dist/leaflet.css";
 
-const configuredConvexUrl = (import.meta as ImportMeta & { env?: { VITE_CONVEX_URL?: string } }).env?.VITE_CONVEX_URL;
-const convexUrl = configuredConvexUrl || "https://trustworthy-oyster-725.eu-west-1.convex.cloud";
+const convexUrl = "https://trustworthy-oyster-725.eu-west-1.convex.cloud";
 import {practice,rehearsal,opening,phase,tickDemo} from "./practice";
 function Classroom(){
  const [now,setNow]=React.useState(Date.now);

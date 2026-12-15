@@ -1,11 +1,13 @@
+import {pinsFor} from "./cityModel";
 import Gps from "./Gps";
 import AdminPanel from "./AdminPanel";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { anyApi } from "convex/server";
 import { useMutation as useRealMutation, useQuery as useRealQuery } from "convex/react";
 import * as actualOps from "./pendingOperations";
 import * as actualStorage from "./storage";
 import {practice,usePracticeMutation,usePracticeQuery,localOnly} from "./practice";
+const CityMap=lazy(()=>import("./CityMap"));
 const useQuery=practice?usePracticeQuery:useRealQuery;
 const useMutation=practice?usePracticeMutation:useRealMutation;
 const {getPendingOperation,clearPendingOperation}=practice?localOnly:actualOps;
@@ -80,6 +82,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
   const cancelAuction = useMutation(api.economy.cancelAuction);
 
   const completed = new Set<string>(mapDiagnostics?.claimed ?? []);
+  const cityPins=pinsFor(objects??[],practice,completed,()=> "");
   const current = objects?.find((o) => o._id === selected);
   const active = current && completed.has(current._id) ? {...current,status:"taken",claimedByYou:true} : current;
   const [filter,setFilter] = useState("all");
@@ -326,7 +329,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
     {token&&!playerToken&&tab==="map"&&<button onClick={()=>setTab("team")}>Мой позывной и GPS</button>}
     {!token && tab !== "admin" ? <section className="panel content"><div className="eyebrow">ДОСТУП К ОПЕРАЦИИ</div><h2>Регистрация команды</h2><p>Введите название команды и код доступа, выданный организатором.</p><div className="questions"><label>Название команды<input value={registerName} onChange={e=>setRegisterName(e.target.value)} placeholder="Например, Остап Бендер"/></label><label>Код доступа<input value={accessCode} onChange={e=>setAccessCode(e.target.value)} type="password" placeholder="Код игры"/></label></div><button className="primary" disabled={!storageAvailable||registerName.trim().length<2||!accessCode} onClick={doRegister}>Зарегистрировать команду</button></section> :
     <>
-      {tab==="map"&&<section className="layout"><div className="panel"><div className="eyebrow">ОБЩАЯ КАРТА / {objects?.length ?? "…"} ОБЪЕКТОВ</div><div className="map"><span className="district d1">СТАРЫЙ ГОРОД</span><span className="district d2">ЦЕНТР</span><span className="district d3">МАШГОРОДОК</span><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 42L24 34L38 43L59 36L80 48L100 42M18 0L28 25L23 48L38 72L34 100M62 0L58 25L69 52L64 75L82 100M0 82L25 70L48 78L72 66L100 79"/></svg>{objects?.map((o,i)=><button key={o._id} className={`marker ${o.status} ${selected===o._id?"selected":""}`} style={{left:o.x+"%",top:o.y+"%"}} aria-label={"Точка "+(i+1)+" "+o.code} onClick={()=>selectPoint(o._id)}>{completed.has(o._id)?"✓":i+1}</button>)}</div><div className="legend">🟡 Доступно　⚪ Изъято　🟠 Закрыто</div><details style={{padding:"12px"}}>
+      {tab==="map"&&<section className="layout"><div className="panel"><div className="eyebrow">ОБЩАЯ КАРТА / {objects?.length ?? "…"} ОБЪЕКТОВ</div><Suspense fallback={<p>Загрузка карты…</p>}><CityMap key={token+":"+playerToken} teamToken={token} playerToken={playerToken} mockName={mockGps&&playerToken?playerProfile?.displayName??"":""} pins={cityPins} selected={selected} pick={selectPoint} demo={practice}/></Suspense>{!!objects?.length&&cityPins.length<objects.length&&<p>Точки без координат доступны ниже в списке.</p>}<details style={{padding:"12px"}}>
       <summary>Список точек · {objects?.filter(o=>o.status==="available"&&!completed.has(o._id)).length??0} доступно</summary>
       <input placeholder="Номер или обозначение" aria-label="Поиск точки" value={search} onChange={e=>setSearch(e.target.value)}/>
       <select aria-label="Фильтр точек" value={filter} onChange={e=>setFilter(e.target.value)}>

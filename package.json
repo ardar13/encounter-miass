@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "dev:convex": "convex dev",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prebuild": "node scripts/maplibre.mjs"
   },
   "dependencies": {
     "convex": "^1.51.2",
