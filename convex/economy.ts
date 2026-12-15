@@ -215,7 +215,8 @@ export const createTradeOffer = mutation({
     if (!recipient || !recipient.active) throw new Error("Команда-получатель недоступна");
     if (!Number.isSafeInteger(args.expiresAt) || args.expiresAt <= now) throw new Error("Срок действия предложения должен быть в будущем");
     if (args.expiresAt > now + 15 * 60_000) throw new Error("Срок действия предложения не может превышать 15 минут");
-    await requireLiveGame(ctx);
+    const game = await requireLiveGame(ctx);
+    const expiresAt = Math.min(args.expiresAt, game.endsAt);
     for (const line of [...offered, ...requested]) await assertTradeable(ctx, line.resourceCode);
     for (const line of offered) {
       const balance = await tradeBalance(ctx, sender._id, line.resourceCode);
@@ -227,7 +228,7 @@ export const createTradeOffer = mutation({
     for (const line of offered) await tradeChange(ctx, sender._id, line.resourceCode, -line.amount, now);
     const offerId = await ctx.db.insert("tradeOffers", {
       fromTeamId: sender._id, toTeamId: recipient._id, offeredResources: offered, requestedResources: requested,
-      offeredLootIds: [], requestedLootIds: [], status: "pending", expiresAt: args.expiresAt, idempotencyKey: key, createdAt: now,
+      offeredLootIds: [], requestedLootIds: [], status: "pending", expiresAt, idempotencyKey: key, createdAt: now,
     });
     for (const line of offered) await ctx.db.insert("tradeEscrow", {
       offerId, teamId: sender._id, assetType: "resource", resourceCode: line.resourceCode, amount: line.amount, createdAt: now,
@@ -239,7 +240,7 @@ export const createTradeOffer = mutation({
       idempotencyKey: `${offerId}:reserve:${line.resourceCode}`, createdAt: now,
     });
     // The scheduled internal mutation releases escrow even if neither team opens the offer.
-    await ctx.scheduler.runAt(args.expiresAt, internal.economy.expireTradeOffer, { offerId });
+    await ctx.scheduler.runAt(expiresAt, internal.economy.expireTradeOffer, { offerId });
     await ctx.db.insert("actionLog", { teamId: sender._id, action: "trade_offer_created",
       detail: `Создано торговое предложение команде ${recipient.name}`, createdAt: now });
     return { ok: true, duplicate: false, offerId, status: "pending" as const };
@@ -928,7 +929,7 @@ export const placeAuctionBid = mutation({
         throw new Error("Ключ ставки уже использован для другой операции");
       return {ok:true,duplicate:true,bidId:duplicate._id};
     }
-    await requireLiveGame(ctx);
+    const game=await requireLiveGame(ctx);
     const auction=await ctx.db.get(args.auctionId);
     if(!auction||auction.status!=="open") throw new Error("Аукцион уже закрыт или не найден");
     if(auction.sellerTeamId===bidder._id) throw new Error("Продавец не может делать ставки на собственный лот");
@@ -957,8 +958,9 @@ export const placeAuctionBid = mutation({
     });
     const remainingMs=auction.endsAt-now;
     const extensionCount=auction.extensionCount??0;
-    const extend=remainingMs<=30_000&&extensionCount<5;
-    const nextEndsAt=extend?now+60_000:auction.endsAt;
+    const cap=Math.min(game.endsAt,now+60_000);
+    const extend=remainingMs<=30_000&&extensionCount<5&&cap>auction.endsAt;
+    const nextEndsAt=extend?cap:auction.endsAt;
     await ctx.db.patch(auction._id,{
       highestBidAmount:args.amount,highestBidderId:bidder._id,highestBidId:bidId,
       ...(extend?{endsAt:nextEndsAt,extensionCount:extensionCount+1}:{}),

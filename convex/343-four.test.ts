@@ -139,3 +139,56 @@ it("late trade cannot hold crew funds past the finish",async()=>{
   const {offerId}=await offer(end+300000);
   expect((await t.run(ctx=>ctx.db.get(offerId)))!.expiresAt).toBeLessThanOrEqual(end);
 });
+
+it("settles only after the last trade and auction release, no residual escrow",async()=>{
+  const {t,a,people,lot,offer,locate,finish,settle,balances}=await setup();
+  vi.setSystemTime(end-20000);
+  for(const user of people)await locate(user);
+  const {auctionId}=await lot(end-10000);
+  const bid=await t.mutation(api.economy.placeAuctionBid,{teamToken:a.teamToken,auctionId,amount:2,idempotencyKey:"343-end-bid"});
+  const {offerId}=await offer(end+300000);
+  expect(bid.endsAt).toBe(end);
+  expect(await balances()).toEqual([[98,5,1],[100,5,0],[100,3,1],[100,5,1]]);
+  vi.setSystemTime(end);
+  await finish();
+  await expect(settle()).rejects.toThrow("закройте");
+  await t.mutation(internal.economy.closeAuction,{auctionId});
+  await t.mutation(internal.economy.expireTradeOffer,{offerId});
+  expect(await balances()).toEqual([[98,5,2],[102,5,0],[100,5,1],[100,5,1]]);
+  expect(await settle()).toMatchObject({teamCount:4,totalScore:400});
+});
+
+it("checks all 60 rewards independently for four crews, including simultaneous retries",async()=>{
+  const {t,people,a,aa,b,c,d,objects,locate,claim,balances,finish,settle}=await setup();
+  vi.setSystemTime(start);
+  for(const user of people)await locate(user);
+  expect(objects).toHaveLength(60);
+  for(let i=0;i<60;i++){
+    const results=await Promise.all([claim(a,i),claim(aa,i),claim(b,i),claim(c,i),claim(d,i)]);
+    expect(results.filter(x=>x.duplicate)).toHaveLength(1);
+  }
+  expect(await balances()).toEqual(Array(4).fill([1000,5,1]));
+  expect(await t.run(ctx=>ctx.db.query("teamClaims").collect())).toHaveLength(240);
+  vi.setSystemTime(end);await finish();
+  expect(await settle()).toMatchObject({teamCount:4,totalScore:4000});
+},45000);
+
+it("quantifies non-field strategies for the proposed economy on equal starts",async()=>{
+  const {t,people,b,c,d,locate,purchase,balances,finish,settle}=await setup();
+  vi.setSystemTime(start);
+  for(const user of people)await locate(user);
+  await purchase(b,"PASS_OFFICE","influence1");
+  await purchase(b,"PASS_OFFICE","influence2");
+  await purchase(b,"REFUND","pack1");
+  for(let i=0;i<3;i++)await purchase(c,"PASS_DESK","paid"+i);
+  await purchase(c,"REFUND","pack2");
+  await t.mutation(api.economy.exchangeAtBank,{teamToken:d.teamToken,rateVersion:1,amountIn:20,idempotencyKey:"343-extra-rate"});
+  await purchase(d,"PASS_OFFICE","bank1");
+  await purchase(d,"PASS_OFFICE","bank2");
+  await purchase(d,"REFUND","pack3");
+  const totals=await balances();
+  expect(totals).toEqual([[100,5,1],[110,1,0],[98,5,1],[90,11,0]]);
+  vi.setSystemTime(end);await finish();
+  expect(await settle()).toMatchObject({teamCount:4,totalScore:398});
+  console.log("343-balance: no field claims",JSON.stringify(totals));
+});
