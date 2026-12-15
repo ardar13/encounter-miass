@@ -34,3 +34,34 @@ describe("release 343 protections without production access",()=>{
     expect(()=>readRoster(JSON.stringify(source))).toThrow();
   });
 });
+
+import {spawnSync} from "node:child_process";
+import {mkdtempSync,readFileSync,readdirSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+
+it("compiles a release-only site in temporary storage without fallback or private build values",()=>{
+  const output=mkdtempSync(join(tmpdir(),"343-client-"));
+  try {
+    const build=spawnSync("node_modules/.bin/vite",["build","--outDir",output,"--emptyOutDir"],{
+      env:{...process.env,...env,...clientEnv(env),VERCEL:"1",EN343_ROSTER:"sample-private-roster-343"},
+      encoding:"utf8",timeout:35000,
+    });
+    expect(build.status).toBe(0);
+    const dir=join(output,"assets");
+    const js=readdirSync(dir).filter(p=>p.endsWith(".js")).map(p=>readFileSync(join(dir,p),"utf8")).join("\n");
+    expect(js.includes(env.EN343_CLI_ORIGIN)).toBe(true);
+    for(const text of ["trustworthy-oyster-725","sample-private-roster-343",env.EN343_DEPLOY_KEY,"ТЕСТОВЫЙ СТЕНД"]) {
+      expect(js.includes(text)).toBe(false);
+    }
+  } finally { rmSync(output,{recursive:true,force:true}); }
+},45000);
+
+it("checks the installed Convex CLI deployment, audit and configuration options without login",()=>{
+  for (const [command,option] of [["deploy","--cmd-url-env-var-name"],["run","--inline-query"],
+    ["env list","--names-only"],["env set","--from-file"]]){
+    const result=spawnSync("node_modules/.bin/convex",[...command.split(" "),"--help"],{encoding:"utf8",timeout:9000});
+    expect(result.status).toBe(0);
+    expect(result.stdout+result.stderr).toContain(option);
+  }
+},40000);
