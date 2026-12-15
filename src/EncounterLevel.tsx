@@ -1,3 +1,4 @@
+import {rehearsalEntry} from "./playerEntry";
 import { useEffect, useRef, useState } from "react";
 import { readStoredValue, writeStoredValue } from "./storage";
 import { fingerprint,readLaunch,saveLaunch } from "./gpsResume";
@@ -52,7 +53,7 @@ export default function EncounterLevel() {
       });
       return ()=>{cancelled=true;};
     }
-    if(!readStoredValue("encounter_team_token"))setError("Нет ссылки запуска для вашей команды. Откройте персональную ссылку из первого задания Encounter.");
+    if(!readStoredValue("encounter_team_token"))setError("Нет ссылки запуска для вашей команды. <a href={rehearsalEntry} target="_top">Откройте игру в Encounter</a>.");
     setLoading(false);
   },[exchange]);
 
@@ -61,12 +62,12 @@ export default function EncounterLevel() {
   }
 
   if (error) {
-    return <main className="app-shell"><section className="panel content"><h2>Не удалось открыть игру</h2><p role="alert">{error}</p><p>Вернитесь в первое задание Encounter и откройте персональную ссылку команды ещё раз.</p></section></main>;
+    return <main className="app-shell"><section className="panel content"><h2>Не удалось открыть игру</h2><p role="alert">{error}</p><p><a href={rehearsalEntry} target="_top">Вернуться в «Ардарство»</a>. Название и код команды вводить не нужно.</p></section></main>;
   }
 
   if (session || readStoredValue("encounter_team_token")) {
     return <App encounterMode initialTeamToken={session?.token} initialTeamName={session?.name} />;
   }
 
-  return <main className="app-shell"><section className="panel content"><h2>Нет доступа к игре</h2><p>Откройте персональную ссылку из первого задания Encounter.</p></section></main>;
+  return <main className="app-shell"><section className="panel content"><h2>Нет доступа к игре</h2><p><a href={rehearsalEntry} target="_top">Откройте игру в Encounter</a>.</p></section></main>;
 }
