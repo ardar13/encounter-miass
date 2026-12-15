@@ -17,6 +17,7 @@ async function getPendingOperation(scope: string, fingerprint: string): Promise<
       if (parsed?.version === 2 && parsed.operations && typeof parsed.operations === "object") {
         store = parsed as PendingOperationStore;
       } else if (typeof parsed?.fingerprint === "string" && typeof parsed?.key === "string") {
+        // Migrate the former single-operation format without retaining its raw fingerprint.
         const legacyHash = await fingerprintDigest(parsed.fingerprint);
         if (parsed.key.length >= 8 && Number.isFinite(parsed.createdAt)) {
           store.operations[legacyHash] = { fingerprintHash: legacyHash, key: parsed.key, createdAt: parsed.createdAt };
@@ -24,6 +25,7 @@ async function getPendingOperation(scope: string, fingerprint: string): Promise<
       }
     }
   } catch {
+    // Malformed local state is discarded; a new idempotency key is created.
     store = { version: 2, operations: {} };
   }
   const existing = store.operations[fingerprintHash];
@@ -50,7 +52,7 @@ function clearPendingOperation(scope: string, key: string) {
     if (Object.keys(parsed.operations).length === 0) localStorage.removeItem(storageKey);
     else localStorage.setItem(storageKey, JSON.stringify(parsed));
   } catch {
-    // Keep unrelated pending operations if local state is partially malformed.
+    // Do not erase unrelated pending operations because one entry was malformed.
   }
 }
 
