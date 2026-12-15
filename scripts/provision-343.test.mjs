@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {checkTarget,clientEnv,readRoster,failureHints} from "./provision-343.mjs";
+import {checkTarget,clientEnv,readRoster,failureHints,releaseDeploymentArgs} from "./provision-343.mjs";
 import {validateRelease343} from "./release-343-preflight.mjs";
 const sha="a".repeat(40);
 const env={VERCEL_ENV:"preview",VERCEL_GIT_COMMIT_REF:"release/encounter-343-staged",
@@ -69,4 +69,16 @@ it("checks the installed Convex CLI deployment, audit and configuration options 
 it("reports only known diagnostic categories without child output",()=>{
   expect(failureHints("403 forbidden " +env.EN343_DEPLOY_KEY+" customer-record")).toBe("permission");
   expect(failureHints("customer-record")).toBe("unknown");
+});
+
+it("requires a deliberate operator job bound to the reviewed SHA before a production deployment",()=>{
+  expect(()=>releaseDeploymentArgs(env)).toThrow();
+  for (const change of [{VERCEL_GIT_COMMIT_REF:"main"},{VERCEL_ENV:"production"},
+    {EN343_PROVISION_SHA:undefined},{EN343_DEPLOYMENT:"other-target-456"},{EN343_DEPLOY_KEY:undefined}]) {
+    expect(()=>releaseDeploymentArgs({...env,...change},"--release-343")).toThrow();
+  }
+  const args=releaseDeploymentArgs(env,"--release-343");
+  expect(args[0]).toBe("deploy");
+  expect(args).toContain("node scripts/provision-343.mjs --build");
+  expect(args.join(" ")).not.toContain(env.EN343_DEPLOY_KEY);
 });

@@ -71,6 +71,9 @@ export function failureHints(output) {
     ["deploy-key",/deploy.key/i], ["confirmation",/--yes|[Cc]onfirm|non.interactive|input.*tty|prompt/i],
     ["project",/configure|project/i], ["network",/fetch failed|ECONN|ENOTFOUND|timeout/i],
     ["argument",/unexpected argument|unknown option|missing argument|invalid option/i],
+    ["unrecognized-flag",/check-build-environment|unknown argument/i],
+    ["frontend-build",/frontend build failed/i],
+    ["cloud-host",/wrong Convex deployment hostname|invalid CLI origin|unexpected Convex origin|conflicting host/i],
     ["env-file",/env file|--from-file/i],["missing-variable",/environment variable/i],
     ["build-started",/running.*(command|--cmd)|scripts\/provision-343.mjs --build/i],
     ["bundle",/bundl|esbuild|analyzing/i],["typecheck",/typecheck|type check|error TS/i],
@@ -107,8 +110,19 @@ function clientBuild(env) {
   child("npm",["run","build"],clean,"frontend build failed");
   writeFileSync(join(env.EN343_TEMP_DIR,"built"),"ok",{mode:0o600});
 }
-function provision(env) {
+// The organizer wants Production Convex under an isolated Vercel URL.
+export function releaseDeploymentArgs(env, intent) {
   checkTarget(env);
+  check(intent==="--release-343","explicit operator release required");
+  // Only for this reviewed commit, branch, project and production key.
+  // Never promote the existing Vercel website. The callback verifies the
+  // authenticated endpoint again before the CLI pushes code or schema.
+  return ["deploy","--check-build-environment","disable",
+    "--cmd","node scripts/provision-343.mjs --build",
+    "--cmd-url-env-var-name","EN343_CLI_ORIGIN"];
+}
+function provision(env,intent) {
+  const args=releaseDeploymentArgs(env,intent);
   const payload=JSON.stringify(readRoster(env.EN343_ROSTER));
   const folder=mkdtempSync(join(tmpdir(),"en343-"));
   const cliEnv={...env,CONVEX_DEPLOY_KEY:env.EN343_DEPLOY_KEY,EN343_TEMP_DIR:folder};
@@ -123,8 +137,7 @@ function provision(env) {
     check(cli("empty database check failed","run","--inline-query",probe)==="true","target has existing data");
     console.log("343: empty target confirmed");
     try {
-      cli("deployment or build failed","deploy","--cmd","node scripts/provision-343.mjs --build",
-        "--cmd-url-env-var-name","EN343_CLI_ORIGIN");
+      cli("deployment or build failed",...args);
     } finally {
       if (existsSync(join(folder,"origin"))) {
         const pair=clientEnv({...env,EN343_CLI_ORIGIN:readFileSync(join(folder,"origin"),"utf8")});
@@ -137,6 +150,7 @@ function provision(env) {
     console.log("343: schema deployed, verified client origin",origin);
     const run=(name)=>cli(name+" failed","run","admin:"+name,payload).replace(/^"|"$/g,"");
     check(run("stage343")==="STAGED_343","unexpected staging result");
+    console.log("343: roster transaction complete");
     if (run("verifyStaged343")==="NO_ADMIN_343") {
       const names=cli("check admin environment","env","list","--names-only");
       check(!/\bADMIN_SECRET\b/.test(names),"existing admin configuration requires review");
@@ -151,7 +165,7 @@ function provision(env) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
   try {
     if (process.argv[2]==="--build") clientBuild(process.env);
-    else provision(process.env);
+    else provision(process.env,process.argv[2]);
   } catch (e) {
     // Only controlled errors. Never print child output, arbitrary paths or argument lists.
     console.error("343 stopped:",e instanceof Error && /^[a-z0-9 ,_-]{1,80}$/i.test(e.message) ? e.message:"check configuration");

@@ -29,11 +29,15 @@ during qualification. Timestamps use Miass (UTC+05:00): game 19 December 2026
 
 ## One-time provisioning
 
-The standalone `npm run provision:343` job is for an empty Production
+The standalone `npm run provision:343 -- --release-343` job is for an empty Production
 deployment only. It never runs in normal builds. Keep the deployment key
 and the reviewed private roster out of Git and out of any VITE variable.
 Scope both Sensitive settings (EN343_DEPLOY_KEY, EN343_ROSTER) to the
 specific release branch on Vercel Preview. Restrict changes to that branch.
+The explicit release option selects a Production Convex target from the isolated
+Preview job. It replaces the generic hosting-environment check for this
+command with checks on repository, branch, reviewed SHA, production key,
+empty database and the CLI-resolved client origin before the push.
 Pin EN343_DEPLOYMENT to the verified Production name and EN343_PROVISION_SHA
 to the exact reviewed commit. Do not select the Production website target.
 
