@@ -1,23 +1,33 @@
+import Gps from "./Gps";
 import AdminPanel from "./AdminPanel";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { anyApi } from "convex/server";
-import { useMutation, useQuery } from "convex/react";
-import { getPendingOperation, clearPendingOperation } from "./pendingOperations";
-import { isPersistentStorageAvailable, readStoredValue, removeStoredValue, writeStoredValue } from "./storage";
+import { useMutation as useRealMutation, useQuery as useRealQuery } from "convex/react";
+import * as actualOps from "./pendingOperations";
+import * as actualStorage from "./storage";
+import {practice,usePracticeMutation,usePracticeQuery,localOnly} from "./practice";
+const useQuery=practice?usePracticeQuery:useRealQuery;
+const useMutation=practice?usePracticeMutation:useRealMutation;
+const {getPendingOperation,clearPendingOperation}=practice?localOnly:actualOps;
+const {isPersistentStorageAvailable,readStoredValue,removeStoredValue,writeStoredValue}=practice?localOnly:actualStorage;
 
 type Tab = "map" | "inventory" | "store" | "auction" | "economy" | "dossier" | "ranking" | "team" | "admin";
+import {pinsFor} from "./cityModel";
+const CityMap=lazy(()=>import("./CityMap"));
 const api = anyApi;
 const TOKEN_KEY = "encounter_team_token";
 const NAME_KEY = "encounter_team_name";
 const PENDING_REGISTRATION_KEY = "encounter_pending_registration";
+declare const __APP_PREVIEW__: boolean;
 
 
 
-export default function App({ encounterMode = false }: { encounterMode?: boolean }) {
-  const [tab, setTab] = useState<Tab>("map");
+export default function App({ encounterMode = false, initialTeamToken = "", initialTeamName = "" }: { encounterMode?: boolean; initialTeamToken?: string; initialTeamName?: string }) {
+  const [mockGps,setMockGps]=useState(false);
+  const [requestedTab, setTab] = useState<Tab>("map");
   const [storageAvailable] = useState(() => isPersistentStorageAvailable());
-  const [token, setToken] = useState(() => readStoredValue(TOKEN_KEY) || "");
-  const [teamName, setTeamName] = useState(() => readStoredValue(NAME_KEY) || "");
+  const [token, setToken] = useState(() => initialTeamToken || readStoredValue(TOKEN_KEY) || "");
+  const [teamName, setTeamName] = useState(() => initialTeamName || readStoredValue(NAME_KEY) || "");
   const [playerToken, setPlayerToken] = useState(() => readStoredValue("encounter_player_token") || "");
   const [playerName, setPlayerName] = useState(() => readStoredValue("encounter_player_name") || "");
   const [newPlayerName, setNewPlayerName] = useState("");
@@ -44,35 +54,74 @@ export default function App({ encounterMode = false }: { encounterMode?: boolean
 
   const [auctionBidAmounts,setAuctionBidAmounts] = useState<Record<string,string>>({});
 
-  const objects = useQuery(api.game.listMapObjects, token ? { teamToken: token } : "skip") as any[] | undefined;
-  const ranking = useQuery(api.game.captureStats, token ? { teamToken: token } : "skip") as any[] | undefined;
-  const inventory = useQuery(api.game.myInventory, token ? { teamToken: token } : "skip") as any[] | undefined;
+  const [gpsRun,onRun]=useState("");
+  const gate=useQuery(api.players.admission,!practice&&token?{teamToken:token,...(playerToken?{playerToken}:{}),...(gpsRun?{run:gpsRun}:{})}:"skip") as any;
+  const [wall,setWall]=useState(Date.now);
+  const correction=useMemo(()=>gate?.now?gate.now-Date.now():0,[gate?.now]);
+  useEffect(()=>{
+   if(!gate?.required)return;
+   const update=()=>setWall(Date.now());
+   update();const id=setInterval(update,1000);document.addEventListener("visibilitychange",update);
+   return ()=>{clearInterval(id);document.removeEventListener("visibilitychange",update);};
+  },[gate?.required]);
+  const serverTime=Math.max(wall,Date.now())+correction;
+  const canStart=!gate?.required||(gate.active&&serverTime>=gate.openAt&&serverTime<gate.end);
+  const verified=Boolean(gpsRun&&gate?.expires>serverTime);
+  const locked=Boolean(!practice&&token&&(!gate||(gate.required&&(!verified||!canStart||serverTime<gate.start))));
+  const play=Boolean(token&&!locked);
+  const tab:Tab=locked&&requestedTab!=="admin"?"team":requestedTab;
+  const countdown=(to:number)=>{const s=Math.max(0,Math.ceil((to-serverTime)/1000));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,"0")).join(":");};
+  const objects = useQuery(api.game.listMapObjects, play ? { teamToken: token } : "skip") as any[] | undefined;
+  const mapDiagnostics = useQuery(api.game.mapDiagnostics, play ? { teamToken: token } : "skip") as any;
+  const ranking = useQuery(api.game.captureStats, play ? { teamToken: token } : "skip") as any[] | undefined;
+  const inventory = useQuery(api.game.myInventory, play ? { teamToken: token } : "skip") as any[] | undefined;
   const register = useMutation(api.game.registerTeam);
   const registerPlayer = useMutation(api.players.registerPlayer);
   const revokePlayerSession = useMutation(api.players.revokeMySession);
-  const sharePlayerLocation = useMutation(api.players.shareMyLocation);
-  const stopPlayerLocation = useMutation(api.players.stopSharingLocation);
   const playerLocationStatus = useQuery(api.players.myLocationStatus, playerToken ? { playerToken } : "skip") as any;
   const playerProfile = useQuery(api.players.myProfile, playerToken ? { playerToken } : "skip") as any;
   const claim = useMutation(api.game.claimObject);
   const submit = useMutation(api.game.submitEvidence);
-  const economy = useQuery(api.economy.myEconomy, token ? { teamToken: token } : "skip") as any;
-  const bank = useQuery(api.economy.bankOverview, token ? { teamToken: token } : "skip") as any;
-  const tradeTargets = useQuery(api.economy.listTradeTargets, token ? { teamToken: token } : "skip") as any[] | undefined;
-  const tradeOffers = useQuery(api.economy.listMyTradeOffers, token ? { teamToken: token } : "skip") as any;
+  const economy = useQuery(api.economy.myEconomy, play ? { teamToken: token } : "skip") as any;
+  const bank = useQuery(api.economy.bankOverview, play && tab==="economy" ? { teamToken: token } : "skip") as any;
+  const tradeTargets = useQuery(api.economy.listTradeTargets, play && tab==="economy" ? { teamToken: token } : "skip") as any[] | undefined;
+  const tradeOffers = useQuery(api.economy.listMyTradeOffers, play && tab==="economy" ? { teamToken: token } : "skip") as any;
   const createTradeOffer = useMutation(api.economy.createTradeOffer);
   const respondTrade = useMutation(api.economy.respondToTradeOffer);
   const cancelTrade = useMutation(api.economy.cancelTradeOffer);
   const exchangeBank = useMutation(api.economy.exchangeAtBank);
-  const storeItems = useQuery(api.economy.listStoreCatalog, token ? { teamToken: token } : "skip") as any[] | undefined;
-  const storeHistory = useQuery(api.economy.listMyStorePurchases, token ? { teamToken: token } : "skip") as any[] | undefined;
+  const storeItems = useQuery(api.economy.listStoreCatalog, play && tab==="store" ? { teamToken: token } : "skip") as any[] | undefined;
+  const storeHistory = useQuery(api.economy.listMyStorePurchases, play && tab==="store" ? { teamToken: token } : "skip") as any[] | undefined;
   const purchaseStoreItem = useMutation(api.economy.purchaseStoreItem);
-  const auctions = useQuery(api.economy.listAuctions, token ? {teamToken:token} : "skip") as any[] | undefined;
+  const auctions = useQuery(api.economy.listAuctions, play && tab==="auction" ? {teamToken:token} : "skip") as any[] | undefined;
   const createAuction = useMutation(api.economy.createAuction);
   const placeAuctionBid = useMutation(api.economy.placeAuctionBid);
   const cancelAuction = useMutation(api.economy.cancelAuction);
 
-  const active = objects?.find((o) => o._id === selected);
+  const completed = new Set<string>(mapDiagnostics?.claimed ?? []);
+  const plans = useQuery(api.players.teamPlans,play&&tab==="map"?{teamToken:token}:"skip") as any[]|undefined;
+  const destination = useMutation(api.players.setDestination);
+  const [stamp,setStamp]=useState(Date.now);
+  useEffect(()=>{const id=setInterval(()=>setStamp(Date.now()),10000);return ()=>clearInterval(id);},[]);
+  const going=(id:string)=>completed.has(id)?"":(plans??[]).filter(p=>p.objectId===id && p.until>Math.max(stamp,Date.now())).map(p=>(p.mode==="walk"?"🚶 ":"🚗 ")+p.name).join(", ");
+  async function mark(mode:"walk"|"car"|"clear"){
+    try{
+     await destination({teamToken:token,playerToken,...(mode==="clear"?{}:{objectId:selected}),mode:mode==="car"?"car":"walk"});
+     setNotice(mode==="clear"?"Отметка снята":"Команда видит ваш выбор на 15 минут. Точка доступна всем.");
+    }catch{setNotice("Проверьте профиль и доступность точки.");}
+  }
+  const cityPins=pinsFor(objects??[],practice,completed,going);
+  const current = objects?.find((o) => o._id === selected);
+  const active = current && completed.has(current._id) ? {...current,status:"taken",claimedByYou:true} : current;
+  const [filter,setFilter] = useState("all");
+  const [search,setSearch] = useState("");
+  const capacity = mapDiagnostics?.inventoryLimit ?? 12;
+  const [claiming,setClaiming]=useState(false);
+  const [sending,setSending]=useState(false);
+  const [excluded,setExcluded]=useState<string[]>([]);
+  function selectPoint(id:string){setSelected(id);setFieldCode("");}
+  const picked = (inventory??[]).filter(item=>!excluded.includes(item.id));
+  const history = mapDiagnostics?.history ?? [];
   const score = ranking?.find((t) => t.name === teamName)?.capturePoints ?? 0;
   const weight = useMemo(() => (inventory || []).reduce((n, item) => n + item.weight, 0), [inventory]);
 
@@ -139,40 +188,9 @@ export default function App({ encounterMode = false }: { encounterMode?: boolean
     } catch (e) { setNotice(errorText(e)); }
   }
 
-  async function doShareLocation() {
-    if (!playerToken) return;
-    if (!navigator.geolocation) { setNotice("Этот браузер не поддерживает геолокацию."); return; }
-    setNotice("Ожидаю разрешение и координаты GPS…");
-    navigator.geolocation.getCurrentPosition(async (position) => {
-      try {
-        await sharePlayerLocation({
-          playerToken,
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          accuracy: position.coords.accuracy,
-          measuredAt: position.timestamp,
-        });
-        setNotice("Одна текущая геопозиция передана организатору. Фоновое отслеживание не включено.");
-      } catch (e) { setNotice(errorText(e)); }
-    }, (error) => {
-      const messages: Record<number,string> = {
-        1: "Доступ к геолокации запрещён. Разрешите его в настройках браузера.",
-        2: "Не удалось определить местоположение устройства.",
-        3: "Истекло время ожидания GPS. Попробуйте ещё раз.",
-      };
-      setNotice(messages[error.code] || "Ошибка получения геопозиции.");
-    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
-  }
-  async function doStopLocation() {
-    if (!playerToken) return;
-    try {
-      await stopPlayerLocation({ playerToken });
-      setNotice("Передача остановлена, сохранённая текущая координата удалена.");
-    } catch (e) { setNotice(errorText(e)); }
-  }
-
   async function doClaim() {
-    if (!active || !token) return;
+    if (!active || !token || claiming || completed.has(active._id)) return;
+    setClaiming(true);
     try {
       const result = await claim({ teamToken: token, objectId: active._id, fieldCode });
       setFieldCode("");
@@ -189,7 +207,7 @@ export default function App({ encounterMode = false }: { encounterMode?: boolean
         setNoticeKind("normal");
         setNotice(message);
       }
-    }
+    } finally {setClaiming(false);}
   }
   async function doCreateTrade() {
     if (!token || !recipientTeamId) return;
@@ -276,15 +294,17 @@ export default function App({ encounterMode = false }: { encounterMode?: boolean
     } catch (e) { setNotice(errorText(e)); }
   }
   async function doSubmit() {
-    if (!token || claimText.trim().length < 10) return;
+    if (sending || !token || !inventory || claimText.trim().length < 10) return;
+    setSending(true);
     try {
-      const evidenceLootIds = (inventory || []).map((x) => x.id);
+      const evidenceLootIds = [...new Set(picked.map((x) => x.lootId))].sort();
+      if(evidenceLootIds.some(id=>!id)) throw new Error("Обновите приложение и дождитесь синхронизации находок.");
       const fingerprint = JSON.stringify({claim:claimText.trim(),evidenceLootIds});
       const pending = await getPendingOperation("evidence_submit",fingerprint);
       const result = await submit({ teamToken: token, claim: claimText, evidenceLootIds, idempotencyKey: pending.key });
       clearPendingOperation("evidence_submit",pending.key);
-      setNotice(result.duplicate ? "Эта версия уже была принята ранее." : "Версия расследования отправлена на сервер.");
-    } catch (e) { setNotice(errorText(e)); }
+      setNotice(practice?"Учебная версия сохранена только на этом экране.":result.duplicate ? "Эта версия уже была принята ранее." : "Версия расследования отправлена на сервер.");
+    } catch (e) { setNotice(errorText(e)); } finally {setSending(false);}
   }
   async function logoutPlayer() {
     if (playerToken) {
@@ -293,7 +313,7 @@ export default function App({ encounterMode = false }: { encounterMode?: boolean
     removeStoredValue("encounter_player_token");
     removeStoredValue("encounter_player_name");
     removeStoredValue("encounter_pending_player_token");
-    setPlayerToken("");
+    setPlayerToken("");setMockGps(false);
     setPlayerName("");
     setNotice("Личный профиль удалён с этого устройства. Серверная сессия отозвана, если устройство было онлайн.");
   }
@@ -302,7 +322,7 @@ export default function App({ encounterMode = false }: { encounterMode?: boolean
     removeStoredValue("encounter_player_token");
     removeStoredValue("encounter_player_name");
     removeStoredValue("encounter_pending_player_token");
-    setPlayerToken("");
+    setPlayerToken("");setMockGps(false);
     setPlayerName("");
     removeStoredValue(TOKEN_KEY);
     removeStoredValue(NAME_KEY);
@@ -312,14 +332,50 @@ export default function App({ encounterMode = false }: { encounterMode?: boolean
   }
 
   return <main className="shell">
-    <header><div className="eyebrow">ENCOUNTER • ОПЕРАЦИЯ «МОСКВА»</div><h1>Двенадцать стульев</h1><p>Общий игровой мир. Уникальную улику забирает только одна команда.</p><span className="pill">● СЕРВЕРНОЕ ПОДКЛЮЧЕНИЕ</span></header>
+    {practice?<header><div className="eyebrow">ОТДЕЛЬНЫЙ УЧЕБНЫЙ СЕАНС</div><h1>Песочница</h1>
+      <p>Все действия остаются на этом устройстве. После перезагрузки начнёте заново. Соперник и координаты учебные.</p>
+      <div className="notice">{({
+        map:"Выберите метку 1 и введите КАССА. Коды остальных меток — ОПИСЬ, КРЕСЛО и ПЕЧАТЬ. Каждая даёт документ и 10 капитала.",
+        inventory:"Сопоставьте номера лотов в двух документах. Передайте версию в разделе «Досье».",
+        auction:"Попробуйте поставить 5 капитала за два пропуска. Можно выставить и отменить свой лот.",
+        store:"Купите билет за 4 капитала. Остаток проверьте во вкладке «Экономика».",
+        economy:"Обменяйте 10 капитала на 5 влияния. Затем примите входящее предложение или создайте и отмените своё.",
+        dossier:"Отметьте улики, напишите, как перепутали лоты, и проверьте отправленную версию.",
+        ranking:"Статистика захватов показывает активность. Итог зависит от остатка капитала.",
+        team:"Создайте тренировочный позывной. Настоящие координаты не запрашиваются.",
+        admin:""
+      })[tab]}</div><button onClick={()=>window.location.reload()}>Сбросить тренировку</button></header>:<header><div className="eyebrow">ENCOUNTER • ОПЕРАЦИЯ «МОСКВА»</div><h1>Двенадцать стульев</h1><p>Штурм · свободный порядок точек · общий результат команды.</p><span className="pill">● СЕРВЕРНОЕ ПОДКЛЮЧЕНИЕ</span>{__APP_PREVIEW__ && <div className="notice" role="status"><b>ТЕСТОВЫЙ СТЕНД</b> · Данные изолированы от боевой версии. Не используйте реальные игровые коды и команды.</div>}</header>}
     {!storageAvailable && <div className="notice" role="alert"><b>Внимание: нет надёжного локального хранилища.</b> Браузер блокирует сохранение данных сайта. Не начинайте регистрацию и финансовые операции: после перезагрузки устройства ключи и незавершённые запросы могут быть потеряны. Разрешите хранение данных сайта в настройках браузера.</div>}
-    <section className="brief"><b>{teamName || "КОМАНДА НЕ АВТОРИЗОВАНА"}</b><span>Предметов: {inventory?.length ?? "—"} · Вес: {weight}/12 · Стат. очки захватов: {score}</span></section>
-    <nav>{([["map","Карта"],["inventory","Инвентарь"],["store","Магазин"],["auction","Аукцион"],["economy","Экономика"],["dossier","Досье"],["ranking","Рейтинг"],["team","Команда"],...(!encounterMode?[["admin","Админ"]]:[])] as [Tab,string][]).map(([id,label])=><button className={tab===id?"active":""} key={id} onClick={()=>setTab(id)}>{label}</button>)}</nav>
+    <section className="brief"><b>{teamName || "КОМАНДА НЕ АВТОРИЗОВАНА"}</b><span>Предметов: {inventory?.length ?? "—"} · Вес: {weight}/{capacity} · Стат. очки захватов: {score}</span></section>
+    {token&&mapDiagnostics?.authorized&&<div className="brief">
+      <span>{mapDiagnostics.gameId ? "EN "+mapDiagnostics.gameId+" · команда "+mapDiagnostics.encounterTeamId : teamName} · Изучено {completed.size} из {objects?.length??"…"} · Версий {history.length===10?"10+":history.length}</span>
+      <b>{gate?.required?"До финиша "+countdown(gate.end):mapDiagnostics.gameStatus==="live"&&mapDiagnostics.endsAt>mapDiagnostics.serverNow?"До "+new Date(mapDiagnostics.endsAt).toLocaleTimeString("ru-RU",{timeZone:"Asia/Yekaterinburg",hour:"2-digit",minute:"2-digit"})+" по Миассу":"Захват закрыт"}</b>
+    </div>}
+    {(!locked||!encounterMode)&&<nav>{([["map","Карта"],["inventory","Инвентарь"],["store","Магазин"],["auction","Аукцион"],["economy","Экономика"],["dossier","Досье"],["ranking","Рейтинг"],["team","Команда"],...(!encounterMode?[["admin","Админ"]]:[])] as [Tab,string][]).map(([id,label])=><button disabled={locked&&id!=="admin"&&id!=="team"} className={tab===id?"active":""} key={id} onClick={()=>{setNotice("");setTab(id)}}>{label}</button>)}</nav>}
+    {locked&&<section className="panel content">
+      <div className="eyebrow">ДОПУСК К ИГРЕ · {teamName}</div>
+      <h2>{!gate?"Проверяем условия входа…":serverTime>=gate.end?"Игра завершена":!gate.active?"Ждём разрешения организатора":serverTime<gate.openAt?"До проверки GPS "+countdown(gate.openAt):!playerToken?"Создайте личный позывной":!verified?"Подтвердите позицию по GPS":"GPS подтверждён · до старта "+countdown(gate.start)}</h2>
+      {gate?.required&&serverTime<gate.end&&<p>Каждый игрок включает GPS на своём телефоне. Игровые действия откроются после старта и первой принятой позиции. Если остановить передачу или более двух минут нет свежих данных, доступ приостановится. Прогресс команды сохранится.</p>}
+      {gate?.required&&<p>Держите игру открытой. После возвращения из навигатора дождитесь обновления. Показ позиции сокомандникам по желанию.</p>}
+    </section>}
+    {!practice&&token&&<Gps onRun={onRun} canStart={canStart} key={playerToken+":"+token} playerToken={playerToken} teamToken={token} ready={Boolean(playerProfile&&playerProfile.teamName===teamName)} shared={Boolean(playerLocationStatus?.sharing)} showSetup={tab==="team"}/>}
+    {practice&&playerToken&&tab==="team"&&<section className="panel content"><button onClick={()=>setMockGps(!mockGps)}>{mockGps?"Остановить учебный GPS":"Показать учебную метку GPS"}</button>{mockGps&&<p>● Учебная метка · ±15 м. Откройте «Карта» и нажмите на свой позывной. Координаты не собираются.</p>}</section>}
+    {play&&!playerToken&&tab==="map"&&<button onClick={()=>setTab("team")}>Мой позывной и GPS</button>}
     {!token && tab !== "admin" ? <section className="panel content"><div className="eyebrow">ДОСТУП К ОПЕРАЦИИ</div><h2>Регистрация команды</h2><p>Введите название команды и код доступа, выданный организатором.</p><div className="questions"><label>Название команды<input value={registerName} onChange={e=>setRegisterName(e.target.value)} placeholder="Например, Остап Бендер"/></label><label>Код доступа<input value={accessCode} onChange={e=>setAccessCode(e.target.value)} type="password" placeholder="Код игры"/></label></div><button className="primary" disabled={!storageAvailable||registerName.trim().length<2||!accessCode} onClick={doRegister}>Зарегистрировать команду</button></section> :
     <>
-      {tab==="map"&&<section className="layout"><div className="panel"><div className="eyebrow">ОБЩАЯ КАРТА / {objects?.length ?? "…"} ОБЪЕКТОВ</div><div className="map"><span className="district d1">СТАРЫЙ ГОРОД</span><span className="district d2">ЦЕНТР</span><span className="district d3">МАШГОРОДОК</span><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 42L24 34L38 43L59 36L80 48L100 42M18 0L28 25L23 48L38 72L34 100M62 0L58 25L69 52L64 75L82 100M0 82L25 70L48 78L72 66L100 79"/></svg>{objects?.map((o,i)=><button key={o._id} className={`marker ${o.status} ${selected===o._id?"selected":""}`} style={{left:o.x+"%",top:o.y+"%"}} onClick={()=>setSelected(o._id)}>{i+1}</button>)}</div><div className="legend">🟡 Доступно　⚪ Изъято　🟠 Закрыто</div>{!objects?.length&&<p>На карте пока нет размещённых объектов. Их добавит организатор.</p>}</div><aside className="panel side"><div className="eyebrow">ОБЪЕКТ РАЗВЕДКИ</div>{active?<><small>{kindName(active.kind)} · {active.code}</small><h2>{active.status==="taken"?(active.claimedByYou?"Находка ваша":"Объект изъят"):active.unique?"Уникальная находка":"Общая находка"}</h2><p>{active.status==="available"?"Найдите физическую точку и введите код, размещённый организатором на месте.":active.status==="taken"?(active.claimedByYou?"Ваша команда первой обнаружила и получила эту улику. Она закреплена за вами.":"Эту уникальную находку раньше вас получила другая команда. Повторный захват невозможен."):"Доступ закрыт. Нужна предварительная зацепка."}</p>{active.status==="available"&&<label>Полевой код<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)} placeholder="Код с места"/></label>}<div className="meta">{active.points} стат. очков · {active.unique?"Только одной команде":"Доступна каждой команде один раз"}</div><button className="primary" disabled={active.status!=="available"||fieldCode.trim().length<4} onClick={doClaim}>Подтвердить код и получить находку</button></>:<div className="empty"><h2>Выберите метку</h2><p>Нажмите на объект на карте.</p></div>}<div className="team"><small>ВАША КОМАНДА</small><b>{teamName}</b><span>{inventory?.length ?? 0} предметов · {score} стат. очков захватов</span></div></aside></section>}
-      {tab==="inventory"&&<section className="panel content"><div className="eyebrow">ИНВЕНТАРЬ / 12 ЕДИНИЦ ВЕСА</div><h2>Изъятые материалы</h2><p>Занято: {weight} / 12</p>{inventory?.length?inventory.map((item)=><div className="rank" key={item.id}><b>{item.weight}</b><span><strong>{item.title}</strong><br/><small>{categoryName(item.category)} · {item.description}{item.documentLocked?" · 🔒 Нужен ключ "+item.requiredBonusKeyCode:""}{item.documentContent?" · Документ открыт":""}</small>{item.documentContent&&<p className="document-content">{item.documentContent}</p>}</span></div>):<p>Пока нет полученных предметов.</p>}</section>}
+      {tab==="map"&&<section className="layout"><div className="panel"><div className="eyebrow">ОБЩАЯ КАРТА / {objects?.length ?? "…"} ОБЪЕКТОВ</div>{cityPins.length>0?<Suspense fallback={<p>Загрузка карты…</p>}><CityMap key={token+":"+playerToken} teamToken={token} playerToken={playerToken} mockName={mockGps&&playerToken?playerProfile?.displayName??"":""} pins={cityPins} selected={selected} pick={selectPoint} demo={practice}/></Suspense>:<><div className="map">{objects?.some(o=>o.field)?<small>Схема по номерам · координаты в карточках</small>:<><span className="district d1">СТАРЫЙ ГОРОД</span><span className="district d2">ЦЕНТР</span><span className="district d3">МАШГОРОДОК</span><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 42L24 34L38 43L59 36L80 48L100 42M18 0L28 25L23 48L38 72L34 100M62 0L58 25L69 52L64 75L82 100M0 82L25 70L48 78L72 66L100 79"/></svg></>}{objects?.map((o,i)=><button key={o._id} className={`marker ${o.status} ${selected===o._id?"selected":""}`} style={{left:o.x+"%",top:o.y+"%"}} aria-label={"Точка "+(i+1)+" "+o.code} onClick={()=>selectPoint(o._id)}>{completed.has(o._id)?"✓":i+1}</button>)}</div><div className="legend">🟡 Доступно　⚪ Изъято　🟠 Закрыто</div></>}<details style={{padding:"12px"}}>
+      <summary>Список точек · {objects?.filter(o=>o.status==="available"&&!completed.has(o._id)).length??0} доступно</summary>
+      <input placeholder="Номер или обозначение" aria-label="Поиск точки" value={search} onChange={e=>setSearch(e.target.value)}/>
+      <select aria-label="Фильтр точек" value={filter} onChange={e=>setFilter(e.target.value)}>
+      <option value="all">Все точки</option><option value="available">Доступные</option><option value="mine">Изученные</option>
+      {["cache","complex","archive","rare"].map(k=><option key={k} value={k}>{kindName(k)}</option>)}</select>
+      <div style={{maxHeight:240,overflowY:"auto",display:"grid",gap:6}}>
+      {objects?.map((o,i)=>{const mine=completed.has(o._id);
+        if(filter!=="all" && !(filter==="available"? !mine&&o.status==="available" : filter==="mine"?mine:o.kind===filter))return null;
+        if(!((i+1)+" "+o.code+" "+(o.title??"")+" "+(o.field?.zone??"")).toLowerCase().includes(search.trim().toLowerCase()))return null;
+        return <button key={o._id} onClick={()=>selectPoint(o._id)} aria-pressed={selected===o._id}>{i+1}. {o.code} {o.title} {going(o._id)} {o.field&&" · "+o.field.minutes+" мин · +"+o.reward.amount} · {mine?"✓ Изучено":o.status==="available"?kindName(o.kind):o.status==="taken"?"Изъято":"Закрыто"}</button>
+      })}</div></details>{objects!==undefined&&!objects.length&&<><p>На карте пока нет размещённых объектов. Их добавит организатор.</p><div className="notice"><b>Диагностика подключения</b><br/>Команда: {mapDiagnostics?.teamName ?? "проверка…"}<br/>Авторизация: {mapDiagnostics===undefined?"проверка…":mapDiagnostics.authorized?"успешна":"ошибка"}<br/>Объектов в базе: {mapDiagnostics?.objectsCount ?? "—"}<br/>Игровых конфигураций: {mapDiagnostics?.configurationsCount ?? "—"}<br/>Статус игры: {mapDiagnostics?.gameStatus ?? "—"}<br/>Причина скрытия: {mapDiagnostics?.mapHiddenReason ?? "—"}<br/>Начало игры (сервер): {mapDiagnostics?.startsAt ? new Date(mapDiagnostics.startsAt).toLocaleString("ru-RU") : "—"}<br/>Окончание игры (сервер): {mapDiagnostics?.endsAt ? new Date(mapDiagnostics.endsAt).toLocaleString("ru-RU") : "—"}<br/>Время сервера: {mapDiagnostics?.serverNow ? new Date(mapDiagnostics.serverNow).toLocaleString("ru-RU") : "—"}<br/>Доступно объектов: {mapDiagnostics?.availableCount ?? "—"}<br/>Закрыто объектов: {mapDiagnostics?.lockedCount ?? "—"}{mapDiagnostics?.error&&<><br/>Ошибка: {mapDiagnostics.error}</>}</div></>}</div><aside className="panel side"><div className="eyebrow">ОБЪЕКТ РАЗВЕДКИ</div>{active?<><small>{kindName(active.kind)} · {active.code}</small>{active.field&&<><h2>{active.title}</h2><b>{active.field.zone} · ≈ {active.field.minutes} мин</b><p>{active.field.hint}</p><a style={{color:"inherit"}} target="_blank" rel="noopener noreferrer" href={"https://yandex.ru/maps/?pt="+active.field.longitude+","+active.field.latitude+"&z=18"}>{active.field.latitude}, {active.field.longitude} ↗</a></>}<h2>{active.status==="taken"?(active.claimedByYou?"Находка ваша":"Объект изъят"):active.unique?"Уникальная находка":"Общая находка"}</h2><p>{active.status==="available"?(active.field?.task??"Найдите физическую точку и введите код, размещённый организатором на месте."):active.status==="taken"?(active.claimedByYou?"Ваша команда уже получила эту находку. Прогресс сохранён.":"Эту уникальную находку раньше вас получила другая команда. Повторный захват невозможен."):"Доступ закрыт. Нужна предварительная зацепка."}</p>{active.status==="available"&&active.claimEnabled&&<div><p>{going(active._id)}</p>{playerToken?<><small>Показать команде свой выбор на 15 минут. GPS не нужен. Новая отметка заменит предыдущую.</small><div><button onClick={()=>mark("walk")}>Иду пешком</button><button onClick={()=>mark("car")}>Еду на машине</button><button onClick={()=>mark("clear")}>Снять мою отметку</button></div></>:<button onClick={()=>setTab("team")}>Создать позывной для координации</button>}</div>}{active.status==="available"&&<label>Полевой код<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)} placeholder="Код с места"/></label>}<div className="meta">{active.reward&&<b>+{active.reward.amount} {active.reward.resourceCode} · </b>}{active.points} стат. очков · {active.unique?"Только одной команде":"Доступна каждой команде один раз"}</div>{!active.claimEnabled&&<p className="notice">Предварительный просмотр: объекты видны, но захват станет доступен после запуска игры.</p>}<button className="primary" disabled={claiming||!active.claimEnabled||active.status!=="available"||fieldCode.trim().length<4} onClick={doClaim}>{completed.has(active._id)?"Уже получено":claiming?"Проверяем код…":active.status!=="available"?"Недоступно":active.claimEnabled?"Подтвердить код и получить находку":"Захват закрыт"}</button></>:<div className="empty"><h2>Выберите метку</h2><p>Нажмите на объект на карте.</p></div>}<div className="team"><small>ВАША КОМАНДА</small><b>{teamName}</b><span>{inventory?.length ?? 0} предметов · {score} стат. очков захватов</span></div></aside></section>}
+      {tab==="inventory"&&<section className="panel content"><div className="eyebrow">ИНВЕНТАРЬ / {capacity} ЕДИНИЦ ВЕСА</div><h2>Изъятые материалы</h2><p>Занято: {weight} / {capacity}</p>{inventory?.length?inventory.map((item)=><div className="rank" key={item.id}><b>{item.weight}</b><span><strong>{item.title}</strong><br/><small>{categoryName(item.category)} · {item.description}{item.documentLocked?" · 🔒 Нужен ключ "+item.requiredBonusKeyCode:""}{item.documentContent?" · Документ открыт":""}</small>{item.documentContent&&<p className="document-content">{item.documentContent}</p>}</span></div>):<p>Пока нет полученных предметов.</p>}</section>}
 
 
       {tab==="store"&&<section className="panel content">
@@ -399,14 +455,24 @@ export default function App({ encounterMode = false }: { encounterMode?: boolean
         <h3>Бонусные ключи</h3>
         {economy?.bonusKeys?.length?economy.bonusKeys.map((k:any)=><div className="rank" key={k.code}><span><b>{k.title}</b><br/><small>{k.code} · {k.description}</small></span></div>):<p>Бонусных ключей пока нет.</p>}
       </section>}
-      {tab==="dossier"&&<section className="panel content"><div className="eyebrow">СЛЕДСТВЕННОЕ ДОСЬЕ</div><h2>Кто провернул махинацию?</h2><p>Изложите версию расследования. К отправке будут приложены ваши найденные улики.</p><textarea value={claimText} onChange={e=>setClaimText(e.target.value)} placeholder="Организатор, подставной покупатель, движение денег, законный наследник…" rows={7}/><button className="primary" disabled={claimText.trim().length<10} onClick={doSubmit}>Отправить версию</button></section>}
+      {tab==="dossier"&&<section className="panel content"><div className="eyebrow">СЛЕДСТВЕННОЕ ДОСЬЕ</div><h2>Кто провернул махинацию?</h2><p>Изложите версию расследования. Отметьте улики, подтверждающие версию. Документы можно перечитать в инвентаре.</p>
+      {inventory?.map(item=><label key={item.id}><input type="checkbox" style={{width:"auto"}} checked={!excluded.includes(item.id)} onChange={e=>setExcluded(e.target.checked?excluded.filter(id=>id!==item.id):[...excluded,item.id])}/> {item.title}</label>)}
+      <p>Приложено {picked.length} · Текст от 10 до 2000 символов.</p><textarea maxLength={2000} value={claimText} onChange={e=>setClaimText(e.target.value)} placeholder="Организатор, подставной покупатель, движение денег, законный наследник…" rows={7}/><button className="primary" disabled={sending||!inventory||claimText.trim().length<10} onClick={doSubmit}>{sending?"Отправляем…":"Отправить версию"}</button>
+      <h3>Последние версии команды</h3>{history.length===0&&<p>Пока нет отправленных версий.</p>}
+      {history.map((v:any)=><details key={v.id}><summary>{new Date(v.at).toLocaleString("ru-RU")} · Улик {v.count}</summary><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{v.claim}</p></details>)}</section>}
       {tab==="ranking"&&<section className="panel content"><div className="eyebrow">СТАТИСТИКА ЗАХВАТОВ · НЕ ФИНАЛЬНЫЙ РЕЙТИНГ</div><h2>Команды по очкам захватов</h2>{ranking?.map((t,i)=><div className="rank" key={t._id}><b>{String(i+1).padStart(2,"0")}</b><span>{t.name}</span><strong>{t.capturePoints} стат. очков</strong></div>)}</section>}
-      {tab==="team"&&<section className="panel content"><div className="eyebrow">УЧАСТИЕ / КОМАНДА И ИГРОКИ</div><h2>{teamName}</h2><p>Ключ команды хранится только на этом устройстве. Не очищайте данные браузера, пока идёт игра.</p><div className="rank"><span><b>Личный профиль</b><br/><small>{playerProfile?.displayName || playerName || (playerToken ? "Проверка сессии…" : "Не зарегистрирован")}</small></span><strong>{playerProfile ? "Активен" : playerToken ? "Проверка" : "Нет профиля"}</strong></div>{!playerToken ? <><p>Каждый участник регистрирует собственный профиль на своём устройстве. Командный ключ используется только для первичной привязки.</p><label>Имя или позывной игрока<input value={newPlayerName} onChange={e=>setNewPlayerName(e.target.value)} maxLength={32} placeholder="Например, Штурман"/></label><button className="primary" disabled={newPlayerName.trim().length<2} onClick={doRegisterPlayer}>Создать личный профиль</button></> : <><p>Профиль привязан к команде. Личный ключ хранится на этом устройстве отдельно от командного.</p><p><b>Геопозиция:</b> {playerLocationStatus?.sharing ? "последняя точка передана" : "не передаётся"}</p><p><small>По нажатию будет отправлена только одна текущая координата с точностью GPS. Постоянного отслеживания и истории перемещений пока нет. Передача возможна только во время активной игры.</small></p><button className="primary" onClick={doShareLocation}>Передать мою текущую геопозицию</button>{playerLocationStatus?.sharing && <button onClick={doStopLocation}>Остановить передачу и удалить координату</button>}<button onClick={logoutPlayer}>Выйти из личного профиля на этом устройстве</button></>}<div className="divider"/><button className="primary" onClick={logout}>Выйти из команды на этом устройстве</button></section>}
+      {tab==="team"&&<section className="panel content"><div className="eyebrow">УЧАСТИЕ / КОМАНДА И ИГРОКИ</div><h2>{teamName}</h2><p>Ключ команды хранится только на этом устройстве. Не очищайте данные браузера, пока идёт игра.</p><div className="rank"><span><b>Личный профиль</b><br/><small>{playerProfile?.displayName || playerName || (playerToken ? "Проверка сессии…" : "Не зарегистрирован")}</small></span><strong>{playerProfile ? "Активен" : playerToken ? "Проверка" : "Нет профиля"}</strong></div>{!playerToken ? <><p>Каждый участник регистрирует собственный профиль на своём устройстве. Командный ключ используется только для первичной привязки.</p><label>Имя или позывной игрока<input value={newPlayerName} onChange={e=>setNewPlayerName(e.target.value)} maxLength={32} placeholder="Например, Штурман"/></label><button className="primary" disabled={newPlayerName.trim().length<2} onClick={doRegisterPlayer}>Создать личный профиль</button></> : <><p>Профиль привязан к команде. Личный ключ хранится на этом устройстве отдельно от командного.</p><button onClick={logoutPlayer}>Выйти из личного профиля на этом устройстве</button></>}<div className="divider"/><button className="primary" onClick={practice?()=>window.location.reload():logout}>{practice?"Начать обучение заново":"Выйти из команды"} на этом устройстве</button></section>}
       {tab==="admin"&&<AdminPanel onNotice={setNotice}/>}
     </>}
-    {notice&&<div className="notice" role="status" aria-live="polite" style={noticeKind === "duplicate" ? { background:"#3b171b", border:"2px solid #e0525b", color:"#ffb8bd", padding:"18px 20px", borderRadius:"12px", fontWeight:700, whiteSpace:"pre-line", boxShadow:"0 0 0 1px rgba(224,82,91,.18)" } : undefined}>{notice}</div>}<footer>ENCOUNTER / BUILD 0.3.0 <span>ДАННЫЕ КАРТЫ И РЕЙТИНГА С СЕРВЕРА</span></footer>
+    {notice&&<div className="notice" role="status" aria-live="polite" style={noticeKind === "duplicate" ? { background:"#3b171b", border:"2px solid #e0525b", color:"#ffb8bd", padding:"18px 20px", borderRadius:"12px", fontWeight:700, whiteSpace:"pre-line", boxShadow:"0 0 0 1px rgba(224,82,91,.18)" } : undefined}>{notice}</div>}<footer>ENCOUNTER / BUILD 0.6.0 <span>{practice?"УЧЕБНЫЕ ДАННЫЕ":"ДАННЫЕ КАРТЫ И РЕЙТИНГА С СЕРВЕРА"}</span></footer>
   </main>;
 }
-function errorText(e: unknown) { return e instanceof Error ? e.message : "Не удалось выполнить действие"; }
+function errorText(e: unknown) {
+  const msg=e instanceof Error?e.message:"";
+  const detail=msg.match(/Uncaught (?:Convex)?Error:\s*([^\n]+)/)?.[1]?.split(/\s+at\s+/)[0]?.trim();
+  if(detail&&/[А-Яа-яЁё]/.test(detail))return detail;
+  if(!msg.startsWith("[CONVEX")&&/[А-Яа-яЁё]/.test(msg))return msg;
+  return "Не удалось подтвердить действие. Проверьте соединение и состояние команды перед повтором.";
+}
 function kindName(kind: string) { return ({cache:"Тайник",complex:"Комплексный объект",archive:"Архив",rare:"Редкая улика"} as Record<string,string>)[kind] || kind; }
 function categoryName(kind: string) { return ({document:"Документ",finance:"Финансы",identity:"Личность",key:"Ключ",evidence:"Доказательство",false_lead:"Ложный след"} as Record<string,string>)[kind] || kind; }

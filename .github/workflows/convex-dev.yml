@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - encounter-sync-foundation
+      - feature/encounter-team-launch-tickets
     paths:
       - "convex/**"
       - "package.json"

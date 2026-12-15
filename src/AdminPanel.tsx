@@ -1,7 +1,9 @@
-import { lazy, Suspense, useState } from "react";
+import Roster343 from "./Roster343";
+import MoscowPanel from "./MoscowPanel";
+import { lazy, Suspense, useState, useEffect } from "react";
 const DispatchMap = lazy(() => import("./DispatchMap"));
 import { anyApi } from "convex/server";
-import { useMutation, useQuery } from "convex/react";
+import { useConvex, useMutation, useQuery } from "convex/react";
 const api = anyApi;
 export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void }) {
   const [secret,setSecret] = useState("");
@@ -15,6 +17,11 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [x,setX] = useState("50");
   const [y,setY] = useState("50");
   const [points,setPoints] = useState("5");
+  const awardArchive=useMutation(api.admin.carryArchiveKey);
+  const [recipient,setRecipient]=useState("");
+  const [slot,setSlot]=useState("1");
+  const [rewardCode,setRewardCode]=useState("");
+  const [rewardValue,setRewardValue]=useState("1");
   const [fieldCode,setFieldCode] = useState("");
   const [unique,setUnique] = useState(true);
   const [objectId,setObjectId] = useState("");
@@ -49,6 +56,11 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const [storeRewardAmount,setStoreRewardAmount] = useState("1");
   const [storeStockLimit,setStoreStockLimit] = useState("");
   const [storeTeamLimit,setStoreTeamLimit] = useState("");
+  const [newTeamName,setNewTeamName] = useState("");
+  const [encounterGameId,setEncounterGameId] = useState("");
+  const [encounterTeamId,setEncounterTeamId] = useState("");
+  const [encounterAppTeamId,setEncounterAppTeamId] = useState("");
+  const [launchHtml,setLaunchHtml] = useState("");
 
   const login = useMutation(api.admin.login);
   const logout = useMutation(api.admin.logout);
@@ -70,17 +82,99 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
   const createStoreItem = useMutation(api.admin.createStoreItem);
   const setStoreItemActive = useMutation(api.admin.setStoreItemActive);
   const auctionOverview = useQuery(api.admin.auctionOverview, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
-  const liveDispatch = useQuery(api.admin.liveDispatch, enabled && token ? {adminToken:token} : "skip") as any;
+  const client = useConvex();
+  const [dispatchOpen,setDispatchOpen] = useState(true);
+  const [snapshot,setSnapshot] = useState<{key:string,data:any}>();
+  const dispatchData = enabled && dispatchOpen && snapshot?.key===token ? snapshot.data : undefined;
+  useEffect(()=>{
+    setSnapshot(undefined);
+    if(!enabled || !token || !dispatchOpen) return;
+    let closed=false, busy=false;
+    const load=async()=>{
+      if(closed || busy || document.hidden) return;
+      busy=true;
+      try {
+        const data=await client.query(api.admin.liveDispatch,{adminToken:token});
+        if(!closed)setSnapshot({key:token,data});
+      } catch {
+        if(!closed)setSnapshot(undefined);
+      } finally {busy=false;}
+    };
+    void load();
+    const timer=setInterval(load,30000);
+    document.addEventListener("visibilitychange",load);
+    return ()=>{closed=true;clearInterval(timer);document.removeEventListener("visibilitychange",load);};
+  },[enabled,token,client,dispatchOpen]);
+  const [clock,setClock]=useState(Date.now);
+  const [person,setPerson]=useState("all");
+  useEffect(()=>{
+    if(!enabled)return;
+    const update=()=>setClock(Date.now());
+    const timer=window.setInterval(update,10000);
+    window.addEventListener("focus",update);
+    return ()=>{clearInterval(timer);window.removeEventListener("focus",update);};
+  },[enabled]);
+  const liveDispatch=dispatchView(dispatchData,clock);
+  const selectedPoints=(liveDispatch?.players??[]).filter((p:any)=>(dispatchTeamFilter==="all"||p.teamId===dispatchTeamFilter)&&(person==="all"||person===p.playerId));
   const activityLog = useQuery(api.admin.activityLog, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
   const adminCancelAuction = useMutation(api.economy.adminCancelAuction);
+  const createAppTeam = useMutation(api.admin.createTeam);
+  const linkEncounterTeam = useMutation(api.admin.linkEncounterTeam);
+  const issueEncounterLaunchTicket = useMutation(api.admin.issueEncounterLaunchTicket);
+  const encounterLinks = useQuery(api.admin.encounterTeamLinksOverview, enabled && token ? {adminToken:token} : "skip") as any[] | undefined;
+  const reassignEncounterLink = useMutation(api.admin.reassignEncounterTeamLink);
+  const revokeEncounterLink = useMutation(api.admin.revokeEncounterTeamLink);
 
   const run = async (fn:()=>Promise<any>, message:string) => { try { await fn(); onNotice(message); } catch(e) { onNotice(e instanceof Error ? e.message : "Ошибка"); } };
   if (!enabled) return <section className="panel content"><div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Вход администратора</h2><p>Ключ проверяется сервером и не сохраняется в браузере.</p><label>ADMIN_SECRET<input type="password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={!secret} onClick={async()=>{try{const result = await login({adminSecret:secret});setToken(result.token);setSecret("");setEnabled(true);}catch(e){onNotice(e instanceof Error?e.message:"Ошибка проверки ключа");}}}>Открыть панель</button></section>;
   if (!data) return <section className="panel content"><h2>Загрузка панели…</h2><button onClick={()=>{void logout({adminToken:token});setEnabled(false);setToken("");setSecret("");}}>Закрыть</button></section>;
   return <section className="panel content">
-    <div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Управление операцией</h2>
+    <div className="eyebrow">ПАНЕЛЬ ОРГАНИЗАТОРА</div><h2>Управление операцией</h2><Roster343 token={token} game={data.config}/><MoscowPanel token={token}/>{data.config?.mandatoryGps&&<p>GPS обязателен для каждого устройства. Допуск с 21:50, старт в 22:00 по Миассу. Включите запуск по расписанию заранее.</p>}
     <div className="rank"><span>Объекты: <b>{data.objects.length}</b></span><span>Команды: <b>{data.teams.length}</b></span><span>Статус: <b>{data.config?.status || "setup"}</b></span></div>
+    <details open={dispatchOpen} onToggle={e=>setDispatchOpen(e.currentTarget.open)} className="enDispatch">
+      <summary>Диспетчерская GPS · обновление раз в 30 с · {liveDispatch?.active?(clock<liveDispatch.startsAt?"Проверка GPS":"Игра идёт"):"Ожидание"}</summary>
+      {!liveDispatch?<p>Подключаемся…</p>:!liveDispatch.active?<p>Вне игрового времени координаты скрыты.</p>:<>
+        {liveDispatch.mandatoryGps&&<p>GPS подтверждён у {liveDispatch.roster.filter((p:any)=>p.hasPass&&liveDispatch.players.some((f:any)=>f.playerId===p.playerId&&f.age<120000)).length} из {liveDispatch.roster.length} зарегистрированных игроков. Состояние на момент последнего обновления.</p>}
+        <p>Профилей {liveDispatch.roster.length} · свежих точек {liveDispatch.players.filter((p:any)=>p.signalStatus==="fresh").length} · без координат {liveDispatch.roster.length-liveDispatch.players.length}</p>
+        <div className="enChoices">
+        <label>Команда<select value={dispatchTeamFilter} onChange={e=>{setDispatchTeamFilter(e.target.value);setPerson("all")}}>
+          <option value="all">Все команды</option>
+          {liveDispatch.teams.map((team:any)=><option key={team.teamId} value={team.teamId}>{team.teamName} · {liveDispatch.players.filter((p:any)=>p.teamId===team.teamId).length}/{team.activePlayerCount}</option>)}
+        </select></label>
+        <label>Позывной<select value={person} onChange={e=>setPerson(e.target.value)}>
+          <option value="all">Все игроки</option>
+          {liveDispatch.roster.filter((p:any)=>dispatchTeamFilter==="all"||p.teamId===dispatchTeamFilter).map((p:any)=><option key={p.playerId} value={p.playerId}>{p.playerName} · {liveDispatch.teams.find((t:any)=>t.teamId===p.teamId)?.teamName}</option>)}
+        </select></label></div>
+        {selectedPoints.length?<Suspense fallback={<p>Загружаем карту…</p>}><DispatchMap players={selectedPoints}/></Suspense>:<p>Для выбранных игроков нет свежих координат.</p>}
+        <p>До 2 мин — свежий сигнал. До 10 мин — последняя известная позиция. Затем метка скрывается. Выберите позывной, чтобы приблизить игрока.</p>
+        {liveDispatch.teams.filter((team:any)=>dispatchTeamFilter==="all"||team.teamId===dispatchTeamFilter).map((team:any)=>{
+          const list=liveDispatch.roster.filter((p:any)=>p.teamId===team.teamId&&(person==="all"||person===p.playerId));
+          if(person!=="all"&&!list.length)return null;
+          return <div key={team.teamId}><h4>{team.teamName} · {list.length}</h4>
+            {!list.length&&<p>Нет зарегистрированных игроков</p>}
+            {list.map((p:any)=>{
+              const fix=selectedPoints.find((x:any)=>x.playerId===p.playerId);
+              return <div className="rank" key={p.playerId}>
+                <button onClick={()=>setPerson(person===p.playerId?"all":p.playerId)}>{p.playerName}</button>
+                {liveDispatch.mandatoryGps&&<b>{p.hasPass&&fix&&fix.age<120000?"GPS подтверждён":"Нет допуска"}</b>}
+                {fix?<span><b style={{color:fix.signalStatus==="fresh"?"#23ad86":"#c88729"}}>{fix.signalStatus==="fresh"?"Свежая":"Устаревает"}</b> · {Math.round(fix.age/1000)} с · ±{Math.ceil(fix.accuracy)} м<br/><small>{fix.latitude.toFixed(5)}, {fix.longitude.toFixed(5)}</small></span>:<span>Нет координат</span>}
+              </div>})}</div>
+        })}
+      </>}
+    </details>
+    <details><summary>Досье команд · последние 50 версий ({data.dossiers?.length??0})</summary>
+      {data.dossiers?.map((row:any)=><article className="panel" key={row.id}><b>{row.team} · {new Date(row.submittedAt).toLocaleString("ru-RU")}</b>
+      <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{row.claim}</p><small>Улики · {row.documents.join(", ")||"нет"}</small></article>)}
+    </details>
+    <details><summary>Перенос семи ключей из Старгорода</summary>
+      <p>Проверьте результат команды в первой части. Каждый ключ открывает документы с соответствующим обозначением KEY-01 … KEY-07.</p>
+      <label>Получатель ключа<select value={recipient} onChange={e=>setRecipient(e.target.value)}><option value="">Выберите команду</option>{data.teams.filter((t:any)=>t.active).map((t:any)=><option key={t._id} value={t._id}>{t.name}</option>)}</select></label>
+      <label>Номер ключа<select value={slot} onChange={e=>setSlot(e.target.value)}>{[1,2,3,4,5,6,7].map(i=><option key={i} value={i}>KEY-0{i}</option>)}</select></label>
+      <button disabled={!recipient} onClick={()=>run(async()=>{const result=await awardArchive({adminToken:token,teamId:recipient,slot:Number(slot)});if(result.duplicate)throw new Error("Этот ключ уже есть у команды");setRecipient("")},"Ключ перенесён")}>Выдать подтверждённый ключ</button>
+    </details>
     <h3>Создать объект карты</h3>
+    <label>Награда за подтверждённый захват<select value={rewardCode} onChange={e=>setRewardCode(e.target.value)}><option value="">Без начисления ресурсов</option>{[...(settlementData?.resources??[]),...(settlementData?.specialResources??[])].map((r:any)=><option key={r.code} value={r.code}>{r.name} ({r.code})</option>)}</select></label>
+    {rewardCode&&<label>Сумма начисления<input type="number" min="1" step="1" value={rewardValue} onChange={e=>setRewardValue(e.target.value)}/></label>}
     <div className="questions">
       <label>Код<input value={code} onChange={e=>setCode(e.target.value)} placeholder="M-01"/></label>
       <label>Название<input value={title} onChange={e=>setTitle(e.target.value)} placeholder="Папка аукциона"/></label>
@@ -91,47 +185,54 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       <label>Полевой код (наносится на точку)<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)} placeholder="Например, MOSKVA27"/></label>
       <label><input type="checkbox" checked={unique} onChange={e=>setUnique(e.target.checked)}/> Уникальный объект</label>
     </div>
-    <button className="primary" onClick={()=>run(async()=>{if(fieldCode.trim().length<4)throw new Error("Укажите полевой код длиной не менее 4 символов");await create({adminToken:token,code,title,kind,x:Number(x),y:Number(y),points:Number(points),unique,fieldCode,status:"available"});setCode("");setTitle("");setFieldCode("");},"Объект добавлен")}>Добавить объект</button>
+    <button className="primary" onClick={()=>run(async()=>{if(fieldCode.trim().length<4)throw new Error("Укажите полевой код длиной не менее 4 символов");await create({adminToken:token,code,title,kind,x:Number(x),y:Number(y),points:Number(points),unique,fieldCode,status:"available",...(rewardCode?{reward:{resourceCode:rewardCode,amount:Number(rewardValue)}}:{})});setRewardCode("");setCode("");setTitle("");setFieldCode("");},"Объект добавлен")}>Добавить объект</button>
     <h3>Объекты</h3>
-    {data.objects.map((o:any)=><div className="rank" key={o._id}><span><b>{o.code}</b> — {o.title}<br/><small>{o.x}%, {o.y}% · {o.points} стат. очков · {o.loot.length} предметов · {o.status}</small></span><button onClick={()=>run(()=>update({adminToken:token,objectId:o._id,status:o.status==="locked"?"available":o.status==="available"?"locked":"available"}),"Статус объекта изменён")}>{o.status==="locked"?"Открыть":o.status==="taken"?"Сбросить":"Закрыть"}</button><button onClick={()=>setObjectId(o._id)}>Добавить предмет</button></div>)}
+    {data.objects.map((o:any)=><div className="rank" key={o._id}><span><b>{o.code}</b> — {o.title}<br/><small>{o.x}%, {o.y}% · {o.points} стат. очков · {o.reward&&("+"+o.reward.amount+" "+o.reward.resourceCode+" · ")}{o.loot.length} предметов · {o.status}</small></span><button onClick={()=>run(()=>update({adminToken:token,objectId:o._id,status:o.status==="locked"?"available":o.status==="available"?"locked":"available"}),"Статус объекта изменён")}>{o.status==="locked"?"Открыть":o.status==="taken"?"Сбросить":"Закрыть"}</button><button onClick={()=>setObjectId(o._id)}>Добавить предмет</button></div>)}
     {objectId && <div className="panel"><h3>Предмет к объекту</h3><label>Название<input value={lootTitle} onChange={e=>setLootTitle(e.target.value)}/></label><label>Описание<input value={lootDescription} onChange={e=>setLootDescription(e.target.value)}/></label><label>Содержимое документа (если есть)<textarea value={documentContent} onChange={e=>setDocumentContent(e.target.value)} rows={5} placeholder="Полный текст секретного документа"/></label><label>Код ключа для открытия (необязательно)<input value={requiredBonusKeyCode} onChange={e=>setRequiredBonusKeyCode(e.target.value)} placeholder="KEY-01 … KEY-07"/></label><div className="questions"><label>Категория<select value={lootCategory} onChange={e=>setLootCategory(e.target.value as any)}><option value="document">Документ</option><option value="finance">Финансы</option><option value="identity">Личность</option><option value="key">Ключ</option><option value="evidence">Доказательство</option><option value="false_lead">Ложный след</option></select></label><label>Вес<input type="number" value={lootWeight} onChange={e=>setLootWeight(e.target.value)}/></label></div><button className="primary" onClick={()=>run(async()=>{await addLoot({adminToken:token,objectId,title:lootTitle,description:lootDescription,category:lootCategory,weight:Number(lootWeight),documentContent:documentContent||undefined,requiredBonusKeyCode:requiredBonusKeyCode||undefined});setLootTitle("");setLootDescription("");setDocumentContent("");setRequiredBonusKeyCode("");setObjectId("");},"Предмет добавлен")}>Сохранить предмет</button></div>}
+    <h3>Создать команду приложения для теста</h3>
+    <p>Создаётся отдельная команда с нулевым балансом. Секреты команды в браузер не выводятся.</p>
+    <div className="questions">
+      <label>Название команды<input value={newTeamName} onChange={e=>setNewTeamName(e.target.value)} maxLength={40} placeholder="Например, Тестовая команда 1"/></label>
+    </div>
+    <button className="primary" disabled={newTeamName.trim().length<2||newTeamName.trim().length>40} onClick={()=>run(async()=>{await createAppTeam({adminToken:token,name:newTeamName});setNewTeamName("");}, "Команда приложения создана")}>Создать команду</button>
     <h3>Команды</h3>{data.teams.map((t:any)=><div className="rank" key={t._id}><span>{t.name} · {t.score} стат. очков</span><button onClick={()=>run(()=>setTeam({adminToken:token,teamId:t._id,active:!t.active}),"Статус команды изменён")}>{t.active?"Отключить":"Включить"}</button></div>)}
+
+    <h3>Интеграция с Encounter: персональный запуск команды</h3>
+    <p>Укажи ID команды из состава игры Encounter и соответствующую команду приложения. Сначала фиксируется проверенная связь, затем создаётся секретная ссылка. Ссылка действует 72 часа и может открываться на нескольких устройствах команды; не публикуй её в общем доступе.</p>
+    <div className="questions">
+      <label>ID игры Encounter<input value={encounterGameId} onChange={e=>setEncounterGameId(e.target.value)} placeholder="ID тестовой игры" /></label>
+      <label>ID команды Encounter<input value={encounterTeamId} onChange={e=>setEncounterTeamId(e.target.value)} placeholder="ID из списка участников Encounter" /></label>
+      <label>Команда приложения<select value={encounterAppTeamId} onChange={e=>setEncounterAppTeamId(e.target.value)}><option value="">Выберите команду</option>{data.teams.filter((t:any)=>t.active).map((t:any)=><option key={t._id} value={t._id}>{t.name}</option>)}</select></label>
+    </div>
+    <button className="primary" disabled={!/^[0-9]{1,20}$/.test(encounterGameId)||!/^[0-9]{1,20}$/.test(encounterTeamId)||!encounterAppTeamId} onClick={()=>run(async()=>{
+      await linkEncounterTeam({adminToken:token,encounterGameId,encounterTeamId,teamId:encounterAppTeamId as any});
+      const result=await issueEncounterLaunchTicket({adminToken:token,encounterGameId,encounterTeamId,expiresInHours:72});
+      const url=window.location.origin+"/level#ticket="+result.ticket;
+      setLaunchHtml('<iframe src="'+url+'" title="Игровой интерфейс Encounter" width="100%" height="760" style="border:0" allow="geolocation"></iframe>');
+    },"Персональная ссылка запуска создана")}>Подтвердить связь и создать ссылку</button>
+    <h4>Существующие связи Encounter</h4>
+    {!encounterLinks ? <p>Загрузка связей…</p> : encounterLinks.length === 0 ? <p>Связей пока нет.</p> : encounterLinks.map((link:any)=><div className="rank" key={link._id}>
+      <span><b>Игра {link.encounterGameId} · команда {link.encounterTeamId}</b><br/>
+        <small>Команда приложения: {link.teamName} · {link.status === "verified" ? "подтверждена" : link.status === "revoked" ? "отозвана" : "ожидает проверки"} · {link.teamActive ? "активна" : "отключена"}</small>
+      </span>
+      {link.status === "verified" && <>
+        <button disabled={!encounterAppTeamId || encounterAppTeamId === link.teamId} onClick={()=>run(async()=>{
+          if(!window.confirm(`Переназначить связь игры ${link.encounterGameId}, команды ${link.encounterTeamId} с «${link.teamName}» на выбранную команду приложения?`)) return;
+          await reassignEncounterLink({adminToken:token,linkId:link._id,teamId:encounterAppTeamId as any});
+        },"Связь переназначена")}>Переназначить на выбранную команду</button>
+        <button onClick={()=>run(async()=>{
+          if(!window.confirm(`Отозвать связь игры ${link.encounterGameId}, команды ${link.encounterTeamId}?`)) return;
+          await revokeEncounterLink({adminToken:token,linkId:link._id});
+        },"Связь отозвана")}>Отвязать</button>
+      </>}
+    </div>)}
+    {launchHtml && <div className="panel"><b>HTML для персонального задания Encounter</b><p>Вставь этот код в HTML первого задания, назначенного только указанной команде. Ссылка — секретный ключ команды.</p><textarea readOnly value={launchHtml} rows={4} /><button onClick={()=>{void navigator.clipboard?.writeText(launchHtml).then(()=>onNotice("HTML скопирован")).catch(()=>onNotice("Не удалось скопировать автоматически — выдели текст вручную"));}}>Скопировать HTML</button></div>}
+
     <h3>Состояние игры</h3>
-    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
-    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра запущена")}>Запустить</button>
-    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:Date.now(),endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
+    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"setup",startsAt:data.config?.mandatoryGps?data.config.startsAt:Date.now(),endsAt:data.config?.mandatoryGps?data.config.endsAt:Date.now()+14400000,inventoryLimit:12}),"Режим подготовки")}>Подготовка</button>
+    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"live",startsAt:data.config?.mandatoryGps?data.config.startsAt:Date.now(),endsAt:data.config?.mandatoryGps?data.config.endsAt:Date.now()+14400000,inventoryLimit:12}),data.config?.mandatoryGps?"Старт по расписанию разрешён":"Игра запущена")}>{data.config?.mandatoryGps?"Разрешить старт по расписанию":"Запустить"}</button>
+    <button onClick={()=>run(()=>setStatus({adminToken:token,title:"Двенадцать стульев. Часть II. В Москве",status:"finished",startsAt:data.config?.mandatoryGps?data.config.startsAt:Date.now(),endsAt:data.config?.mandatoryGps?data.config.endsAt:Date.now()+14400000,inventoryLimit:12}),"Игра завершена")}>Завершить</button>
 
-
-    <h3>Диспетчерская: геопозиции игроков</h3>
-    <p>Показываются только последние точки, которые игроки отправили вручную. Фоновое отслеживание не используется. Данные доступны только организатору во время активной игры.</p>
-    {!liveDispatch ? <p>Загрузка геопозиций…</p> : !liveDispatch.active ? <p>Игра не активна. Геопозиции скрыты.</p> : <>
-      <div className="rank"><span>Команд в игре</span><b>{liveDispatch.teams.length}</b><span>Игроков с актуальной точкой</span><b>{liveDispatch.players.length}</b></div>
-      <h4>Сводка по командам</h4>
-      {liveDispatch.teams.map((team:any)=><div className="rank" key={team.teamId}>
-        <span><b>{team.teamName}</b><br/><small>Игроков: {team.activePlayerCount} · передали точку: {team.sharingPlayerCount}
-          {team.lastReceivedAt ? ` · последняя: ${new Date(team.lastReceivedAt).toLocaleTimeString()}` : " · координат нет"}</small></span>
-        <b>{team.signalStatus === "fresh" ? "Сигнал свежий" : team.signalStatus === "aging" ? "Сигнал устаревает" : "Нет сигнала"}</b>
-      </div>)}
-      <h4>Карта последних точек</h4>
-      <label>Показать команду
-        <select value={dispatchTeamFilter} onChange={e=>setDispatchTeamFilter(e.target.value)}>
-          <option value="all">Все команды</option>
-          {liveDispatch.teams.map((team:any)=><option key={team.teamId} value={team.teamId}>{team.teamName}</option>)}
-        </select>
-      </label>
-      {(() => {
-        const points = liveDispatch.players.filter((p:any)=>dispatchTeamFilter==="all" || p.teamId===dispatchTeamFilter);
-        return points.length
-          ? <Suspense fallback={<p>Загружаем карту…</p>}><DispatchMap players={points} /></Suspense>
-          : <p>Для выбранной команды нет актуальных координат.</p>;
-      })()}
-      <p><small>Карта показывает только последние добровольно отправленные координаты. История перемещений не собирается; точки старше 10 минут скрываются.</small></p>
-      <h4>Последние координаты</h4>
-      {liveDispatch.players.filter((p:any)=>dispatchTeamFilter==="all" || p.teamId===dispatchTeamFilter).length === 0 ? <p>Пока нет игроков, добровольно передавших координаты.</p> : liveDispatch.players.filter((p:any)=>dispatchTeamFilter==="all" || p.teamId===dispatchTeamFilter).map((player:any)=><div className="rank" key={player.playerId}>
-        <span><b>{player.teamName}</b> · {player.playerName}<br/><small>{player.signalStatus === "fresh" ? "Свежая точка" : "Точка старше 2 минут"} · точность ±{Math.round(player.accuracy)} м · получено {new Date(player.receivedAt).toLocaleTimeString()}</small></span>
-        <a href={`https://www.openstreetmap.org/?mlat=${player.latitude}&mlon=${player.longitude}#map=17/${player.latitude}/${player.longitude}`} target="_blank" rel="noreferrer">Открыть карту</a>
-      </div>)}
-    </>}
 
     <h3>Журнал действий</h3>
     <p>Последние 100 записанных событий. Журнал показывает только действия, которые приложение действительно сохранило; отсутствие события не означает, что действие не происходило.</p>
@@ -295,4 +396,14 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
 
     <button onClick={()=>{void logout({adminToken:token});setEnabled(false);setToken("");setSecret("");}}>Закрыть панель</button>
   </section>;
+}
+
+function dispatchView(data:any,now:number){
+  if(!data?.active)return data;
+  if(now>=data.endsAt)return {active:false};
+  const players=data.players.map((p:any)=>{
+    const age=Math.max(0,now-Math.min(p.measuredAt,p.receivedAt));
+    return {...p,age,signalStatus:age<=120000?"fresh":"aging"};
+  }).filter((p:any)=>p.age<600000);
+  return {...data,players,roster:data.roster??players};
 }

@@ -1,41 +1,63 @@
+import { useEffect, useRef, useState } from "react";
+import { readStoredValue } from "./storage";
+import { useMutation } from "convex/react";
+import { anyApi } from "convex/server";
 import App from "./App";
+import { writeStoredValue } from "./storage";
+
+const api = anyApi;
 
 /**
- * Entry point intended to be opened as an Encounter level iframe.
- * URL parameters are displayed for diagnostics only. They are NOT trusted
- * for authentication or team association; those require a server-side handshake.
+ * Encounter launch URL carries a bearer ticket in the fragment (#ticket=...).
+ * Fragments are not sent in HTTP requests or referrers. Remove it from browser
+ * history before exchanging it, then keep only a per-device session token.
  */
 export default function EncounterLevel() {
-  const params = new URLSearchParams(window.location.search);
-  const gameId = params.get("gameId") || "";
-  const levelId = params.get("levelId") || "";
-  const teamId = params.get("teamId") || "";
+  const exchange = useMutation(api.admin.exchangeEncounterLaunchTicket);
+  const [session, setSession] = useState<{ token: string; name: string } | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const exchangePromise = useRef<Promise<any> | null>(null);
 
-  return (
-    <main className="encounter-level-shell">
-      <header className="encounter-level-header">
-        <div>
-          <div className="eyebrow">ENCOUNTER · ИГРОВОЙ ИНТЕРФЕЙС</div>
-          <h1>Игровой уровень</h1>
-          <p>Дополнительные игровые инструменты команды</p>
-        </div>
-        <span className="encounter-level-status">ТЕСТОВЫЙ РЕЖИМ</span>
-      </header>
+  useEffect(() => {
+    const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const ticket = fragment.get("ticket") || "";
+    if (ticket) {
+      // The promise is shared across React StrictMode effect replays, preventing
+      // duplicate sessions and avoiding a permanently stuck loading screen.
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      if (!exchangePromise.current) exchangePromise.current = exchange({ ticket });
+      void exchangePromise.current.then((result: any) => {
+        const savedToken = writeStoredValue("encounter_team_token", result.teamToken);
+        const savedName = writeStoredValue("encounter_team_name", result.teamName);
+        // Third-party storage can be blocked inside Encounter's iframe (notably
+        // in mobile privacy modes). Keep this device's session in React memory.
+        // The reusable team ticket can mint a fresh session if the iframe reloads.
+        setSession({ token: result.teamToken, name: result.teamName });
+        setLoading(false);
+      }).catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : "Не удалось подтвердить ссылку запуска");
+        setLoading(false);
+      });
+    } else if (readStoredValue("encounter_team_token")) {
+      setLoading(false);
+    } else {
+      setError("Нет ссылки запуска для вашей команды. Откройте персональную ссылку из первого задания Encounter.");
+      setLoading(false);
+    }
+  }, [exchange]);
 
-      <section className="encounter-level-context" aria-label="Контекст запуска">
-        <b>Контекст запуска</b>
-        <span>Игра: {gameId || "не передана"}</span>
-        <span>Уровень: {levelId || "не передан"}</span>
-        <span>Команда: {teamId || "не передана"}</span>
-        <p>
-          Эти значения получены из адресной строки и пока не подтверждены Encounter.
-          Они не используются для входа, выдачи прав или привязки команды.
-        </p>
-      </section>
+  if (loading) {
+    return <main className="app-shell"><section className="panel content"><h2>Подключаем команду…</h2><p>Проверяем персональную ссылку и открываем игровой интерфейс.</p></section></main>;
+  }
 
-      <div className="encounter-level-app">
-        <App encounterMode />
-      </div>
-    </main>
-  );
+  if (error) {
+    return <main className="app-shell"><section className="panel content"><h2>Не удалось открыть игру</h2><p role="alert">{error}</p><p>Вернитесь в первое задание Encounter и откройте персональную ссылку команды ещё раз.</p></section></main>;
+  }
+
+  if (session || readStoredValue("encounter_team_token")) {
+    return <App encounterMode initialTeamToken={session?.token} initialTeamName={session?.name} />;
+  }
+
+  return <main className="app-shell"><section className="panel content"><h2>Нет доступа к игре</h2><p>Откройте персональную ссылку из первого задания Encounter.</p></section></main>;
 }

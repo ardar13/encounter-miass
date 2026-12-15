@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import L from "leaflet";
-import { MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
+import { Circle, MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
 
 type DispatchPlayer = {
   playerId: string;
@@ -21,7 +21,7 @@ function teamColor(name: string) {
 }
 
 function playerIcon(player: DispatchPlayer) {
-  const color = teamColor(player.teamName);
+  const color = player.signalStatus==="aging"?"#bc782c":teamColor(player.teamName);
   return L.divIcon({
     className: "dispatch-marker-shell",
     html: `<span class="dispatch-marker" style="--marker-color:${color}"></span>`,
@@ -33,13 +33,13 @@ function playerIcon(player: DispatchPlayer) {
 
 function FitPoints({ players }: { players: DispatchPlayer[] }) {
   const map = useMap();
-  const pointSignature = players.map((p) => `${p.playerId}:${p.latitude}:${p.longitude}`).join("|");
+  const pointSignature = players.map((p) => `${p.playerId}`).join("|");
   useEffect(() => {
     if (!players.length) return;
     const bounds = L.latLngBounds(players.map((p) => [p.latitude, p.longitude] as [number, number]));
     if (players.length === 1) map.setView(bounds.getCenter(), 16);
     else map.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
-  }, [map, pointSignature]);
+  }, [map, pointSignature, players.length===1 ? players[0].receivedAt : null]);
   return null;
 }
 
@@ -59,6 +59,7 @@ export default function DispatchMap({ players }: { players: DispatchPlayer[] }) 
           maxZoom={19}
         />
         <FitPoints players={players} />
+        {players.length===1&&<Circle center={[players[0].latitude,players[0].longitude]} radius={players[0].accuracy} interactive={false} />}
         {players.map((player) => (
           <Marker
             key={player.playerId}

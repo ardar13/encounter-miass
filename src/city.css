@@ -1,0 +1,23 @@
+.city{--gold:#ffcf74;margin-top:12px}
+.cityTools,.cityKey{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 0}
+.cityTools strong{font:700 13px Georgia,serif;color:var(--gold);letter-spacing:.14em;margin-right:auto}
+.cityTools button,.cityChoice{background:#1b303a;border:1px solid #495762;color:#fff4d6;font-size:13px;border-radius:7px;min-height:40px;padding:7px 10px}
+.cityTools button[aria-pressed=true]{background:var(--gold);color:#15252b;font-weight:bold}
+.cityTools button:disabled{opacity:.42}
+.citySurface{isolation:isolate;position:relative;width:100%;height:clamp(340px,56svh,620px);border-radius:10px;overflow:hidden;background:#10212d}
+.city .cityPin{display:grid;place-items:center;min-width:32px;width:32px;height:32px;padding:0;border-radius:50%;background:#ffcf74;border:2px solid #fff3cc;box-shadow:0 2px 6px #000b;font:bold 14px Arial,sans-serif;color:#14222c}
+.cityPin[data-kind=complex]{background:#ceafff}.cityPin[data-kind=archive]{background:#79dafa}.cityPin[data-kind=busy]{background:#ff8857}.cityPin[data-kind=done]{background:#6ad7a8}.cityPin[data-kind=off]{background:#9daab3}
+.cityPin[aria-pressed=true]{outline:3px solid white;outline-offset:3px;z-index:5}
+.cityKey,.city p{font-size:12px;color:#c1ced5;gap:6px 12px}
+.cityKey span:first-child{color:#ffcf74}.cityKey span:nth-child(2){color:#ceafff}.cityKey span:nth-child(3){color:#79dafa}.cityKey span:nth-child(4){color:#ff8857}.cityKey span:last-child{color:#6ad7a8}
+.cityChoice{width:100%;margin-top:7px}
+.city .leaflet-tile-pane{filter:invert(1) hue-rotate(173deg) brightness(.91) saturate(.55)}
+.city .maplibregl-ctrl-attrib a,.city .maplibregl-ctrl-attrib{color:#192f33}
+@media(max-width:600px){.cityTools strong{font-size:11px}.cityTools button{padding:7px 8px}.cityTools small{width:100%}.citySurface{height:48svh;min-height:320px}}
+.crewBar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.crewBar button{background:#122c36;border:1px solid #337386;color:#a8f4ff;min-height:37px;padding:7px 10px;font-size:12px;border-radius:8px;max-width:100%;overflow-wrap:anywhere}
+.crewBar button[aria-pressed=true]{color:#102126;background:#91e7e5}
+.crewBar p{margin:0;width:100%;font-size:11px}
+.crewPin{display:block;color:#a8fffc;background:#0b2834ee;font:600 12px Arial,sans-serif;line-height:20px;white-space:nowrap;max-width:110px;width:max-content;text-overflow:ellipsis;overflow:hidden;padding:0 6px;border:1px solid #4fdad4;border-radius:6px;pointer-events:none}
+.city .crewWrap{pointer-events:none}.crewWrap .crewPin{transform:translateY(-100%)}
+.city .maplibregl-marker.cityPin{z-index:2}

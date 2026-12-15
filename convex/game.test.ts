@@ -50,14 +50,27 @@ describe("public game data access", () => {
       .rejects.toThrow("Команда не найдена или отключена");
   });
 
-  it("hides map and capture ranking until the game is live", async () => {
-    const { t, token } = await setup({ status: "setup" });
-    expect(await t.query(api.game.listMapObjects, { teamToken: token })).toEqual([]);
+  it("allows map preview when live status is outside the configured time window, but keeps capture disabled", async () => {
+    const { t, token, objectId } = await setup({
+      status: "live",
+      startsAt: Date.now() + 60_000,
+      endsAt: Date.now() + 3_600_000,
+    });
+    const map = await t.query(api.game.listMapObjects, { teamToken: token });
+    expect(map).toHaveLength(1);
+    expect(map[0]).toMatchObject({ _id: objectId, claimEnabled: false });
+  });
+
+  it("allows authenticated teams to preview the map during setup without enabling captures", async () => {
+    const { t, token, objectId } = await setup({ status: "setup" });
+    const map = await t.query(api.game.listMapObjects, { teamToken: token });
+    expect(map).toHaveLength(1);
+    expect(map[0]).toMatchObject({ _id: objectId, code: "TEST-01", claimEnabled: false });
     expect(await t.query(api.game.captureStats, { teamToken: token })).toEqual([]);
   });
 
-  it("hides map and ranking when multiple game configurations exist", async () => {
-    const { t, token } = await setup();
+  it("allows safe map preview but disables capture when multiple game configurations exist", async () => {
+    const { t, token, objectId } = await setup();
     await t.run(async (ctx) => {
       const now = Date.now();
       await ctx.db.insert("gameConfig", {
@@ -65,16 +78,34 @@ describe("public game data access", () => {
         startsAt: now - 60_000, endsAt: now + 60_000, inventoryLimit: 12,
       });
     });
-    expect(await t.query(api.game.listMapObjects, { teamToken: token })).toEqual([]);
+    const map = await t.query(api.game.listMapObjects, { teamToken: token });
+    expect(map).toHaveLength(1);
+    expect(map[0]).toMatchObject({ _id: objectId, claimEnabled: false });
     expect(await t.query(api.game.captureStats, { teamToken: token })).toEqual([]);
   });
 
-  it("hides map and capture ranking after the configured game end", async () => {
-    const { t, token } = await setup({
+  it("allows map preview without a game configuration and disables capture", async () => {
+    const { t, token, objectId } = await setup({ config: false });
+    const map = await t.query(api.game.listMapObjects, { teamToken: token });
+    expect(map).toHaveLength(1);
+    expect(map[0]).toMatchObject({ _id: objectId, claimEnabled: false });
+  });
+
+  it("keeps authenticated map preview visible after game end while disabling capture", async () => {
+    const { t, token, objectId } = await setup({
       startsAt: Date.now() - 120_000, endsAt: Date.now() - 60_000,
     });
-    expect(await t.query(api.game.listMapObjects, { teamToken: token })).toEqual([]);
+    const map = await t.query(api.game.listMapObjects, { teamToken: token });
+    expect(map).toHaveLength(1);
+    expect(map[0]).toMatchObject({ _id: objectId, claimEnabled: false });
     expect(await t.query(api.game.captureStats, { teamToken: token })).toEqual([]);
+  });
+
+  it("keeps authenticated map preview visible for finished games while disabling capture", async () => {
+    const { t, token, objectId } = await setup({ status: "finished" });
+    const map = await t.query(api.game.listMapObjects, { teamToken: token });
+    expect(map).toHaveLength(1);
+    expect(map[0]).toMatchObject({ _id: objectId, claimEnabled: false });
   });
 
   it("serves map and capture ranking only to an authenticated team during the live window", async () => {
@@ -82,6 +113,7 @@ describe("public game data access", () => {
     const map = await t.query(api.game.listMapObjects, { teamToken: token });
     expect(map).toHaveLength(1);
     expect(map[0]._id).toBe(objectId);
+    expect(map[0].claimEnabled).toBe(true);
     expect(await t.query(api.game.captureStats, { teamToken: token })).toHaveLength(1);
   });
 });
