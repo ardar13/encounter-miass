@@ -2,7 +2,7 @@
 // never invoke this command. Do not pipe child output to the build logs.
 import {spawnSync} from "node:child_process";
 import {randomBytes} from "node:crypto";
-import {mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
+import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
@@ -60,18 +60,52 @@ export function clientEnv(env) {
   validateRelease343({...pair,EN343_DEPLOYMENT:name});
   return pair;
 }
+// Convert failures into a closed vocabulary. Never log child output, request
+// bodies, CLI arguments, environment variables or unexpected error contents.
+export function failureHints(output) {
+  const hints = [];
+  const rules = [
+    ["permission",/permission|forbidden|403|not allowed|access denied/i],
+    ["auth",/not authorized|unauthorized|authentication|invalid.*key|401\b/i],
+    ["preview",/preview/i], ["production",/production/i], ["CI",/build environment|continuous integration|\bci\b/i],
+    ["deploy-key",/deploy.key/i], ["confirmation",/--yes|[Cc]onfirm|non.interactive|input.*tty|prompt/i],
+    ["project",/configure|project/i], ["network",/fetch failed|ECONN|ENOTFOUND|timeout/i],
+    ["argument",/unexpected argument|unknown option|missing argument|invalid option/i],
+    ["env-file",/env file|--from-file/i],["missing-variable",/environment variable/i],
+    ["build-started",/running.*(command|--cmd)|scripts\/provision-343.mjs --build/i],
+    ["bundle",/bundl|esbuild|analyzing/i],["typecheck",/typecheck|type check|error TS/i],
+    ["schema",/schema|index.*conflict/i],["module",/import |missing module|not found|cannot find/i],
+    ["function",/function/i],["limit",/limit exceeded|quota|billing/i],
+    ["push",/push|upload/i],["components",/component/i],["version",/node version|outdated/i],
+    ["uninitialized",/not initialized|not yet deployed|never deployed/i],
+    ["override",/override|overrid|safety|disable.*check/i],
+    ["url",/origin|\.convex\.cloud|deployment.?url/i],
+    ["command",/command failed|failed to run/i],
+  ];
+  for (const [label,pattern] of rules) if (pattern.test(output)) hints.push(label);
+  return hints.join(",") || "unknown";
+}
 function child(command,args,env,label) {
   const result=spawnSync(command,args,{env,stdio:["ignore","pipe","pipe"],encoding:"utf8",
     timeout:240000,maxBuffer:8*1024*1024});
-  check(result.status===0,label);
+  if(result.status!==0) {
+    const hints=failureHints((result.stderr||"")+"\n"+(result.stdout||""));
+    if(command==="npm" && env.ENCOUNTER_RELEASE==="343") {
+      // Only a fixed classification can cross the child process boundary.
+      throw Error("frontend build failed");
+    }
+    console.error("343: diagnostic", label, result.status, hints);
+    throw Error(label);
+  }
   return result.stdout.trim();
 }
 function clientBuild(env) {
   const pair=clientEnv(env);
+  writeFileSync(join(env.EN343_TEMP_DIR,"origin"),pair.VITE_CONVEX_URL,{mode:0o600});
   const clean={...env,...pair};
   for (const k of Object.keys(clean)) if (/^(CONVEX_|EN343_|ADMIN_SECRET$)/.test(k)) delete clean[k];
   child("npm",["run","build"],clean,"frontend build failed");
-  writeFileSync(join(env.EN343_TEMP_DIR,"origin"),pair.VITE_CONVEX_URL,{mode:0o600});
+  writeFileSync(join(env.EN343_TEMP_DIR,"built"),"ok",{mode:0o600});
 }
 function provision(env) {
   checkTarget(env);
@@ -88,8 +122,16 @@ function provision(env) {
     const probe='for (const name of '+JSON.stringify(tables)+') { if (await ctx.db.query(name).first()) return false; } return true;';
     check(cli("empty database check failed","run","--inline-query",probe)==="true","target has existing data");
     console.log("343: empty target confirmed");
-    cli("deployment or build failed","deploy","--cmd","node scripts/provision-343.mjs --build",
-      "--cmd-url-env-var-name","EN343_CLI_ORIGIN");
+    try {
+      cli("deployment or build failed","deploy","--cmd","node scripts/provision-343.mjs --build",
+        "--cmd-url-env-var-name","EN343_CLI_ORIGIN");
+    } finally {
+      if (existsSync(join(folder,"origin"))) {
+        const pair=clientEnv({...env,EN343_CLI_ORIGIN:readFileSync(join(folder,"origin"),"utf8")});
+        console.log("343: verified client origin",pair.VITE_CONVEX_URL);
+        console.log("343: client compiled",existsSync(join(folder,"built")));
+      } else console.log("343: no verified CLI origin yet");
+    }
     const origin=readFileSync(join(folder,"origin"),"utf8");
     clientEnv({...env,EN343_CLI_ORIGIN:origin});
     console.log("343: schema deployed, verified client origin",origin);

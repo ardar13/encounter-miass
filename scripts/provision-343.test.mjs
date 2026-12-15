@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {checkTarget,clientEnv,readRoster} from "./provision-343.mjs";
+import {checkTarget,clientEnv,readRoster,failureHints} from "./provision-343.mjs";
 import {validateRelease343} from "./release-343-preflight.mjs";
 const sha="a".repeat(40);
 const env={VERCEL_ENV:"preview",VERCEL_GIT_COMMIT_REF:"release/encounter-343-staged",
@@ -65,3 +65,8 @@ it("checks the installed Convex CLI deployment, audit and configuration options 
     expect(result.stdout+result.stderr).toContain(option);
   }
 },40000);
+
+it("reports only known diagnostic categories without child output",()=>{
+  expect(failureHints("403 forbidden " +env.EN343_DEPLOY_KEY+" customer-record")).toBe("permission");
+  expect(failureHints("customer-record")).toBe("unknown");
+});
