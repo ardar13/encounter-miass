@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { readStoredValue } from "./storage";
+import { readStoredValue, writeStoredValue } from "./storage";
+import { fingerprint,readLaunch,saveLaunch } from "./gpsResume";
 import { useMutation } from "convex/react";
 import { anyApi } from "convex/server";
 import App from "./App";
-import { writeStoredValue } from "./storage";
 
 const api = anyApi;
 
@@ -22,30 +22,39 @@ export default function EncounterLevel() {
   useEffect(() => {
     const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     const ticket = fragment.get("ticket") || "";
-    if (ticket) {
-      // The promise is shared across React StrictMode effect replays, preventing
-      // duplicate sessions and avoiding a permanently stuck loading screen.
-      window.history.replaceState(null, "", window.location.pathname + window.location.search);
-      if (!exchangePromise.current) exchangePromise.current = exchange({ ticket });
-      void exchangePromise.current.then((result: any) => {
-        const savedToken = writeStoredValue("encounter_team_token", result.teamToken);
-        const savedName = writeStoredValue("encounter_team_name", result.teamName);
-        // Third-party storage can be blocked inside Encounter's iframe (notably
-        // in mobile privacy modes). Keep this device's session in React memory.
-        // The reusable team ticket can mint a fresh session if the iframe reloads.
-        setSession({ token: result.teamToken, name: result.teamName });
-        setLoading(false);
-      }).catch((e: unknown) => {
-        setError(e instanceof Error ? e.message : "Не удалось подтвердить ссылку запуска");
-        setLoading(false);
-      });
-    } else if (readStoredValue("encounter_team_token")) {
-      setLoading(false);
-    } else {
-      setError("Нет ссылки запуска для вашей команды. Откройте персональную ссылку из первого задания Encounter.");
-      setLoading(false);
+    if(ticket&&!exchangePromise.current){
+      window.history.replaceState(null,"",window.location.pathname+window.location.search);
+      exchangePromise.current=(async()=>{
+        const ticketHash=await fingerprint("encounter-ticket",ticket);
+        const priorToken=readStoredValue("encounter_team_token");
+        const priorName=readStoredValue("encounter_team_name");
+        if(ticketHash&&priorToken&&priorName&&readLaunch(ticketHash,await fingerprint("encounter-device",priorToken))){
+          // This is the same launch on the same tab, not another team's link.
+          // Keep the existing device binding so a GPS lease can resume.
+          return {teamToken:priorToken,teamName:priorName};
+        }
+        const result=await exchange({ticket});
+        if(writeStoredValue("encounter_team_token",result.teamToken)&&writeStoredValue("encounter_team_name",result.teamName)){
+          saveLaunch(ticketHash,await fingerprint("encounter-device",result.teamToken));
+        }
+        return result;
+      })();
     }
-  }, [exchange]);
+    const pending=exchangePromise.current;
+    if(pending){
+      let cancelled=false;
+      void pending.then(result=>{
+        if(cancelled)return;
+        setSession({token:result.teamToken,name:result.teamName});setLoading(false);
+      }).catch((e:unknown)=>{
+        if(cancelled)return;
+        setError(e instanceof Error?e.message:"Не удалось подтвердить ссылку запуска");setLoading(false);
+      });
+      return ()=>{cancelled=true;};
+    }
+    if(!readStoredValue("encounter_team_token"))setError("Нет ссылки запуска для вашей команды. Откройте персональную ссылку из первого задания Encounter.");
+    setLoading(false);
+  },[exchange]);
 
   if (loading) {
     return <main className="app-shell"><section className="panel content"><h2>Подключаем команду…</h2><p>Проверяем персональную ссылку и открываем игровой интерфейс.</p></section></main>;
