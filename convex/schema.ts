@@ -131,8 +131,35 @@ export default defineSchema({
     status: v.union(v.literal("setup"), v.literal("live"), v.literal("finished")),
     startsAt: v.number(),
     endsAt: v.number(),
+    finishEndsAt: v.optional(v.number()),
     inventoryLimit: v.number(),
   }),
+
+  dossierRules: defineTable({
+    gameId:v.id("gameConfig"), prompts:v.array(v.string()), answers:v.array(v.array(v.string())),
+    archives:v.array(v.id("mapObjects")), hints:v.optional(v.array(v.string())), minimum:v.number(), finalObject:v.id("mapObjects"), capital:v.number(),
+  }).index("by_game",["gameId"]),
+  archiveHintUnlocks: defineTable({
+    gameId:v.id("gameConfig"), teamId:v.id("teams"), objectId:v.id("mapObjects"),
+    opensAt:v.number(),
+  }).index("by_scope",["gameId","teamId","objectId"]),
+  dossierAttempts: defineTable({
+    gameId:v.id("gameConfig"), teamId:v.id("teams"), attemptedAt:v.number(), solved:v.boolean(), capital:v.number(),
+  }).index("by_game_team",["gameId","teamId"]),
+  finishRosters: defineTable({
+    gameId: v.id("gameConfig"), teamId: v.id("teams"), players: v.array(v.id("players")),
+    captainId: v.id("players"), code: v.string(), issuedAt: v.optional(v.number()),
+    radius: v.optional(v.number()), finishCapital: v.optional(v.number()),
+    encounterAcceptedAt:v.optional(v.number()),
+  }).index("by_game_team", ["gameId", "teamId"]).index("by_code", ["code"]),
+  finishScores: defineTable({
+    gameId:v.id("gameConfig"), cutoff:v.number(), captAt:v.number(),
+    scores:v.array(v.object({teamId:v.id("teams"),capital:v.number()})),
+  }).index("by_game",["gameId"]),
+  finishFixes: defineTable({
+    rosterId: v.id("finishRosters"), playerId: v.id("players"), device: v.string(),
+    latitude: v.number(), longitude: v.number(), receivedAt: v.number(), measuredAt: v.number(),
+  }).index("by_roster", ["rosterId"]).index("by_time", ["receivedAt"]),
 
   actionLog: defineTable({
     teamId: v.optional(v.id("teams")),

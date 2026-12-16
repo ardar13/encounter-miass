@@ -137,9 +137,10 @@ export const listMapObjects = query({
       game && game.status === "live" && now >= game.startsAt && now < game.endsAt
     );
     const objects = await ctx.db.query("mapObjects").collect();
+    const dossier=game&&claimEnabled?await ctx.db.query("dossierRules").withIndex("by_game",q=>q.eq("gameId",game._id)).unique():null;
     return objects.filter(o=>!o.field || (game && game.status!=="setup" && now>=game.startsAt)).map(({ _id, code, title, field, kind, x, y, status, unique, points, claimedBy, reward }) => ({
       ...(reward ? {reward}:{}), ...(field?{field,title}:{}),
-      _id, code, kind, x, y, status, unique, points, claimEnabled,
+      _id, code, kind: dossier?.archives.includes(_id)?"archive":kind, x, y, status, unique, points, claimEnabled,
       claimedByYou: Boolean(claimedBy && claimedBy === team._id),
     }));
   },
@@ -286,6 +287,9 @@ export const submitEvidence = mutation({
   handler: async (ctx, args) => {
     await enforceGps(ctx,args.teamToken);
     const team = await requireTeam(ctx, args.teamToken);
+    const g = await ctx.db.query("gameConfig").unique();
+    if (g?.finishEndsAt && (g.status !== "live" || Date.now() < g.startsAt || Date.now() >= g.endsAt))
+      throw Error("Приём досье завершён");
     const claim = args.claim.trim();
     if (claim.length < 10 || claim.length > 2000) throw new Error("Версия должна содержать от 10 до 2000 символов");
     const key = args.idempotencyKey.trim();

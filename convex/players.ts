@@ -8,7 +8,7 @@ async function digest(value: string): Promise<string> {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function requireTeam(ctx: any, token: string) {
+export async function requireTeam(ctx: any, token: string) {
   // Preserve existing team sessions while accepting new 64-character device tokens.
   if (!token || token.length < 24 || token.length > 256) throw new Error("Неверный ключ команды");
   const tokenHash = await digest(token);
@@ -37,7 +37,7 @@ async function requireTeam(ctx: any, token: string) {
   return team;
 }
 
-async function requirePlayer(ctx: any, token: string) {
+export async function requirePlayer(ctx: any, token: string) {
   if (!/^[a-f0-9]{64}$/i.test(token)) throw new Error("Неверный ключ игрока");
   const tokenHash = await digest(token);
   const session = await ctx.db.query("playerSessions")
@@ -341,7 +341,7 @@ export const admission=query({
    const games=await ctx.db.query("gameConfig").collect();
    if(!games.some(g=>g.mandatoryGps))return {required:false};
    const g=games[0],now=Date.now();
-   const base={required:true,now,start:g.startsAt,end:g.endsAt,active:games.length===1&&g.status==="live",openAt:g.startsAt-checkIn,expires:0};
+   const base={required:true,now,start:g.startsAt,end:g.endsAt,finishEnd:g.finishEndsAt,active:games.length===1&&g.status==="live",openAt:g.startsAt-checkIn,expires:0};
    if(!a.playerToken||!a.run||!base.active)return base;
    try{
     const {player,session,team}=await requirePlayer(ctx,a.playerToken);

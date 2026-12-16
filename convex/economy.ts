@@ -215,7 +215,8 @@ export const createTradeOffer = mutation({
     if (!recipient || !recipient.active) throw new Error("Команда-получатель недоступна");
     if (!Number.isSafeInteger(args.expiresAt) || args.expiresAt <= now) throw new Error("Срок действия предложения должен быть в будущем");
     if (args.expiresAt > now + 15 * 60_000) throw new Error("Срок действия предложения не может превышать 15 минут");
-    await requireLiveGame(ctx);
+    const game=await requireLiveGame(ctx);
+    if(game.finishEndsAt&&args.expiresAt>game.endsAt-120_000)throw Error("Сделка должна завершиться за 2 минуты до конца штурма");
     for (const line of [...offered, ...requested]) await assertTradeable(ctx, line.resourceCode);
     for (const line of offered) {
       const balance = await tradeBalance(ctx, sender._id, line.resourceCode);
@@ -885,7 +886,7 @@ export const createAuction = mutation({
       return {ok:true,duplicate:true,auctionId:prior._id};
     }
     const game=await requireLiveGame(ctx);
-    if(!Number.isSafeInteger(args.endsAt)||args.endsAt<=now+5_000||args.endsAt>now+24*60*60_000||args.endsAt>game.endsAt)
+    if(!Number.isSafeInteger(args.endsAt)||args.endsAt<=now+5_000||args.endsAt>now+24*60*60_000||args.endsAt>game.endsAt-(game.finishEndsAt?120_000:0))
       throw new Error("Аукцион должен завершаться не ранее чем через 5 секунд, не позднее чем через 24 часа и до окончания игры");
     const [lotType,bidType]=await Promise.all([
       ctx.db.query("resourceTypes").withIndex("by_code",(q)=>q.eq("code",lotCode)).unique(),
@@ -928,7 +929,7 @@ export const placeAuctionBid = mutation({
         throw new Error("Ключ ставки уже использован для другой операции");
       return {ok:true,duplicate:true,bidId:duplicate._id};
     }
-    await requireLiveGame(ctx);
+    const game=await requireLiveGame(ctx);
     const auction=await ctx.db.get(args.auctionId);
     if(!auction||auction.status!=="open") throw new Error("Аукцион уже закрыт или не найден");
     if(auction.sellerTeamId===bidder._id) throw new Error("Продавец не может делать ставки на собственный лот");
@@ -957,7 +958,7 @@ export const placeAuctionBid = mutation({
     });
     const remainingMs=auction.endsAt-now;
     const extensionCount=auction.extensionCount??0;
-    const extend=remainingMs<=30_000&&extensionCount<5;
+    const extend=remainingMs<=30_000&&extensionCount<5&&(!game.finishEndsAt||now+60_000<=game.endsAt-120_000);
     const nextEndsAt=extend?now+60_000:auction.endsAt;
     await ctx.db.patch(auction._id,{
       highestBidAmount:args.amount,highestBidderId:bidder._id,highestBidId:bidId,

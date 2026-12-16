@@ -4,6 +4,7 @@ import { useMutation } from "convex/react";
 import { anyApi } from "convex/server";
 import App from "./App";
 import { writeStoredValue } from "./storage";
+import { fingerprint,readLaunch,saveLaunch } from "./gpsResume";
 
 const api = anyApi;
 
@@ -26,10 +27,17 @@ export default function EncounterLevel() {
       // The promise is shared across React StrictMode effect replays, preventing
       // duplicate sessions and avoiding a permanently stuck loading screen.
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
-      if (!exchangePromise.current) exchangePromise.current = exchange({ ticket });
+      if (!exchangePromise.current) exchangePromise.current = (async()=>{
+        const ticketHash=await fingerprint("encounter-ticket",ticket);
+        const priorToken=readStoredValue("encounter_team_token"),priorName=readStoredValue("encounter_team_name");
+        if(ticketHash&&priorToken&&priorName&&readLaunch(ticketHash,await fingerprint("encounter-device",priorToken)))
+          return {teamToken:priorToken,teamName:priorName};
+        const result=await exchange({ticket});
+        if(writeStoredValue("encounter_team_token",result.teamToken)&&writeStoredValue("encounter_team_name",result.teamName))
+          saveLaunch(ticketHash,await fingerprint("encounter-device",result.teamToken));
+        return result;
+      })();
       void exchangePromise.current.then((result: any) => {
-        const savedToken = writeStoredValue("encounter_team_token", result.teamToken);
-        const savedName = writeStoredValue("encounter_team_name", result.teamName);
         // Third-party storage can be blocked inside Encounter's iframe (notably
         // in mobile privacy modes). Keep this device's session in React memory.
         // The reusable team ticket can mint a fresh session if the iframe reloads.
@@ -42,7 +50,7 @@ export default function EncounterLevel() {
     } else if (readStoredValue("encounter_team_token")) {
       setLoading(false);
     } else {
-      setError("Нет ссылки запуска для вашей команды. Откройте персональную ссылку из первого задания Encounter.");
+      setError("Нет ссылки запуска для вашей команды. Откройте персональную ссылку из задания Encounter.");
       setLoading(false);
     }
   }, [exchange]);
@@ -52,12 +60,12 @@ export default function EncounterLevel() {
   }
 
   if (error) {
-    return <main className="app-shell"><section className="panel content"><h2>Не удалось открыть игру</h2><p role="alert">{error}</p><p>Вернитесь в первое задание Encounter и откройте персональную ссылку команды ещё раз.</p></section></main>;
+    return <main className="app-shell"><section className="panel content"><h2>Не удалось открыть игру</h2><p role="alert">{error}</p><p>Вернитесь в задание Encounter и откройте персональную ссылку команды ещё раз.</p></section></main>;
   }
 
   if (session || readStoredValue("encounter_team_token")) {
     return <App encounterMode initialTeamToken={session?.token} initialTeamName={session?.name} />;
   }
 
-  return <main className="app-shell"><section className="panel content"><h2>Нет доступа к игре</h2><p>Откройте персональную ссылку из первого задания Encounter.</p></section></main>;
+  return <main className="app-shell"><section className="panel content"><h2>Нет доступа к игре</h2><p>Откройте персональную ссылку из задания Encounter.</p></section></main>;
 }

@@ -1,0 +1,35 @@
+import {afterEach,it,expect,vi} from "vitest";
+import {convexTest} from "convex-test";
+import {api} from "./_generated/api";
+import schema from "./schema";
+const modules=import.meta.glob("./**/*.ts");
+const h=async(s:string)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,"0")).join("");
+afterEach(()=>vi.useRealTimers());
+it("keeps answers private; enforces own timely proof, cooldown, atomic one-time reward and cutoff",async()=>{
+ vi.useFakeTimers();const now=Date.now();const t=convexTest(schema,modules),teamToken="1".repeat(64),adminToken="3".repeat(64);
+ const {gameId,teamId,objects}=await t.run(async ctx=>{
+  await ctx.db.insert("adminSessions",{tokenHash:await h(adminToken),createdAt:now,expiresAt:now+600000,lastUsedAt:now});
+  const teamId=await ctx.db.insert("teams",{name:"fixture",sessionToken:await h(teamToken),active:true,score:0,createdAt:now});
+  const gameId=await ctx.db.insert("gameConfig",{title:"fixture",status:"setup",startsAt:now,endsAt:now+120000,inventoryLimit:10});
+  const objects=await Promise.all(Array.from({length:8},(_,i)=>ctx.db.insert("mapObjects",{code:"T"+i,title:"T"+i,kind:"archive",x:i,y:i,status:"available",unique:false,points:0,createdAt:now})));
+  await ctx.db.insert("resourceTypes",{code:"CAPITAL",name:"Capital",unit:"",role:"primary",transferable:true,bankable:true,convertible:false,active:true});
+  return {gameId,teamId,objects};
+ });
+ expect(await t.query(api.dossier.status,{teamToken})).toBeNull();
+ await t.mutation(api.dossier.configure,{adminToken,prompts:["Стул?","Место?","Улика?"],answers:[["Стул А"],["Место Б"],["Улика Ё"]],archives:objects.slice(0,7),minimum:4,finalObject:objects[7],capital:40});
+ expect(await t.query(api.dossier.status,{teamToken})).not.toHaveProperty("answers");
+ const submit=(answers=[" стул а ","место Б","улика е"])=>t.mutation(api.dossier.submit,{teamToken,answers});
+ await t.run(ctx=>ctx.db.patch(gameId,{status:"live"}));
+ await expect(submit()).rejects.toThrow("полевое подтверждение");
+ await t.run(async ctx=>{for(const objectId of [...objects.slice(0,4),objects[7]])await ctx.db.insert("teamClaims",{teamId,objectId,claimedAt:now,pointsAwarded:0});});
+ expect(await submit(["wrong","time","test"])).toMatchObject({solved:false,capital:0});
+ await expect(submit()).rejects.toThrow("минуту");
+ vi.setSystemTime(now+61000);
+ expect(await submit()).toMatchObject({solved:true,already:false,capital:40});
+ expect(await submit()).toMatchObject({solved:true,already:true});
+ const ledger=await t.run(ctx=>ctx.db.query("economyLedger").collect());
+ expect(ledger).toHaveLength(1);
+ expect(ledger[0].amount).toBe(40);
+ vi.setSystemTime(now+120000);
+ await expect(submit()).rejects.toThrow("Приём досье завершён");
+});

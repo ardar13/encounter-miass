@@ -1,0 +1,129 @@
+import { useState } from "react";
+import { useMutation, useQuery } from "convex/react";
+import { anyApi } from "convex/server";
+
+type Team = { id: string; name: string; players: { id: string; name: string }[];
+  roster: null | { players: string[]; captainId: string; issuedAt?: number; finishCapital?: number } };
+type Overview = { cutoff: number | null; closes: number | null; teams: Team[] };
+const date = (n: number) => new Date(n).toLocaleString("ru-RU", {
+  timeZone:"Asia/Yekaterinburg", day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit",
+});
+
+function Roster({ team, adminToken, disabled }: { team: Team; adminToken: string; disabled: boolean }) {
+  const update = useMutation(anyApi.admin.setFinishRoster);
+  const [picked, setPicked] = useState(team.roster?.players ?? []);
+  const [captainId, setCaptain] = useState(team.roster?.captainId ?? "");
+  const [code, setCode] = useState("");
+  const [visible, setVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [saved, setSaved] = useState("");
+  const valid = /^F[0-9A-F]{16}$/.test(code);
+  const available = team.players.filter(p => picked.includes(p.id));
+  const select = (id: string) => {
+    if (picked.includes(id)) {
+      setPicked(picked.filter(p => p !== id));
+      if (captainId === id) setCaptain("");
+    } else if (picked.length < 5) setPicked([...picked, id]);
+  };
+  function generate() {
+    try {
+      const bytes = crypto.getRandomValues(new Uint8Array(8));
+      setCode("F" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("").toUpperCase());
+      setNote("");
+    } catch { setNote("Браузер не смог создать код. Можно вставить свой код нужного формата."); }
+  }
+  async function save() {
+    if (disabled || busy || !available.some(p => p.id === captainId) || available.length > 5 || !valid) return;
+    setBusy(true);setNote("");
+    try {
+      await update({ adminToken, teamId: team.id, players: available.map(p => p.id), captainId, code });
+      setSaved(code);setNote("Состав и код сохранены.");
+    } catch {
+      setNote("Не удалось сохранить состав. Проверьте, что приём настроен, отсечка ещё не прошла и код не используется другой командой.");
+    } finally { setBusy(false); }
+  }
+  async function copy() {
+    try { await navigator.clipboard.writeText(code);setNote("Код скопирован."); }
+    catch { setVisible(true);setNote("Не удалось скопировать автоматически. Выделите видимый код и скопируйте вручную."); }
+  }
+  return <div>
+    {team.roster && <p>Сохранённый состав: {team.roster.players.length}. {team.roster.issuedAt ? "Финишный код выдан капитану." : "Код ещё не выдан игрокам."}</p>}
+    <fieldset disabled={disabled || busy}>
+      <legend>Состав: от 1 до 5 участников</legend>
+      {!team.players.length && <p>У команды нет активных профилей.</p>}
+      {team.players.map(p => <label key={p.id} style={{display:"block"}}>
+        <input type="checkbox" checked={picked.includes(p.id)} disabled={!picked.includes(p.id) && picked.length >= 5} onChange={() => select(p.id)} /> {p.name}
+      </label>)}
+      <label>Капитан <select value={captainId} onChange={e => setCaptain(e.target.value)}>
+        <option value="">Выберите капитана</option>
+        {available.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select></label>
+      <label>Код для этой команды <input type={visible ? "text" : "password"} value={code}
+        onChange={e => { setCode(e.target.value.trim().toUpperCase());setNote(""); }}
+        maxLength={17} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="F и 16 символов 0–9 / A–F" /></label>
+      <div>
+        <button type="button" onClick={generate}>Создать код</button>{" "}
+        <button type="button" onClick={() => setVisible(!visible)}>{visible ? "Скрыть код" : "Показать код"}</button>{" "}
+        <button type="button" disabled={!valid || code !== saved} onClick={copy}>Скопировать сохранённый код</button>
+      </div>
+      <p>При повторном сохранении новый код заменит прежний.</p>
+      <button type="button" className="primary" onClick={save} disabled={!valid || !available.some(p => p.id === captainId)}>Сохранить состав и код</button>
+    </fieldset>
+    {note && <p role="status">{note}</p>}
+  </div>;
+}
+
+type Result={team:string;teamId:string;capital:number;issuedAt:number|null;acceptedAt:number|null;solvedAt:number|null};
+function FinishResults({adminToken}:{adminToken:string}){
+ const data=useQuery(anyApi.admin.finishStandings,{adminToken}) as {rows:Result[]}|null|undefined;
+ const confirm=useMutation(anyApi.admin.confirmEncounterFinish);
+ const [times,setTimes]=useState<Record<string,string>>({}),[note,setNote]=useState(""),[busy,setBusy]=useState(false);
+ if(!data)return null;
+ return <section><h3>Зачёт после 02:00</h3><p>Записывайте только время принятого кода по журналу уровня 3. Ввод времени по Миассу.</p>
+ {data.rows.map(r=><div key={r.teamId} className="rank"><span><b>{r.team}</b> · {r.capital} капитала<br/>{r.acceptedAt?"В зачёте · "+date(r.acceptedAt):r.issuedAt?"Код выдан; ответ Encounter не подтверждён":"Финиш не подтверждён"}</span>
+ {r.issuedAt&&!r.acceptedAt&&<div><input aria-label={"Время принятого ответа "+r.team} type="datetime-local" step="1" value={times[r.teamId]??""} onChange={e=>setTimes({...times,[r.teamId]:e.target.value})}/>
+ <button type="button" disabled={busy||!times[r.teamId]} onClick={async()=>{
+  setBusy(true);setNote("");
+  try{const acceptedAt=Date.parse(times[r.teamId]+"+05:00");if(!Number.isFinite(acceptedAt))throw Error();await confirm({adminToken,teamId:r.teamId,acceptedAt});setNote("Финиш подтверждён.");}
+  catch{setNote("Не принято. Проверьте время в журнале и что команда уже получила код.");}
+  finally{setBusy(false);}
+ }}>Подтвердить по журналу</button></div>}</div>)}
+ {note&&<p role="status">{note}</p>}</section>;
+}
+
+export default function FinishAdminPanel({ adminToken }: { adminToken: string }) {
+  const data = useQuery(anyApi.admin.finishOrganizerOverview, adminToken ? { adminToken } : "skip") as Overview | undefined;
+  const configure = useMutation(anyApi.admin.configureFinish);
+  const [teamId, setTeamId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  if (!adminToken) return null;
+  if (!data) return <p role="status">Загружаем настройки финиша…</p>;
+  const cutoff = data.cutoff;
+  const proposed = cutoff === null ? null : cutoff + 30 * 60_000;
+  const locked = cutoff === null || Date.now() >= cutoff;
+  const team = data.teams.find(t => t.id === teamId);
+  async function enable() {
+    if (proposed === null || locked || busy) return;
+    setBusy(true);setNote("");
+    try { await configure({ adminToken, closes: proposed });setNote("Финиш настроен."); }
+    catch { setNote("Не удалось настроить финиш. Проверьте время окончания штурма."); }
+    finally { setBusy(false); }
+  }
+  return <section className="panel content" aria-label="Настройки геофиниша">
+    <h2>Геофиниш</h2>
+    <p>Отсечка штурма: <strong>{cutoff === null ? "не настроена" : date(cutoff)}</strong>.</p>
+    <p>Закрытие сбора: <strong>{proposed === null ? "—" : date(data.closes ?? proposed)}</strong> по Миассу. Окно: 30 минут.</p>
+    {locked && <p>Изменения доступны только до отсечки штурма.</p>}
+    {data.closes === null && <button type="button" className="primary" onClick={enable} disabled={locked || busy}>Включить геофиниш</button>}
+    {note && <p role="status">{note}</p>}
+    <label>Команда <select value={teamId} onChange={e => setTeamId(e.target.value)}>
+      <option value="">Выберите команду</option>
+      {data.teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+    </select></label>
+    {data.closes === null && <p>Сначала включите геофиниш, затем сохраните составы команд.</p>}
+    {team && <Roster key={team.id} team={team} adminToken={adminToken} disabled={locked || data.closes === null} />}
+    <FinishResults adminToken={adminToken}/>
+  </section>;
+}

@@ -1,3 +1,5 @@
+import DossierAdminPanel from "./DossierAdminPanel";
+import FinishAdminPanel from "./FinishAdminPanel";
 import Roster343 from "./Roster343";
 import MoscowPanel from "./MoscowPanel";
 import { lazy, Suspense, useState, useEffect } from "react";
@@ -195,6 +197,8 @@ export default function AdminPanel({ onNotice }: { onNotice: (s: string) => void
       <label>Название команды<input value={newTeamName} onChange={e=>setNewTeamName(e.target.value)} maxLength={40} placeholder="Например, Тестовая команда 1"/></label>
     </div>
     <button className="primary" disabled={newTeamName.trim().length<2||newTeamName.trim().length>40} onClick={()=>run(async()=>{await createAppTeam({adminToken:token,name:newTeamName});setNewTeamName("");}, "Команда приложения создана")}>Создать команду</button>
+    <FinishAdminPanel adminToken={token}/>
+    <DossierAdminPanel adminToken={token} objects={data.objects} gameStatus={data.config?.status??null}/>
     <h3>Команды</h3>{data.teams.map((t:any)=><div className="rank" key={t._id}><span>{t.name} · {t.score} стат. очков</span><button onClick={()=>run(()=>setTeam({adminToken:token,teamId:t._id,active:!t.active}),"Статус команды изменён")}>{t.active?"Отключить":"Включить"}</button></div>)}
 
     <h3>Интеграция с Encounter: персональный запуск команды</h3>
