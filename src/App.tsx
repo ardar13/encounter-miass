@@ -200,6 +200,13 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
     setClaiming(true);
     try {
       const result = await claim({ teamToken: token, objectId: active._id, fieldCode });
+      if(result.ok===false){
+        setNoticeKind("normal");
+        setNotice(result.reason==="invalid_code"?"Код не подходит. Проверьте ввод":
+          result.reason==="single_use_taken"?"Код верный, но одноразовая точка уже взята. Награда не начислена":
+          "Точка сейчас недоступна. Награда не начислена.");
+        return;
+      }
       setFieldCode("");
       setNoticeKind("normal");
       setNotice(result.duplicate

@@ -44,12 +44,21 @@ it("uses private global first claims and independent finite inventory with atomi
  expect((await getLedger()).filter(l=>l.resourceCode==="INFLUENCE")).toHaveLength(0);
  await expect(take(48,b)).rejects.toThrow("пока не найден");
  const d0=await t.query(api.game.mapDiagnostics,{teamToken:b});
- await claim(a,48);
- await expect(claim(b,48,"НЕВЕРНО")).rejects.toThrow("Ответ не зачтён");
- await expect(claim(b,48)).rejects.toThrow("Ответ не зачтён");
+ const beforeNumber=(await getLedger()).length;
+ const puzzleBefore=(await map(b))[48];
+ expect(await claim(b,48,"НЕВЕРНО")).toEqual({ok:false,reason:"invalid_code"});
+ expect((await getLedger()).length).toBe(beforeNumber);
+ expect(await claim(a,48)).toMatchObject({ok:true});
+ const ledgerAfterWinner=(await getLedger()).length;
+ expect(await claim(b,48,"НЕВЕРНО")).toEqual({ok:false,reason:"invalid_code"});
+ expect(await claim(b,48)).toEqual({ok:false,reason:"single_use_taken"});
+ expect(await claim(a,48)).toMatchObject({ok:true,duplicate:true});
+ expect((await getLedger()).length).toBe(ledgerAfterWinner);
+ await expect(claim("0".repeat(64),48)).rejects.toThrow("Команда не найдена");
  const d1=await t.query(api.game.mapDiagnostics,{teamToken:b});
  expect([d0.availableCount,d0.lockedCount,d0.claimed]).toEqual([d1.availableCount,d1.lockedCount,d1.claimed]);
  const view=(await t.query(api.game.listMapObjects,{teamToken:b}))[48];
+ expect(view).toEqual(puzzleBefore);
  expect(view).toMatchObject({status:"available",claimedByYou:false});expect(view).not.toHaveProperty("reward");
  expect((await getLedger()).filter(l=>l.resourceCode==="INFLUENCE")).toHaveLength(0);
  for(const i of [21,22,23,24])await claim(a,i);
@@ -76,6 +85,7 @@ it("uses private global first claims and independent finite inventory with atomi
  expect((await getLedger()).filter(l=>l.kind==="sale").map(l=>l.amount)).toEqual([15,3]);
  await claim(a,27);expect(await paid(27)).toHaveLength(0);
  vi.setSystemTime(now+180000);
+ await expect(claim(b,48)).rejects.toThrow("Время игры завершено");
  await expect(take(27)).rejects.toThrow("закрыто");expect(await paid(27)).toHaveLength(0);
  await expect(sale(25)).rejects.toThrow("закрыта");
  }finally{vi.useRealTimers();}

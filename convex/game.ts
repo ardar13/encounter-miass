@@ -219,7 +219,7 @@ export const claimObject = mutation({
       const priorItems = await ctx.db.query("teamInventory")
         .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
       const itemCount = priorItems.filter((row) => row.objectId === object._id).length;
-      return { ok: true, duplicate: true, capturePoints: priorClaim.pointsAwarded, items: itemCount };
+      return { ok: true as const, duplicate: true, capturePoints: priorClaim.pointsAwarded, items: itemCount };
     }
     const configs = await ctx.db.query("gameConfig").collect();
     if (configs.length !== 1) throw new Error("Игровая конфигурация не настроена однозначно");
@@ -228,16 +228,20 @@ export const claimObject = mutation({
     if(expedition&&!expedition.points.some((p:any)=>p.id===object._id))throw Error("Точка не входит в эту игру");
     const point=expedition?.points.find((p:any)=>p.id===object._id);
     if(!point&&object.status!=="available")throw Error("Объект уже недоступен");
-    if(point&&object.status!=="available"&&!(point.type==="puzzle"&&object.status==="taken"))throw Error("Ответ не зачтён");
     const claimTime = Date.now();
     if (config.status !== "live") throw new Error("Игра сейчас не активна");
     if (claimTime < config.startsAt) throw new Error("Игра ещё не началась");
     if (claimTime >= config.endsAt) throw new Error("Время игры завершено");
     if (!object.fieldCodeHash) throw new Error("Для этой точки ещё не настроен полевой код");
     const suppliedFieldCode = await digest(expedition?cleanExpeditionAnswer(args.fieldCode):args.fieldCode.trim().toUpperCase());
-    if (suppliedFieldCode !== object.fieldCodeHash) throw new Error(point?.type==="puzzle"?"Ответ не зачтён":"Неверный полевой код. Проверьте код на месте.");
+    if (suppliedFieldCode !== object.fieldCodeHash) {
+      if(point)return {ok:false as const,reason:"invalid_code" as const};
+      throw new Error("Неверный полевой код. Проверьте код на месте.");
+    }
     const earlier=point?await firstExpeditionClaim(ctx,config,object._id):null;
-    if(point?.type==="puzzle"&&(earlier||object.status==="taken"))throw Error("Ответ не зачтён");
+    if(point?.type==="puzzle"&&(earlier||object.status==="taken"))
+      return {ok:false as const,reason:"single_use_taken" as const};
+    if(point&&object.status!=="available")return {ok:false as const,reason:"unavailable" as const};
     const loot=[];
     if(!point){
       const inventory=await ctx.db.query("teamInventory").withIndex("by_team",q=>q.eq("teamId",team._id)).collect();
@@ -281,7 +285,7 @@ export const claimObject = mutation({
       teamId: team._id, objectId: object._id, action: "claim_object",
       detail: `${team.name} захватила ${object.code}`, createdAt: now,
     });
-    return { ok: true, duplicate: false, capturePoints: object.points, items: loot.length };
+    return { ok: true as const, duplicate: false, capturePoints: object.points, items: loot.length };
   },
 });
 
