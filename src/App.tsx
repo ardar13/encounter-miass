@@ -399,7 +399,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
             <button type="button" disabled={!captainTraining?.bonus||captainTraining.opened.some((item:any)=>item.id===active._id)} onClick={async()=>{try{await openCaptainPoint({objectId:active._id});setNotice("Содержимое открыто. Точка ещё не взята.");}catch(e){setNotice(String(e));}}}>Открыть за бонус ({captainTraining?.bonus??0})</button>
             <label>Учебный код<input value={fieldCode} onChange={e=>{setFieldCode(e.target.value);setCaptainClaimError(null);}} aria-describedby={captainClaimError?.pointId===active._id?"captain-claim-error":undefined}/></label>
             <button className="primary" disabled={claiming||fieldCode.trim().length<4} onClick={doClaim}>Подтвердить учебный код</button>
-            {captainClaimError?.pointId===active._id&&<p id="captain-claim-error" className="notice" role="alert">{captainClaimError.text}</p>}
+            {captainClaimError&&captainClaimError.pointId===active._id&&<p id="captain-claim-error" className="notice" role="alert">{captainClaimError.text}</p>}
           </>}
         </>:<p>Выберите номер точки.</p>}
         <details><summary>Учебный бланк кодов (вместо поездки)</summary><p>Это коды для знакомства с интерфейсом. Они не относятся к игре 19 декабря.</p><CaptainCodeSheet/></details>
