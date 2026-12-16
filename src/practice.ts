@@ -31,7 +31,7 @@ export function training(isCaptains=false){
  const critical=[2,11,19,27];
  const numberId=(n:number)=>"LAB343-"+String(n).padStart(2,"0");
  const summary=(id:string)=>{const o=objects.find(o=>o._id===id);return o?{kind:o.kind,reward:o.reward}:{};};
- const clues=["СЕВЕР","АРХИВ","СИНЯЯ","ПАПКА"];
+ const clues=["АРХИВ","ХРАНИТ","СИНЮЮ","ПАПКУ"];
  let bonus=3, rewardPaid=false;
  const storeTitle=isCaptains?"Пропуск за капитал":"Входной билет";
  const words=()=>[...claimed].sort().map(id=>{
@@ -82,7 +82,7 @@ export function training(isCaptains=false){
     case "revokeMySession":player="";break;
     case "claimObject":{
       const o=objects.find(o=>o._id===a.objectId);
-      if(!o||a.fieldCode.trim().toUpperCase()!==(isCaptains?captainAnswers.find(k=>k.point===o.code)?.answer:o.code))throw Error(isCaptains?"Код не подошёл. Подсказка в карточке этой точки.":"Введите название выбранной метки, например КАССА");
+      if(!o||a.fieldCode.trim().toUpperCase()!==(isCaptains?captainAnswers.find(k=>k.point===o.code)?.answer:o.code))throw Error(isCaptains?"Код не подошёл. Возьмите код выбранной точки из учебного бланка.":"Введите название выбранной метки, например КАССА");
       if(isCaptains){
         const items=o.kind==="archive"?1:0;
         if(claimed.includes(o._id))return {duplicate:true,capturePoints:0,items};
@@ -105,7 +105,7 @@ export function training(isCaptains=false){
       if(!isCaptains)throw Error("Только в капитанской песочнице");
       if(rewardPaid)return {duplicate:true};
       if(!critical.every(n=>claimed.includes(numberId(n))))throw Error("Сначала найдите все четыре сюжетных слова");
-      if(typeof a.answer!=="string"||a.answer.trim().toUpperCase().replace(/\s+/g," ")!==clues.join(" "))throw Error("Версия не принята. Разложите четыре сюжетных слова по номерам.");
+      if(typeof a.answer!=="string"||a.answer.trim().toUpperCase()!=="СИНЯЯ")throw Error("Ответ не принят. Прочитайте четыре сюжетных слова по номерам.");
       pay("CAPITAL",30,"Учебное досье");rewardPaid=true;return {ok:true};
     }
     case "submitEvidence":history.unshift({id:++seq,claim:a.claim,at:now,count:a.evidenceLootIds.length});break;

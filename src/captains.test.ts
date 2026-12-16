@@ -33,13 +33,13 @@ it("unlocks content once without claiming and pays the sorted dossier exactly on
  expect(()=>open(9)).toThrow("закончились");
  expect(b.read("captainTraining")).toMatchObject({bonus:3,opened:[]});
  const solve=(answer:string)=>a.act("solveCaptainDossier",{answer});
- expect(()=>solve("СЕВЕР АРХИВ СИНЯЯ ПАПКА")).toThrow("все четыре");
+ expect(()=>solve("СИНЯЯ")).toThrow("все четыре");
  for(const n of [27,11,2,19])a.act("claimObject",{objectId:id(n),fieldCode:key[n-1].answer});
  expect(a.read("captainTraining").words.map((w:{n:number})=>w.n)).toEqual([2,11,19,27]);
- expect(()=>solve("ПАПКА")).toThrow("не принята");
+ expect(()=>solve("ПАПКА")).toThrow("не принят");
  const before=a.read("myEconomy").resources[0].amount;
- expect(solve("север архив синяя папка")).toMatchObject({ok:true});
- expect(solve("север архив синяя папка")).toMatchObject({duplicate:true});
+ expect(solve("синяя")).toMatchObject({ok:true});
+ expect(solve("синяя")).toMatchObject({duplicate:true});
  expect(a.read("myEconomy").resources[0].amount).toBe(before+30);
  expect(a.read("listStoreCatalog")[0]).toMatchObject({title:"Пропуск за капитал",price:{amount:4},remaining:3});
 });

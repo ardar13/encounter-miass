@@ -342,11 +342,11 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
       <p>Все действия остаются на этом устройстве. После перезагрузки начнёте заново. Соперник и координаты учебные.</p>
       <div className="notice">{({
         map:captains?"30 виртуальных точек. Ехать не нужно. До взятия видны номер и координаты. Учебный бонус может открыть содержимое одной точки. Прогресс сбросится после обновления.":"Выберите метку 1 и введите КАССА. Коды остальных меток — ОПИСЬ, КРЕСЛО и ПЕЧАТЬ. Каждая даёт документ и 10 капитала.",
-        inventory:"Сопоставьте номера лотов в двух документах. Передайте версию в разделе «Досье».",
+        inventory:captains?"Здесь появляются предметы с учебных точек. Сюжетные слова собраны отдельно, в разделе «Досье».":"Сопоставьте номера лотов в двух документах. Передайте версию в разделе «Досье».",
         auction:"Попробуйте поставить 5 капитала за два пропуска. Можно выставить и отменить свой лот.",
         store:captains?"Купите «Пропуск за капитал» за 4 капитала. Остаток проверьте во вкладке «Экономика».":"Купите билет за 4 капитала. Остаток проверьте во вкладке «Экономика».",
         economy:"Обменяйте 10 капитала на 5 влияния. Затем примите входящее предложение или создайте и отмените своё.",
-        dossier:"Отметьте улики, напишите, как перепутали лоты, и проверьте отправленную версию.",
+        dossier:captains?"Соберите учебную историю из найденных слов и ответьте на вопрос.":"Отметьте улики, напишите, как перепутали лоты, и проверьте отправленную версию.",
         ranking:"Статистика захватов показывает активность. Итог зависит от остатка капитала.",
         team:"Создайте тренировочный позывной. Настоящие координаты не запрашиваются.",
         admin:""
@@ -472,9 +472,9 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
         <h3>Бонусные ключи</h3>
         {economy?.bonusKeys?.length?economy.bonusKeys.map((k:any)=><div className="rank" key={k.code}><span><b>{k.title}</b><br/><small>{k.code} · {k.description}</small></span></div>):<p>Бонусных ключей пока нет.</p>}
       </section>}
-      {tab==="dossier"&&captains&&<section className="panel content"><h2>Учебное досье</h2><p>Найдите четыре сюжетных слова на разных точках. Разложите их по возрастанию номеров и введите фразу. За верную фразу начисляется 30 капитала один раз.</p>
+      {tab==="dossier"&&captains&&<section className="panel content"><h2>Учебное досье</h2><p>Найдите четыре сюжетных слова на разных точках. Прочитайте их по возрастанию номеров. Затем ответьте одним словом: какого цвета была папка? За верный ответ начисляется 30 капитала один раз.</p>
          <p>Сюжетных слов найдено: <b>{captainTraining?.words.filter((item:any)=>item.part).length??0}/4</b>.</p><ul>{captainTraining?.words.map((item:any)=><li key={item.id}>{String(item.n).padStart(2,"0")}: {item.word}{item.part?"":" (дополнительное)"}</li>)}</ul>
-         {captainTraining?.rewardPaid?<p>Премия за досье получена: +30 капитала.</p>:<><label>Учебная версия<input value={claimText} onChange={e=>setClaimText(e.target.value)}/></label><button onClick={async()=>{try{await solveCaptainDossier({answer:claimText});setNotice("Досье принято: +30 капитала.");}catch(e){setNotice(e instanceof Error?e.message:String(e));}}}>Проверить версию</button></>}
+         {captainTraining?.rewardPaid?<p>Премия за досье получена: +30 капитала.</p>:<><label>Ответ досье<input value={claimText} onChange={e=>setClaimText(e.target.value)}/></label><button onClick={async()=>{try{await solveCaptainDossier({answer:claimText});setNotice("Досье принято: +30 капитала.");}catch(e){setNotice(e instanceof Error?e.message:String(e));}}}>Проверить ответ</button></>}
        </section>}
        {tab==="dossier"&&!captains&&<section className="panel content"><div className="eyebrow">СЛЕДСТВЕННОЕ ДОСЬЕ</div><h2>Кто провернул махинацию?</h2><p>Изложите версию расследования. Отметьте улики, подтверждающие версию. Документы можно перечитать в инвентаре.</p>
       {inventory?.map(item=><label key={item.id}><input type="checkbox" style={{width:"auto"}} checked={!excluded.includes(item.id)} onChange={e=>setExcluded(e.target.checked?excluded.filter(id=>id!==item.id):[...excluded,item.id])}/> {item.title}</label>)}
