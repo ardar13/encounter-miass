@@ -9,7 +9,7 @@ function loadDecoder(){
  });
  return decoder;
 }
-export function relief(map:L.Map,status:(message:string)=>void){
+export function relief(map:L.Map,status:(message:string,drawn:boolean)=>void){
  const canvas=document.createElement("canvas");
  canvas.style.cssText="position:absolute;top:0;left:0;pointer-events:none";
  map.getPanes().overlayPane.appendChild(canvas);
@@ -19,7 +19,8 @@ export function relief(map:L.Map,status:(message:string)=>void){
  function clear(){epoch++;abort.abort();canvas.width=0;}
  async function paint(){
   clear();if(!active)return;
-  if(map.getZoom()<15){status("Приблизьте квартал, чтобы увидеть объёмные дома.");return;}
+  status("Загружаем контуры…",false);
+  if(map.getZoom()<15){status("Приблизьте квартал, чтобы увидеть объёмные дома.",false);return;}
   const id=epoch;
   abort=new AbortController();const signal=abort.signal;
   try{
@@ -70,10 +71,10 @@ export function relief(map:L.Map,status:(message:string)=>void){
     for(const ring of paths){ring.forEach((v,i)=>i?ctx.lineTo(v.x+dx,v.y-dy):ctx.moveTo(v.x+dx,v.y-dy));ctx.closePath();}
     ctx.fillStyle=h>15?"#977444":"#485664";ctx.fill("evenodd");ctx.strokeStyle="#d0a864";ctx.lineWidth=.85;ctx.stroke();
    }
-   status(seen.size?"Облегчённый объём · высоты ориентировочные":results.some(r=>r.status==="rejected")?"Контуры недоступны. Работает 2D.":"Для этого участка нет контуров.");
-  }catch{if(epoch===id)status("Контуры недоступны. Работает 2D.");}
+   status(seen.size?"Облегчённый объём · высоты ориентировочные":results.some(r=>r.status==="rejected")?"Контуры недоступны. Работает 2D.":"Для этого участка нет контуров.",seen.size>0);
+  }catch{if(epoch===id)status("Контуры недоступны. Работает 2D.",false);}
  }
- function toggle(on:boolean){active=on;if(on){status("Загружаем контуры…");if(map.getZoom()<15)map.setZoom(16);else void paint();}else{clear();status("");}}
+ function toggle(on:boolean){active=on;if(on){status("Загружаем контуры…",false);if(map.getZoom()<15)map.setZoom(16);else void paint();}else{clear();status("",false);}}
  map.on("movestart",clear).on("moveend resize",paint);
  return {toggle,remove(){clear();map.off("movestart",clear).off("moveend resize",paint);canvas.remove();}};
 }

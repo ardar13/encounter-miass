@@ -21,6 +21,7 @@ export default function CityMap(props:Props){
  const node=useRef<HTMLDivElement>(null),engine=useRef<Engine|null>(null),latest=useRef(props);
  latest.current=props;
  const [flat,setFlat]=useState(false),[tilted,setTilted]=useState(props.demo),[info,setInfo]=useState(""),[gps,setGps]=useState("");
+ const [ready,setReady]=useState(false),[reliefReady,setReliefReady]=useState(false),[fallbackCause,setFallbackCause]=useState("");
  const tilt=useRef(tilted);tilt.current=tilted;
  const [show,setShow]=useState(props.demo),[squad,setSquad]=useState<Person[]>([]);
  const demoCrew:Person[]=[{name:"Штурман",xy:[60.1044,55.0525],accuracy:12,age:8},{name:"Связист",xy:[60.108,55.0507],accuracy:21,age:24}];
@@ -29,9 +30,11 @@ export default function CityMap(props:Props){
  const crew=useRef<Person[]>([]);crew.current=people;
  const selected=props.pins.find(p=>p.id===props.selected);
  useEffect(()=>{
-  let dead=false,dispose=()=>{},bad=0,loaded=false;
+  let dead=false,dispose=()=>{},bad=0,loaded=false,falling=false;
   const root=node.current!;
-  const fallback=()=>{if(!dead){setFlat(true);setTilted(tilt.current);setInfo("Включён резервный режим карты.");}};
+  const fallback=(cause:string)=>{if(!dead&&!falling){falling=true;setFallbackCause(cause);setReady(false);setFlat(true);}};
+  setReady(false);
+  setReliefReady(false);
   const makePin=(p:Pin)=>{
    const b=document.createElement("button");b.type="button";b.className="cityPin";
    b.dataset.kind=p.done?"done":p.disabled?"off":p.busy?"busy":p.kind;
@@ -53,7 +56,7 @@ export default function CityMap(props:Props){
    const map=L.map(root,{maxZoom:19,scrollWheelZoom:false,attributionControl:true});
    const tiles=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
    tiles.on("tileerror",()=>{if(++bad>3&&!dead)setInfo("Подложка не загружена. Координаты доступны в списке точек.");});
-   const light=relief(map,m=>{if(!dead)setInfo(m);});
+   const light=relief(map,(m,drawn)=>{if(!dead){setInfo(m);setReliefReady(drawn);}});
    const overview=()=>map.fitBounds(coords().map(latlng),{padding:[36,36],maxZoom:16});
    const focus=(xy:Coord)=>map.setView(latlng(xy),17);
    let me:L.CircleMarker|undefined;
@@ -65,23 +68,23 @@ export default function CityMap(props:Props){
     for(const person of crew.current){
      marks.push(L.marker(latlng(person.xy),{interactive:false,keyboard:false,zIndexOffset:-500,icon:L.divIcon({className:"crewWrap",html:badge(person),iconSize:[0,0],iconAnchor:[0,0]})}).addTo(map));
     }}};
-   overview();if(position())focus(position()!);engine.current.draw();if(tilt.current)light.toggle(true);dispose=()=>{light.remove();map.remove();};
+   overview();if(position())focus(position()!);engine.current.draw();setReady(true);if(tilt.current)light.toggle(true);else setInfo("");dispose=()=>{light.remove();map.remove();};
   }else{
    setInfo("Загружаем улицы Миасса…");
-   const timeout=setTimeout(()=>{if(!loaded)fallback();},15000);
+   const timeout=setTimeout(()=>{if(!loaded)fallback("3D-карта не загрузилась за 15 секунд.");},15000);
    dispose=()=>clearTimeout(timeout);
    loadGL().then(gl=>{
-    if(dead)return;
+    if(dead||falling)return;
     const map=new gl.Map({container:root,
      center:[60.1065,55.0515],zoom:15.5,pitch:tilt.current?51:0,bearing:tilt.current?-18:0,maxPitch:65,maxZoom:19,attributionControl:{compact:true},pixelRatio:Math.min(2,window.devicePixelRatio||1)});
     dispose=()=>{clearTimeout(timeout);map.remove();};
     map.setStyle("https://tiles.openfreemap.org/styles/bright",{transformStyle:(_:any,next:any)=>darkStyle(next)});
     map.addControl(new gl.NavigationControl({visualizePitch:true}),"top-right");
-    map.getCanvas().addEventListener("webglcontextlost",fallback);
-    map.on("error",()=>{if(++bad>8)fallback();});
-    map.on("load",()=>{if(dead)return;loaded=true;bad=0;clearTimeout(timeout);setInfo("");});
+    map.getCanvas().addEventListener("webglcontextlost",()=>fallback("Браузер потерял доступ к WebGL."));
+    map.on("error",()=>{if(++bad>8)fallback("Не удалось загрузить данные 3D-карты.");});
+    map.on("load",()=>{if(dead)return;loaded=true;bad=0;clearTimeout(timeout);setReady(true);setInfo("");});
     map.on("pitchend",()=>{if(!dead)setTilted(map.getPitch()>15);});
-    const overview=()=>map.fitBounds(coords().reduce((bounds:any,xy)=>bounds.extend(xy),new gl.LngLatBounds()),{padding:55,maxZoom:16,duration:0,pitch:0,bearing:0});
+    const overview=()=>map.fitBounds(coords().reduce((bounds:any,xy)=>bounds.extend(xy),new gl.LngLatBounds()),{padding:55,maxZoom:16,duration:0,pitch:tilt.current?51:0,bearing:tilt.current?-18:0});
     const focus=(xy:Coord)=>map.easeTo({center:xy,zoom:Math.max(16.6,map.getZoom()),duration:450});
     let me:any;
     engine.current={focus,overview,tilt:on=>{
@@ -91,7 +94,7 @@ export default function CityMap(props:Props){
     if(!latest.current.demo)overview();
     if(position())focus(position()!);
     engine.current.draw();
-   }).catch(fallback);
+   }).catch(()=>fallback("Не удалось запустить 3D. Браузер или драйвер могут не поддерживать WebGL."));
   }
   return ()=>{dead=true;engine.current=null;dispose();};
  },[flat]);
@@ -110,9 +113,11 @@ export default function CityMap(props:Props){
  return <div className="city">
   <div className="cityTools">
    <strong>МИАСС</strong>
-   <button aria-pressed={!tilted} onClick={()=>engine.current?.tilt(false)}>2D</button>
-   <button aria-pressed={tilted} onClick={()=>engine.current?.tilt(true)}>3D</button>
-   <button onClick={()=>engine.current?.overview()}>Все точки</button>
+   <button disabled={!ready} aria-pressed={!tilted} onClick={()=>engine.current?.tilt(false)}>2D</button>
+   <button disabled={!ready} aria-pressed={tilted} onClick={()=>engine.current?.tilt(true)}>{flat?"Облегчённый объём":"3D"}</button>
+   {flat&&<button onClick={()=>{tilt.current=true;setTilted(true);setFlat(false);}}>Повторить 3D</button>}
+   <button disabled={!ready} onClick={()=>engine.current?.overview()}>Все точки</button>
+   <small role="status">{!ready?"Загрузка карты":flat?(reliefReady?"Режим: облегчённый объём":"Режим: 2D (резерв)"):(tilted?"Режим: 3D":"Режим: 2D")}</small>
    {props.demo?<small>Учебные метки · выезжать не нужно</small>:<button onClick={locate}>Где я</button>}
   </div>
   {(props.demo||props.playerToken)&&<div className="crewBar">
@@ -122,6 +127,8 @@ export default function CityMap(props:Props){
   </div>}
   <div ref={node} className="citySurface" key={flat?"leaf":"gl"} aria-label="Карта Миасса"/>
   {flat&&tilted&&<small>© <a style={{color:"inherit"}} href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · <a style={{color:"inherit"}} href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a> · OpenStreetMap</small>}
+  {!flat&&ready&&tilted&&<small>На общем виде дома могут быть не видны. Выберите точку или приблизьте квартал.</small>}
+  {flat&&fallbackCause&&<p>{fallbackCause}</p>}
   {info&&<p role="status">{info}</p>}{gps&&<p>{gps}</p>}
   {selected&&<button className="cityChoice" onClick={()=>document.querySelector(".layout .side")?.scrollIntoView({block:"start"})}>{selected.label} · Карточка ↓</button>}
   <div className="cityKey"><span>● Квитанция</span><span>● Задача</span><span>● Архив</span><span>● В пути</span><span>✓ Взято</span></div>
