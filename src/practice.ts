@@ -45,7 +45,7 @@ export function training(isCaptains=false){
      case "listMapObjects":return objects;
      case "mapDiagnostics":return {authorized:true,inventoryLimit:12,claimed,history,gameStatus:"live",endsAt:(rehearsal||isCaptains)?Date.now()+3600000:finish,serverNow:Date.now()};
      case "myInventory":return [...bag];
-     case "captureStats":return [{name:team,_id:"team",capturePoints:claimed.length*5},{name:rival,_id:"rival",capturePoints:10}].sort((a,b)=>b.capturePoints-a.capturePoints);
+     case "captureStats":return [{name:team,_id:"team",capturePoints:claimed.reduce((sum,id)=>sum+(objects.find(o=>o._id===id)?.points??0),0)},{name:rival,_id:"rival",capturePoints:10}].sort((a,b)=>b.capturePoints-a.capturePoints);
      case "myEconomy":return {resources,tradeableResources:resources,ledger:journal,bonusKeys:claimed.includes("1")?[{title:"Архив",code:"ДЕМО",description:"Открывает учебную опись"}]:[]};
      case "bankOverview":return {rates:[{version:1,fromResource:"CAPITAL",toResource:"INFLUENCE",rateNumerator:1,rateDenominator:2}]};
      case "listTradeTargets":return [{teamId:"rival",name:rival}];

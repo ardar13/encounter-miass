@@ -12,6 +12,7 @@ it("serves 30 virtual points with separate simulated profiles and rewards",()=>{
  expect(doPoint(0,key[0].answer)).toMatchObject({items:0});
  expect(doPoint(0,key[0].answer)).toMatchObject({duplicate:true});
  expect(a.read("myEconomy").resources[0].amount).toBe(104);
+ expect(a.read("captureStats").find((x:{_id:string})=>x._id==="team").capturePoints).toBe(map[0].points);
  expect(b.read("myEconomy").resources[0].amount).toBe(100);
  expect(doPoint(8,key[8].answer)).toMatchObject({items:1});
  expect(doPoint(9,key[9].answer)).toMatchObject({items:0});
