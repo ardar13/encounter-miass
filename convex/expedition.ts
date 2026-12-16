@@ -10,6 +10,25 @@ export async function expeditionRule(ctx:any,gameId:any){return ctx.db.query("ex
 const scouts=(ctx:any,gameId:any,teamId:any)=>ctx.db.query("expeditionScouts").withIndex("by_team",(q:any)=>q.eq("gameId",gameId).eq("teamId",teamId)).collect();
 const claims=(ctx:any,teamId:any)=>ctx.db.query("teamClaims").withIndex("by_team_object",(q:any)=>q.eq("teamId",teamId)).collect();
 
+// Convex orders equal server timestamps by creation order on this index. The index
+// read participates in the same mutation as the first claim, preventing two winners.
+export async function firstExpeditionClaim(ctx:any,game:any,objectId:any){
+ return ctx.db.query("teamClaims").withIndex("by_object",(q:any)=>q.eq("objectId",objectId))
+  .filter((q:any)=>q.and(q.gte(q.field("claimedAt"),game.startsAt),q.lt(q.field("claimedAt"),game.endsAt))).first();
+}
+export async function creditFirstWord(ctx:any,game:any,teamId:any,point:any,now:number){
+ const key="first-word:"+game._id+":"+point.id;
+ if(await ctx.db.query("economyLedger").withIndex("by_idempotency",(q:any)=>q.eq("idempotencyKey",key)).first())return;
+ const res=await ctx.db.query("resourceTypes").withIndex("by_code",(q:any)=>q.eq("code","INFLUENCE")).unique();
+ if(!res?.active)return; // Existing legacy practice configs may omit influence.
+ const row=await ctx.db.query("teamBalances").withIndex("by_team_resource",(q:any)=>q.eq("teamId",teamId).eq("resourceCode","INFLUENCE")).unique();
+ const before=row?.amount??0;
+ if(!Number.isSafeInteger(before)||before<0||!Number.isSafeInteger(before+1))throw Error("Ошибка баланса");
+ if(row)await ctx.db.patch(row._id,{amount:before+1,updatedAt:now});
+ else await ctx.db.insert("teamBalances",{teamId,resourceCode:"INFLUENCE",amount:1,updatedAt:now});
+ await ctx.db.insert("economyLedger",{kind:"reward",resourceCode:"INFLUENCE",amount:1,toTeamId:teamId,actor:"field",reason:"Первая отметка словесной точки №"+point.number,idempotencyKey:key,createdAt:now});
+}
+
 const itemValidator=v.object({key:v.string(),title:v.string(),setKey:v.string(),setTitle:v.string()});
 type ItemInput={key:string,title:string,setKey:string,setTitle:string};
 function validateItems(points:{type:string;isStory:boolean;item?:ItemInput}[]){
@@ -190,6 +209,11 @@ export const takeItem=mutation({args:{teamToken:v.string(),key:v.string()},handl
  if(s.rows.some((r:any)=>r.key===item.key))throw Error("Этот предмет уже получен");
  if(s.items.filter(x=>s.has(x.key)).length>=capacity)throw Error("В инвентаре нет места");
  await ctx.db.insert("expeditionItems",{gameId:s.game._id,teamId:s.team._id,key:item.key,status:"carried",takenAt:now});
+ const point=s.rule.points.find((p:any)=>p.id===item.objectId);
+ if(point?.type==="word"){
+   const first=await firstExpeditionClaim(ctx,s.game,item.objectId);
+   if(first?.teamId===s.team._id)await creditFirstWord(ctx,s.game,s.team._id,point,now);
+ }
  return {ok:true};
 }});
 async function sell(ctx:any,a:{teamToken:string;key:string},set:boolean){

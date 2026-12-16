@@ -25,11 +25,11 @@ export default function ExpeditionInventory({teamToken,data,point}:{teamToken:st
  if(point!==undefined){
   const items=data.eligible.filter(item=>item.number===point);
   if(!items.length)return null;
-  return <div className="notice" aria-label="Предмет на зачтённой точке">{space}{items.map(item=><p key={item.key}><strong>{item.title}</strong> · {item.setTitle} {takeButton(item)}</p>)}{!data.open&&<p>Забрать предмет можно до 02:00.</p>}{message&&<p role="status">{message}</p>}</div>;
+  return <div className="notice" aria-label="Предмет на зачтённой точке">{space}{items.map(item=><p key={item.key}><strong>{item.title}</strong> · {item.setTitle} {takeButton(item)}</p>)}<p>Если вам положено +1 влияние за первый зачёт, оно начислится только при получении предмета.</p>{!data.open&&<p>Забрать предмет можно до 02:00.</p>}{message&&<p role="status">{message}</p>}</div>;
  }
  return <section className="panel content" aria-label="Предметы экспедиции">
   <div className="eyebrow">ИНВЕНТАРЬ</div><h2>Предметы экспедиции</h2>{space}
-  <p>Зачёт точки и награда за ответ не зависят от того, забрали ли вы предмет. Забрать или сдать предмет можно до 02:00.</p>
+  <p>Зачёт точки и обычная награда не зависят от того, забрали ли вы предмет. Если ваша команда была первой на словесной точке с предметом, +1 влияние начислится при получении предмета. Забрать или сдать предмет можно до 02:00.</p>
   {!data.open&&<p>Приём и выдача предметов закрыты.</p>}
   {message&&<p role="status">{message}</p>}
   <h3>Ожидают выдачи</h3>

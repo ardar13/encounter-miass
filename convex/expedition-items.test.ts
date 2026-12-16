@@ -12,6 +12,8 @@ it("uses private global first claims and independent finite inventory with atomi
    await ctx.db.insert("adminSessions",{tokenHash:await h(adminToken),createdAt:now,expiresAt:now+360000,lastUsedAt:now});
    for(const [name,token] of [["А",a],["Б",b]])await ctx.db.insert("teams",{name,sessionToken:await h(token),active:true,score:0,createdAt:now});
    const first=await ctx.db.query("teams").filter(q=>q.eq(q.field("name"),"А")).first();
+   await ctx.db.insert("encounterTeamLinks",{encounterGameId:"83319",encounterTeamId:"101",teamId:first!._id,status:"verified",linkedAt:now});
+   await ctx.db.insert("teamSessions",{teamId:first!._id,tokenHash:await h("4".repeat(64)),encounterGameId:"83319",encounterTeamId:"101",source:"encounter_launch",createdAt:now,expiresAt:now+360000,lastUsedAt:now});
    const bonusKeyId=await ctx.db.insert("bonusKeys",{code:"KEY-01",title:"bonus",description:"bonus",effectCode:"x",active:true});
    await ctx.db.insert("teamBonusKeys",{teamId:first!._id,bonusKeyId,sourceEventId:"fixture",acquiredAt:now});
    for(const code of ["CAPITAL","INFLUENCE"])await ctx.db.insert("resourceTypes",{code,name:code,unit:"",role:code==="CAPITAL"?"primary":"special",transferable:true,bankable:true,convertible:false,active:true});
@@ -39,7 +41,7 @@ it("uses private global first claims and independent finite inventory with atomi
  expect(first.every(x=>x.ok)).toBe(true);
  expect(await inv()).toMatchObject({capacity:6,used:0,eligible:[{key:"item20"}]});
  const getLedger=()=>t.run(ctx=>ctx.db.query("economyLedger").collect());
- expect((await getLedger()).filter(l=>l.resourceCode==="INFLUENCE")).toHaveLength(1);
+ expect((await getLedger()).filter(l=>l.resourceCode==="INFLUENCE")).toHaveLength(0);
  await expect(take(48,b)).rejects.toThrow("пока не найден");
  const d0=await t.query(api.game.mapDiagnostics,{teamToken:b});
  await claim(a,48);
@@ -49,20 +51,32 @@ it("uses private global first claims and independent finite inventory with atomi
  expect([d0.availableCount,d0.lockedCount,d0.claimed]).toEqual([d1.availableCount,d1.lockedCount,d1.claimed]);
  const view=(await t.query(api.game.listMapObjects,{teamToken:b}))[48];
  expect(view).toMatchObject({status:"available",claimedByYou:false});expect(view).not.toHaveProperty("reward");
- expect((await getLedger()).filter(l=>l.resourceCode==="INFLUENCE")).toHaveLength(1);
+ expect((await getLedger()).filter(l=>l.resourceCode==="INFLUENCE")).toHaveLength(0);
  for(const i of [21,22,23,24])await claim(a,i);
+ const firstTeam20=(await t.run(ctx=>ctx.db.query("teamClaims").withIndex("by_object",q=>q.eq("objectId",points[20].id)).first()))!.teamId;
+ await take(20,b);
  for(const i of [20,21,48,22,23,24])await take(i);
+ const out20=(await getLedger()).filter(l=>l.idempotencyKey==="first-word:"+gameId+":"+points[20].id);
+ expect(out20.map(l=>[l.toTeamId,l.amount])).toEqual([[firstTeam20,1]]);
  expect((await inv())?.used).toBe(6);
  await claim(a,25);await expect(take(25)).rejects.toThrow("нет места");
+ const paid=(i:number)=>getLedger().then(l=>l.filter(x=>x.idempotencyKey==="first-word:"+gameId+":"+points[i].id));
+ expect(await paid(25)).toHaveLength(0);
+ await claim(b,25);await take(25,b);
+ expect(await paid(25)).toHaveLength(0);
+
  for(let i=0;i<20;i++)await claim(a,i);
  expect((await t.query(api.expedition.dossierStatus,{teamToken:a}))?.fragments).toHaveLength(20);
  await set();await expect(set()).rejects.toThrow("полного набора");
  await sale(22);await expect(take(22)).rejects.toThrow("уже получен");
- await take(25);
+ const race=await Promise.allSettled([take(25),take(25,"4".repeat(64))]);
+ expect(race.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+ expect((await paid(25)).map(l=>l.amount)).toEqual([1]);
  expect((await inv())?.sales.map(s=>s.capital)).toEqual([15,3]);
  expect((await getLedger()).filter(l=>l.kind==="sale").map(l=>l.amount)).toEqual([15,3]);
+ await claim(a,27);expect(await paid(27)).toHaveLength(0);
  vi.setSystemTime(now+180000);
- await expect(take(27)).rejects.toThrow("закрыто");
+ await expect(take(27)).rejects.toThrow("закрыто");expect(await paid(27)).toHaveLength(0);
  await expect(sale(25)).rejects.toThrow("закрыта");
  }finally{vi.useRealTimers();}
 });

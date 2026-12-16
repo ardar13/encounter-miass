@@ -1,4 +1,4 @@
-import {clean as cleanExpeditionAnswer,expeditionMap,expeditionRule} from "./expedition";
+import {clean as cleanExpeditionAnswer,creditFirstWord,expeditionMap,expeditionRule,firstExpeditionClaim} from "./expedition";
 import {gpsAllowed,enforceGps} from "./admission";
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
@@ -236,8 +236,7 @@ export const claimObject = mutation({
     if (!object.fieldCodeHash) throw new Error("Для этой точки ещё не настроен полевой код");
     const suppliedFieldCode = await digest(expedition?cleanExpeditionAnswer(args.fieldCode):args.fieldCode.trim().toUpperCase());
     if (suppliedFieldCode !== object.fieldCodeHash) throw new Error(point?.type==="puzzle"?"Ответ не зачтён":"Неверный полевой код. Проверьте код на месте.");
-    const earlier=point?await ctx.db.query("teamClaims").withIndex("by_object",q=>q.eq("objectId",object._id))
-      .filter(q=>q.and(q.gte(q.field("claimedAt"),config.startsAt),q.lt(q.field("claimedAt"),config.endsAt))).first():null;
+    const earlier=point?await firstExpeditionClaim(ctx,config,object._id):null;
     if(point?.type==="puzzle"&&(earlier||object.status==="taken"))throw Error("Ответ не зачтён");
     const loot=[];
     if(!point){
@@ -265,18 +264,7 @@ export const claimObject = mutation({
       else await ctx.db.insert("teamBalances",{teamId:team._id,resourceCode,amount,updatedAt:now});
       await ctx.db.insert("economyLedger",{kind:"reward",resourceCode,amount,toTeamId:team._id,actor:"field",reason:"Захват "+object.code,idempotencyKey:key,createdAt:now});
     }
-    if(point?.type==="word"&&!earlier){
-      const res=await ctx.db.query("resourceTypes").withIndex("by_code",q=>q.eq("code","INFLUENCE")).unique();
-      // Imported battle configurations require both resources; old practice data remains readable.
-      if(res?.active){
-        const row=await ctx.db.query("teamBalances").withIndex("by_team_resource",q=>q.eq("teamId",team._id).eq("resourceCode","INFLUENCE")).unique();
-        const before=row?.amount??0;
-        if(!Number.isSafeInteger(before)||before<0||!Number.isSafeInteger(before+1))throw Error("Ошибка баланса");
-        if(row)await ctx.db.patch(row._id,{amount:before+1,updatedAt:now});
-        else await ctx.db.insert("teamBalances",{teamId:team._id,resourceCode:"INFLUENCE",amount:1,updatedAt:now});
-        await ctx.db.insert("economyLedger",{kind:"reward",resourceCode:"INFLUENCE",amount:1,toTeamId:team._id,actor:"field",reason:"Первая отметка словесной точки №"+point.number,idempotencyKey:"first-word:"+config._id+":"+object._id,createdAt:now});
-      }
-    }
+    if(point?.type==="word"&&!point.item&&!earlier)await creditFirstWord(ctx,config,team._id,point,now);
     if (!point&&object.unique) {
       await ctx.db.patch(object._id, {
         status: "taken", claimedBy: team._id, claimedAt: now,
