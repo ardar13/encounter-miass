@@ -5,7 +5,7 @@ export function pinsFor(objects:any[],demo:boolean,completed:Set<string>,going:(
  return objects.flatMap((o,i)=>{
   const xy:Coord|undefined=demo?training[i]:o.field?[o.field.longitude,o.field.latitude]:undefined;
   if(!xy||!xy.every(Number.isFinite)||Math.abs(xy[0])>180||Math.abs(xy[1])>90)return [];
-  return [{xy,id:o._id,n:i+1,label:"Точка "+(i+1)+" "+o.code,kind:o.kind,done:completed.has(o._id),busy:Boolean(going(o._id)),disabled:o.status!=="available"}];
+  return [{xy,id:o._id,n:o.number??i+1,label:"Точка "+(o.number??i+1)+(o.expedition?"":" "+o.code),kind:o.kind??"cache",done:completed.has(o._id),busy:Boolean(going(o._id)),disabled:o.status!=="available"}];
  });
 }
 export function darkStyle(base:any){

@@ -135,6 +135,13 @@ export default defineSchema({
     inventoryLimit: v.number(),
   }),
 
+  expeditionRules: defineTable({
+    gameId:v.id("gameConfig"), prompt:v.string(), answerHash:v.string(),
+    points:v.array(v.object({id:v.id("mapObjects"),number:v.number(),type:v.union(v.literal("word"),v.literal("puzzle")),fragment:v.optional(v.string())})),
+  }).index("by_game",["gameId"]),
+  expeditionScouts: defineTable({
+    gameId:v.id("gameConfig"),teamId:v.id("teams"),objectId:v.id("mapObjects"),bonusKeyId:v.id("bonusKeys"),
+  }).index("by_team",["gameId","teamId"]),
   dossierRules: defineTable({
     gameId:v.id("gameConfig"), prompts:v.array(v.string()), answers:v.array(v.array(v.string())),
     archives:v.array(v.id("mapObjects")), hints:v.optional(v.array(v.string())), minimum:v.number(), finalObject:v.id("mapObjects"), capital:v.number(),

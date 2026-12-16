@@ -333,16 +333,17 @@ export const setGameStatus = mutation({
         if (args.status === "live") {
           const points = await ctx.db.query("mapObjects").collect();
           const checked = new Set(points.filter(p => p.field).map(p => p.code));
-          if (!moscow.every(p => checked.has(p.code))) throw new Error("Сначала загрузите 60 проверенных точек");
+          const expedition=await ctx.db.query("expeditionRules").withIndex("by_game",q=>q.eq("gameId",current._id)).unique();
+          const validNew=expedition?.points.length===60&&expedition.points.every(p=>points.some(o=>o._id===p.id&&o.field&&o.fieldCodeHash&&o.status==="available"));
+          if (!(validNew||(!current.finishEndsAt&&moscow.every(p=>checked.has(p.code)))))
+            throw Error("Сначала загрузите 60 проверенных точек и настройте новое досье");
           if(current.finishEndsAt){
             const linked=await ctx.db.query("encounterTeamLinks").collect();
             const five=linked.filter(x=>x.encounterGameId===moscowId && x.status==="verified");
             const teams=await Promise.all(five.map(x=>ctx.db.get(x.teamId)));
             if(five.length!==5||new Set(five.map(x=>x.teamId)).size!==5||teams.some(x=>!x?.active))
               throw Error("Для запуска нужны ровно пять активных привязок №343");
-            const dossier=await ctx.db.query("dossierRules").withIndex("by_game",q=>q.eq("gameId",current._id)).unique();
-            if(dossier?.hints?.length!==7||dossier.minimum!==4)
-              throw Error("Сначала настройте досье: 4 из 7 архивных точек с подсказками");
+
           }
         }
       }

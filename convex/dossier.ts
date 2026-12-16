@@ -1,3 +1,4 @@
+import {expeditionRule} from "./expedition";
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { requireAdmin } from "./admin";
@@ -28,6 +29,7 @@ async function lookup(ctx:any,token:string) {
  const team=await requireTeam(ctx,token);
  const game=await ctx.db.query("gameConfig").unique();
  if(!game)return null;
+ if(await expeditionRule(ctx,game._id))return null;
  const rule=await ctx.db.query("dossierRules").withIndex("by_game",(q:any)=>q.eq("gameId",game._id)).unique();
  if(!rule)return null;
  const attempt=await ctx.db.query("dossierAttempts").withIndex("by_game_team",(q:any)=>q.eq("gameId",game._id).eq("teamId",team._id)).unique();

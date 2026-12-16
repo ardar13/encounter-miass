@@ -1,3 +1,4 @@
+import {clean as cleanExpeditionAnswer,expeditionMap,expeditionRule} from "./expedition";
 import {gpsAllowed,enforceGps} from "./admission";
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
@@ -137,6 +138,8 @@ export const listMapObjects = query({
       game && game.status === "live" && now >= game.startsAt && now < game.endsAt
     );
     const objects = await ctx.db.query("mapObjects").collect();
+    const expedition=game?await expeditionRule(ctx,game._id):null;
+    if(expedition)return expeditionMap(ctx,team,game,expedition,objects,claimEnabled);
     const dossier=game&&claimEnabled?await ctx.db.query("dossierRules").withIndex("by_game",q=>q.eq("gameId",game._id)).unique():null;
     return objects.filter(o=>!o.field || (game && game.status!=="setup" && now>=game.startsAt)).map(({ _id, code, title, field, kind, x, y, status, unique, points, claimedBy, reward }) => ({
       ...(reward ? {reward}:{}), ...(field?{field,title}:{}),
@@ -221,12 +224,14 @@ export const claimObject = mutation({
     const configs = await ctx.db.query("gameConfig").collect();
     if (configs.length !== 1) throw new Error("Игровая конфигурация не настроена однозначно");
     const config = configs[0];
+    const expedition=await expeditionRule(ctx,config._id);
+    if(expedition&&!expedition.points.some((p:any)=>p.id===object._id))throw Error("Точка не входит в эту игру");
     const claimTime = Date.now();
     if (config.status !== "live") throw new Error("Игра сейчас не активна");
     if (claimTime < config.startsAt) throw new Error("Игра ещё не началась");
     if (claimTime >= config.endsAt) throw new Error("Время игры завершено");
     if (!object.fieldCodeHash) throw new Error("Для этой точки ещё не настроен полевой код");
-    const suppliedFieldCode = await digest(args.fieldCode.trim().toUpperCase());
+    const suppliedFieldCode = await digest(expedition?cleanExpeditionAnswer(args.fieldCode):args.fieldCode.trim().toUpperCase());
     if (suppliedFieldCode !== object.fieldCodeHash) throw new Error("Неверный полевой код. Проверьте код на месте.");
 
 

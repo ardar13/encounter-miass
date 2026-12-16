@@ -1,3 +1,4 @@
+import { expeditionRule } from "./expedition";
 import {mutation,query} from "./_generated/server";
 import {v} from "convex/values";
 import {requireTeam} from "./players";
@@ -8,6 +9,7 @@ async function get(ctx:any,args:any,now:number) {
  const team=await requireTeam(ctx,args.teamToken);
  const game=await ctx.db.query("gameConfig").unique();
  if(!game||game.status!=="live"||now<game.startsAt||now>=game.endsAt)return null;
+ if(await expeditionRule(ctx,game._id))return null;
  const rule=await ctx.db.query("dossierRules").withIndex("by_game",(q:any)=>q.eq("gameId",game._id)).unique();
  const i=rule?.archives.indexOf(args.objectId)??-1, hint=rule?.hints?.[i];
  if(!hint)return null;
