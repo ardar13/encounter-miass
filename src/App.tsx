@@ -38,6 +38,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
   const [accessCode, setAccessCode] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [fieldCode, setFieldCode] = useState("");
+  const [captainClaimError, setCaptainClaimError] = useState<{pointId:string; text:string} | null>(null);
   const [claimText, setClaimText] = useState("");
   const [notice, setNotice] = useState("");
   const [noticeKind, setNoticeKind] = useState<"normal" | "duplicate">("normal");
@@ -203,6 +204,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
   async function doClaim() {
     if (!active || !token || claiming || completed.has(active._id)) return;
     setClaiming(true);
+    if (captains) { setCaptainClaimError(null); setNotice(""); }
     try {
       const result = await claim({ teamToken: token, objectId: active._id, fieldCode });
       setFieldCode("");
@@ -212,6 +214,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
         : `Находка получена. Статистика захвата: ${result.capturePoints} очков; предметов: ${result.items}.`);
     } catch (e) {
       const message = errorText(e);
+      if (captains) { setCaptainClaimError({pointId:active._id,text:message}); return; }
       if (message.includes("Ваша команда уже забирала эту находку")) {
         setNoticeKind("duplicate");
         setNotice("НАХОДКА УЖЕ ПОЛУЧЕНА\nВаша команда уже забрала этот объект. Повторное получение невозможно.");
@@ -394,8 +397,9 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
           {word.item&&<section><p><b>{word.item.title}</b> · 1 место · продажа за 3 капитала{word.item.set?" · входит в комплект":""}</p>
           <button type="button" disabled={word.item.taken} onClick={()=>void captainTrade(takeCaptainItem,{objectId:active._id},"Учебный предмет забран.")}>{word.item.taken?"Предмет уже забран":"Забрать предмет отдельно"}</button></section>}<p>{word.part?"Сюжетное слово":"Дополнительное слово"}: <b>{word.word}</b></p></>;})()}</>:<>
             <button type="button" disabled={!captainTraining?.bonus||captainTraining.opened.some((item:any)=>item.id===active._id)} onClick={async()=>{try{await openCaptainPoint({objectId:active._id});setNotice("Содержимое открыто. Точка ещё не взята.");}catch(e){setNotice(String(e));}}}>Открыть за бонус ({captainTraining?.bonus??0})</button>
-            <label>Учебный код<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)}/></label>
+            <label>Учебный код<input value={fieldCode} onChange={e=>{setFieldCode(e.target.value);setCaptainClaimError(null);}} aria-describedby={captainClaimError?.pointId===active._id?"captain-claim-error":undefined}/></label>
             <button className="primary" disabled={claiming||fieldCode.trim().length<4} onClick={doClaim}>Подтвердить учебный код</button>
+            {captainClaimError?.pointId===active._id&&<p id="captain-claim-error" className="notice" role="alert">{captainClaimError.text}</p>}
           </>}
         </>:<p>Выберите номер точки.</p>}
         <details><summary>Учебный бланк кодов (вместо поездки)</summary><p>Это коды для знакомства с интерфейсом. Они не относятся к игре 19 декабря.</p><CaptainCodeSheet/></details>
