@@ -27,6 +27,17 @@ export function training(isCaptains=false){
  const lots:any[]=[{id:"sample",sellerName:rival,lotResourceCode:"PASS",lotAmount:2,bidResourceCode:"CAPITAL",startingBid:5,minIncrement:1,status:"open",highestBidAmount:null,recentBids:[],endsAt:Date.now()+300000}];
  const objects:any[]=isCaptains?catalog.map(p=>({...p,_id:p.code,claimEnabled:true,claimedByYou:false})):["КАССА","ОПИСЬ","КРЕСЛО","ПЕЧАТЬ"].map((code,i)=>({_id:String(i),code,kind:["cache","archive","rare","complex"][i],x:[19,45,73,55][i],y:[58,27,42,76][i],unique:i===2,points:5,status:"available",claimEnabled:true,claimedByYou:false}));
  let player="",seq=0;
+ const opened=new Set<string>();
+ const critical=[2,11,19,27];
+ const numberId=(n:number)=>"LAB343-"+String(n).padStart(2,"0");
+ const summary=(id:string)=>{const o=objects.find(o=>o._id===id);return o?{kind:o.kind,reward:o.reward}:{};};
+ const clues=["СЕВЕР","АРХИВ","СИНЯЯ","ПАПКА"];
+ let bonus=3, rewardPaid=false;
+ const storeTitle=isCaptains?"Пропуск за капитал":"Входной билет";
+ const words=()=>[...claimed].sort().map(id=>{
+   const n=Number(id.slice(-2));
+   return {id,n,...summary(id),word:clues[critical.indexOf(n)]??["ОПИСЬ","КВИТАНЦИЯ","ПЕЧАТЬ","БИЛЕТ"][n%4],part:critical.includes(n)};
+ });
  function check(c:string,n:number){if(!Object.hasOwn(names,c)||!Number.isSafeInteger(n)||n<=0)throw Error("Проверьте ресурс и количество");}
  function pay(c:string,n:number,reason:string){
    check(c,Math.abs(n));if(funds[c]+n<0)throw Error("Недостаточно средств");
@@ -42,7 +53,12 @@ export function training(isCaptains=false){
    const resources=Object.entries(funds).map(([code,amount])=>({name:names[code],code,amount,unit:"ед."}));
    switch(key){
      case "teamPlans":return plans;
-     case "listMapObjects":return objects;
+     case "listMapObjects":return !isCaptains?objects:objects.map(o=>({
+       _id:o._id,code:o.code,title:"Точка "+o.code.slice(-2),x:o.x,y:o.y,
+       field:{latitude:o.field.latitude,longitude:o.field.longitude},kind:"cache",status:o.status,
+       claimEnabled:true,claimedByYou:o.claimedByYou,unique:false
+     }));
+     case "captainTraining":return {bonus,words:words(),rewardPaid,opened:[...opened].map(id=>({id,...summary(id),task:objects.find(o=>o._id===id)?.field.task}))};
      case "mapDiagnostics":return {authorized:true,inventoryLimit:12,claimed,history,gameStatus:"live",endsAt:(rehearsal||isCaptains)?Date.now()+3600000:finish,serverNow:Date.now()};
      case "myInventory":return [...bag];
      case "captureStats":return [{name:team,_id:"team",capturePoints:claimed.reduce((sum,id)=>sum+(objects.find(o=>o._id===id)?.points??0),0)},{name:rival,_id:"rival",capturePoints:10}].sort((a,b)=>b.capturePoints-a.capturePoints);
@@ -50,7 +66,7 @@ export function training(isCaptains=false){
      case "bankOverview":return {rates:[{version:1,fromResource:"CAPITAL",toResource:"INFLUENCE",rateNumerator:1,rateDenominator:2}]};
      case "listTradeTargets":return [{teamId:"rival",name:rival}];
      case "listMyTradeOffers":return {incoming,outgoing};
-     case "listStoreCatalog":return [{id:"ticket",title:"Входной билет",description:"Один пропуск для торговли",price:{amount:4,name:"капитала"},reward:{amount:1,name:"пропуск"},remaining:3-orders.length,purchasedByTeam:orders.length,available:orders.length<3}];
+     case "listStoreCatalog":return [{id:"ticket",title:storeTitle,description:"Один пропуск для торговли",price:{amount:4,name:"капитала"},reward:{amount:1,name:"пропуск"},remaining:3-orders.length,purchasedByTeam:orders.length,available:orders.length<3}];
      case "listMyStorePurchases":return orders;
      case "listAuctions":return lots;
      case "myProfile":return player?{teamName:team,displayName:player}:null;
@@ -79,9 +95,22 @@ export function training(isCaptains=false){
       bag.push({id:o._id,lootId:o._id,title:o.code,description:"Материал учебного дела",category:"document",weight:1,documentContent:["В кассе недостача 20 рублей.","В описи указан лот 18.","Кресло выдано по билету 81.","Кассир перепутал цифры на печати."][Number(o._id)]});
       pay("CAPITAL",10,"Точка "+o.code);return {items:1,capturePoints:5};
     }
+    case "openCaptainPoint":{
+      if(!isCaptains || !objects.some(o=>o._id===a.objectId))throw Error("Учебная точка недоступна");
+      if(opened.has(a.objectId)||claimed.includes(a.objectId))return {duplicate:true};
+      if(bonus<=0)throw Error("Учебные бонусы закончились");
+      opened.add(a.objectId);bonus--;return {ok:true};
+    }
+    case "solveCaptainDossier":{
+      if(!isCaptains)throw Error("Только в капитанской песочнице");
+      if(rewardPaid)return {duplicate:true};
+      if(!critical.every(n=>claimed.includes(numberId(n))))throw Error("Сначала найдите все четыре сюжетных слова");
+      if(typeof a.answer!=="string"||a.answer.trim().toUpperCase().replace(/\s+/g," ")!==clues.join(" "))throw Error("Версия не принята. Разложите четыре сюжетных слова по номерам.");
+      pay("CAPITAL",30,"Учебное досье");rewardPaid=true;return {ok:true};
+    }
     case "submitEvidence":history.unshift({id:++seq,claim:a.claim,at:now,count:a.evidenceLootIds.length});break;
     case "exchangeAtBank":if(a.amountIn%2)throw Error("Для курса 1/2 введите чётную сумму");pay("CAPITAL",-a.amountIn,"Банк");pay("INFLUENCE",a.amountIn/2,"Банк");return {amountOut:a.amountIn/2};
-    case "purchaseStoreItem":if(orders.length>=3)throw Error("Запас исчерпан");pay("CAPITAL",-4,"Билет");pay("PASS",1,"Билет");orders.unshift({id:++seq,title:"Входной билет",purchasedAt:now,priceAmount:4,priceResourceCode:"CAPITAL",rewardAmount:1,rewardResourceCode:"PASS"});return {rewardAmount:1};
+    case "purchaseStoreItem":if(orders.length>=3)throw Error("Запас исчерпан");pay("CAPITAL",-4,"Билет");pay("PASS",1,"Билет");orders.unshift({id:++seq,title:storeTitle,purchasedAt:now,priceAmount:4,priceResourceCode:"CAPITAL",rewardAmount:1,rewardResourceCode:"PASS"});return {rewardAmount:1};
     case "respondToTradeOffer":if(!incoming.length)throw Error("Предложение уже обработано");if(a.decision==="accept"){pay("CAPITAL",-5,"Обмен");pay("PASS",1,"Обмен");}incoming.pop();break;
     case "createTradeOffer":{
       const give=a.offeredResources[0],want=a.requestedResources[0];check(give.resourceCode,give.amount);check(want.resourceCode,want.amount);
