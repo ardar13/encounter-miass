@@ -97,10 +97,10 @@ export function training(isCaptains=false){
     case "revokeMySession":player="";break;
     case "claimObject":{
       const o=objects.find(o=>o._id===a.objectId);
-      if(!o||a.fieldCode.trim().toUpperCase()!==(isCaptains?captainAnswers.find(k=>k.point===o.code)?.answer:o.code))throw Error(isCaptains?"Ответ не зачтён. Сверьте номер точки и код из учебного бланка.":"Введите название выбранной метки, например КАССА");
+      if(!o||a.fieldCode.trim().toUpperCase()!==(isCaptains?captainAnswers.find(k=>k.point===o.code)?.answer:o.code))throw Error(isCaptains?"Код не подходит. Проверьте ввод":"Введите название выбранной метки, например КАССА");
       if(isCaptains){
         if(claimed.includes(o._id))return {duplicate:true,capturePoints:0,items:0};
-        if(o.unique&&alreadyByRival.has(o._id))throw Error("Ответ не зачтён. Сверьте номер точки и код из учебного бланка.");
+        if(o.unique&&alreadyByRival.has(o._id))throw Error("Код верный, но одноразовая точка уже взята. Награда не начислена");
         claimed.push(o._id);o.claimedByYou=true;
         pay(o.reward.resourceCode,o.reward.amount,"Учебная точка "+o.code);
         if(!o.unique&&!alreadyByRival.has(o._id)){

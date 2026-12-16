@@ -8,7 +8,7 @@ it("serves 30 virtual points with separate simulated profiles and rewards",()=>{
  expect(pinsFor(map,false,new Set(),()=>"")).toHaveLength(30);
  expect(training().read("listMapObjects")).toHaveLength(4);
  const doPoint=(i:number,code:string)=>a.act("claimObject",{objectId:map[i]._id,fieldCode:code});
- expect(()=>doPoint(0,"WRONG")).toThrow("Ответ не зачтён. Сверьте номер точки и код из учебного бланка.");
+ expect(()=>doPoint(0,"WRONG")).toThrow("Код не подходит. Проверьте ввод");
  expect(doPoint(0,key[0].answer)).toMatchObject({items:0});
  expect(doPoint(0,key[0].answer)).toMatchObject({duplicate:true});
  expect(a.read("myEconomy").resources[0].amount).toBe(104);
@@ -89,13 +89,16 @@ it("withholds rival status and only pays first influence on eligible valid captu
  const before=a.read("listMapObjects");
  expect(before[29]).toMatchObject({unique:false,status:"available"});
  const rejected=()=>a.act("claimObject",input(30));
- expect(()=>a.act("claimObject",{...input(30),fieldCode:"NOPE"})).toThrow("Ответ не зачтён. Сверьте номер точки и код из учебного бланка.");
- expect(rejected).toThrow("Ответ не зачтён. Сверьте номер точки и код из учебного бланка.");
+ expect(()=>a.act("claimObject",{...input(30),fieldCode:"NOPE"})).toThrow("Код не подходит. Проверьте ввод");
+ const balancesBefore=a.read("myEconomy").resources.map((r:{amount:number})=>r.amount);
+ expect(rejected).toThrow("Код верный, но одноразовая точка уже взята. Награда не начислена");
  expect(a.read("listMapObjects")[29]).toEqual(before[29]);
+ expect(a.read("myEconomy").resources.map((r:{amount:number})=>r.amount)).toEqual(balancesBefore);
  const base=score();
  a.act("claimObject",input(4));
  expect(score()).toBe(base);
- a.act("claimObject",input(10));
+ expect(a.act("claimObject",input(10))).toMatchObject({items:0});
+ expect(a.read("myEconomy").resources[2].amount).toBe(balancesBefore[2]+1);
  expect(score()).toBe(base);
  a.act("claimObject",input(8));a.act("claimObject",input(8));
  expect(score()).toBe(base+1);
