@@ -3,7 +3,7 @@ import {useMutation,useQuery} from "convex/react";
 import {anyApi} from "convex/server";
 
 type Target={latitude:number,longitude:number};
-type Status={phase:"disabled"|"pending"|"gather"|"closed",expected:number|null,present:number,inside?:number,radius:number|null,code:string|null,cutoff:number|null,closes:number|null,rostered:boolean,target?:Target|null};
+type Status={phase:"disabled"|"pending"|"gather"|"closed",expected:number|null,present:number,inside?:number,radius:number|null,code:string|null,cutoff:number|null,closes:number|null,rostered:boolean,target?:Target|null,penalty:number|null};
 const time=(n:number|null)=>n===null?"—":new Date(n).toLocaleTimeString("ru-RU",{timeZone:"Asia/Yekaterinburg",hour:"2-digit",minute:"2-digit"});
 type Props={teamToken:string,playerToken:string,onSetup:()=>void};
 function FinishCodeModal({code,dismiss}:{code:string,dismiss:()=>void}){
@@ -18,7 +18,7 @@ function FinishCodeModal({code,dismiss}:{code:string,dismiss:()=>void}){
  return <dialog ref={ref} className="finish-code-dialog" aria-labelledby="finish-code-title" onCancel={e=>{e.preventDefault();dismiss();}}>
   <p className="eyebrow">ЗАДАНИЕ №3 / ФИНИШ</p>
   <h2 id="finish-code-title">Команда в сборе</h2>
-  <p>Один участник вводит этот код в третье задание Encounter до 02:30.</p>
+  <p>Штраф остановлен. Один участник вводит этот код в третье задание Encounter до 02:30.</p>
   <code className="finish-code-value" tabIndex={0}>{code}</code>
   <div className="finish-code-actions">
    <button type="button" className="primary" onClick={async()=>{try{await navigator.clipboard.writeText(code);setNote("Код скопирован.");}catch{setNote("Выделите код и скопируйте вручную.");}}}>Скопировать код</button>
@@ -64,13 +64,15 @@ function FinishStatus({teamToken,playerToken,onSetup}:Props){
  },[check,end,playerToken,ready,stop,teamToken]);
  useEffect(()=>{if(!auto||!ready)return;const id=window.setInterval(()=>send(true),12_000);return()=>window.clearInterval(id);},[auto,ready,send]);
  useEffect(()=>{if(end===null||end<=Date.now())return;const id=window.setTimeout(()=>{stop();setTick(Date.now());},Math.max(0,end-Date.now()));return()=>window.clearTimeout(id);},[end,stop]);
+ useEffect(()=>{const cutoff=s?.cutoff;if(!cutoff||cutoff<=Date.now())return;const id=window.setTimeout(()=>setTick(Date.now()),cutoff-Date.now());return()=>window.clearTimeout(id);},[s?.cutoff]);
  if(!s||s.phase==="disabled")return null;
  const t=gathering&&s.rostered?s.target:null;
  return <section id="team-finish" className="panel content" aria-label="Финиш">
   <div className="eyebrow">ЗАДАНИЕ №3 / ФИНИШ</div><h2>Сбор команды</h2>
   <p>Окно финиша: <b>{time(s.cutoff)}–{time(s.closes)}</b> по Миассу. Весь заявленный состав должен одновременно находиться в пределах <b>30 м</b> от точки.</p>
-  {s.phase==="pending"&&<p>Проверка откроется после окончания штурма.</p>}
+  {s.phase==="pending"&&<p>В 02:00 штурм закончится и здесь появятся координаты сбора. После этого за каждую полную минуту до выдачи GPS-кода из зачёта вычитается 1 капитал. Планируйте маршрут заранее.</p>}
   {(s.phase==="closed"||(s.phase==="gather"&&!gathering))&&<p>Приём отметок завершён.</p>}
+  {s.rostered&&s.penalty!=null&&<p><b>Штраф за время сбора: {s.penalty} капитала.</b> {code?"Штраф зафиксирован.":gathering?"Минус 1 за каждую полную минуту до выдачи кода.":"Окно сбора закрыто."}</p>}
   {t&&<p><b>Точка сбора</b> · <a target="_blank" rel="noopener noreferrer" href={"https://yandex.ru/maps/?pt="+t.longitude+","+t.latitude+"&z=18"}>Открыть на карте</a> · {t.latitude.toFixed(5)}, {t.longitude.toFixed(5)}</p>}
   {gathering&&s.rostered&&s.expected!==null&&<p>Отметилось <b>{s.present} из {s.expected}</b>. В зоне: <b>{s.inside??0} из {s.expected}</b>.</p>}
   {code&&<div className="notice" role="status"><strong>Финишный код команды: <code>{code}</code></strong><p>Код одинаковый для всей команды. Один из участников вводит его в поле «Ответ» задания №3 Encounter.</p><button type="button" onClick={()=>setDismissedCode(null)}>Показать код крупно</button></div>}

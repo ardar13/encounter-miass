@@ -2,6 +2,8 @@ import {query} from "./_generated/server";
 import {v} from "convex/values";
 import {requireAdmin} from "./admin";
 
+import {finishPenalty} from "./finishPenalty";
+
 const blank=()=>({income:0,expense:0,reserved:0,released:0});
 function category(l:{kind:string;actor:string;idempotencyKey:string;reason:string}){
  const {kind,actor,idempotencyKey:key,reason}=l;
@@ -50,6 +52,7 @@ export const get=query({
    const balance=scores?.cutoff===cutoff?scores.scores.find(r=>r.teamId===teamId):undefined;
    const issuedAt=roster?.issuedAt??null, acceptedAt=roster?.encounterAcceptedAt??null;
    const passed=issuedAt!==null&&issuedAt>=cutoff&&issuedAt<closes&&issuedAt<=now;
+   const penalty=balance&&now>=cutoff?finishPenalty(cutoff,closes,now,issuedAt):null;
    const qualified=official&&balance!==undefined&&passed&&acceptedAt!==null&&acceptedAt>=issuedAt!&&acceptedAt<closes&&acceptedAt<=now;
    const byCategory=new Map<string,ReturnType<typeof blank>>();
    const totals=blank();
@@ -70,8 +73,9 @@ export const get=query({
    const collected=items.filter(i=>within(i.takenAt)).length,sold=items.filter(i=>i.soldAt!==undefined&&within(i.soldAt)).length;
    const auctionAt=(a:{closedAt?:number})=>a.closedAt!==undefined&&within(a.closedAt);
    return {
-    teamId,team:team.name,rank:null as number|null,qualified,capital:balance?.capital??null,influence:balance?.influence??null,pass:balance?.pass??null,
-    gps:{expected:roster?.players.length??null,passed,issuedAt,acceptedAt},
+    teamId,team:team.name,rank:null as number|null,qualified,capitalAtCutoff:balance?.capital??null,penalty,
+    capital:balance&&penalty!==null?balance.capital-penalty:null,influence:balance?.influence??null,pass:balance?.pass??null,
+    gps:{expected:roster?.players.length??null,passed,issuedAt:passed?issuedAt:null,acceptedAt:passed&&acceptedAt!==null&&acceptedAt>=issuedAt!&&acceptedAt<closes&&acceptedAt<=now?acceptedAt:null},
     claims:{words:marks.filter(p=>p?.type==="word").length,puzzles:marks.filter(p=>p?.type==="puzzle").length,
      story:marks.filter(p=>p?.fragment).length,storyTotal:rules?.points.filter(p=>p.fragment).length??0,dossierSolved:Boolean(dossier?.solved&&within(dossier.attemptedAt))},
     firstInfluence:own.filter(l=>l.resourceCode==="INFLUENCE"&&l.toTeamId===teamId&&l.idempotencyKey.startsWith("first-word:")).reduce((n,l)=>n+l.amount,0),
@@ -82,7 +86,7 @@ export const get=query({
       auctionsWon:auctions.filter(a=>auctionAt(a)&&a.highestBidderId===teamId).length,auctionsSold:auctions.filter(a=>auctionAt(a)&&a.sellerTeamId===teamId).length},
    };
   }));
-  rows.sort((a,b)=>Number(b.qualified)-Number(a.qualified)||(b.capital??-1)-(a.capital??-1)||a.team.localeCompare(b.team));
+  rows.sort((a,b)=>Number(b.qualified)-Number(a.qualified)||(b.capital??-Infinity)-(a.capital??-Infinity)||a.team.localeCompare(b.team));
   let lastCapital:number|null=null,rank=0;
   const result=rows.map(({qualified,...r},index)=>{
     if(qualified){if(lastCapital!==r.capital)rank=index+1;lastCapital=r.capital;r.rank=rank;}

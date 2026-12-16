@@ -75,14 +75,14 @@ function Roster({ team, adminToken, disabled }: { team: Team; adminToken: string
   </div>;
 }
 
-type Result={team:string;teamId:string;capital:number;issuedAt:number|null;acceptedAt:number|null;solvedAt:number|null};
+type Result={team:string;teamId:string;capital:number;penalty:number;issuedAt:number|null;acceptedAt:number|null;solvedAt:number|null};
 function FinishResults({adminToken}:{adminToken:string}){
  const data=useQuery(anyApi.admin.finishStandings,{adminToken}) as {rows:Result[]}|null|undefined;
  const confirm=useMutation(anyApi.admin.confirmEncounterFinish);
  const [times,setTimes]=useState<Record<string,string>>({}),[note,setNote]=useState(""),[busy,setBusy]=useState(false);
  if(!data)return null;
  return <section><h3>Зачёт после 02:00</h3><p>Записывайте только время принятого кода по журналу уровня 3. Ввод времени по Миассу.</p>
- {data.rows.map(r=><div key={r.teamId} className="rank"><span><b>{r.team}</b> · {r.capital} капитала<br/>{r.acceptedAt?"В зачёте · "+date(r.acceptedAt):r.issuedAt?"Код выдан; ответ Encounter не подтверждён":"Финиш не подтверждён"}</span>
+ {data.rows.map(r=><div key={r.teamId} className="rank"><span><b>{r.team}</b> · {r.capital} зачётного капитала (штраф {r.penalty})<br/>{r.acceptedAt?"В зачёте · "+date(r.acceptedAt):r.issuedAt?"Код выдан; ответ Encounter не подтверждён":"Финиш не подтверждён"}</span>
  {r.issuedAt&&!r.acceptedAt&&<div><input aria-label={"Время принятого ответа "+r.team} type="datetime-local" step="1" value={times[r.teamId]??""} onChange={e=>setTimes({...times,[r.teamId]:e.target.value})}/>
  <button type="button" disabled={busy||!times[r.teamId]} onClick={async()=>{
   setBusy(true);setNote("");

@@ -91,16 +91,18 @@ describe("finish circle",()=>{
       const bal=await ctx.db.query("teamBalances").withIndex("by_team_resource",q=>q.eq("teamId",ids.team).eq("resourceCode","CAPITAL")).unique();
       await ctx.db.patch(bal!._id,{amount:999});
     });
-    vi.setSystemTime(cutoff+5000);
+    vi.setSystemTime(cutoff+12*60_000+40_000);
     for(let i=0;i<5;i++)await fix(i,0);
-    expect((await t.query(api.finish.status,args(0))).code).toBe(code);
+    expect(await t.query(api.finish.status,args(0))).toMatchObject({code,penalty:12});
+    vi.setSystemTime(cutoff+18*60_000);
+    expect(await t.query(api.finish.status,args(4))).toMatchObject({code,penalty:12});
     const results=await t.run(ctx=>ctx.db.query("finishRosters").collect());
-    expect(results[0].finishCapital).toBe(110);
+    expect(results[0].finishCapital).toBe(98);
     expect((await t.query(api.admin.finishStandings,{adminToken}))?.rows[0].acceptedAt).toBeNull();
     vi.setSystemTime(closes+2000);
     await expect(t.mutation(api.admin.confirmEncounterFinish,{adminToken,teamId:ids.team,acceptedAt:closes+1000})).rejects.toThrow("окно финиша");
-    await t.mutation(api.admin.confirmEncounterFinish,{adminToken,teamId:ids.team,acceptedAt:cutoff+5000});
-    expect((await t.query(api.admin.finishStandings,{adminToken}))?.rows[0]).toMatchObject({capital:110,acceptedAt:cutoff+5000});
+    await t.mutation(api.admin.confirmEncounterFinish,{adminToken,teamId:ids.team,acceptedAt:cutoff+12*60_000+40_000});
+    expect((await t.query(api.admin.finishStandings,{adminToken}))?.rows[0]).toMatchObject({capital:98,penalty:12,acceptedAt:cutoff+12*60_000+40_000});
   });
   it("does not accept stale, inaccurate, unrostered, reused-device, or after-window check-ins",async()=>{
     const {t,args,fix,adminToken,ids,units}=await fixture();

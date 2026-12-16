@@ -136,6 +136,8 @@ export const confirmEncounterFinish = mutation({
   },
 });
 
+import {finishPenalty} from "./finishPenalty";
+
 export const finishStandings = query({
   args:{adminToken:v.string()},
   handler:async(ctx,a)=>{
@@ -148,7 +150,8 @@ export const finishStandings = query({
       const team=await ctx.db.get(score.teamId);
       const roster=await ctx.db.query("finishRosters").withIndex("by_game_team",q=>q.eq("gameId",g._id).eq("teamId",score.teamId)).unique();
       const dossier=await ctx.db.query("dossierAttempts").withIndex("by_game_team",q=>q.eq("gameId",g._id).eq("teamId",score.teamId)).unique();
-      return {team:team?.name??"Команда",teamId:score.teamId,capital:score.capital,issuedAt:roster?.issuedAt??null,
+      const penalty=finishPenalty(scores.cutoff,g.finishEndsAt!,Date.now(),roster?.issuedAt??null);
+      return {team:team?.name??"Команда",teamId:score.teamId,capital:score.capital-penalty,penalty,issuedAt:roster?.issuedAt??null,
         acceptedAt:roster?.encounterAcceptedAt??null, solvedAt:dossier?.solved?dossier.attemptedAt:null};
     }));
     rows.sort((a,b)=>Number(b.acceptedAt!==null)-Number(a.acceptedAt!==null)||b.capital-a.capital||

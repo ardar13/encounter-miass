@@ -19,8 +19,8 @@ it("reports five teams privately; ranks tied verified teams only after closure; 
    const teamId=await ctx.db.insert("teams",{name:"Crew "+i,sessionToken:await h(String(i).repeat(64)),active:true,score:0,createdAt:start});
    ids.push(teamId);
    const p=await ctx.db.insert("players",{teamId,displayName:"Captain "+i,normalizedName:"captain "+i,createdAt:start,active:true});
-   const issuedAt=i===4?closes:cutoff+500;
-   const accepted=i===3?undefined:i===4?closes:cutoff+(i+1)*2000;
+   const issuedAt=i===4?closes:cutoff+[12,4,2,0][i]*60_000+500;
+   const accepted=i===3?undefined:i===4?closes:issuedAt+60_000;
    await ctx.db.insert("finishRosters",{gameId,teamId,players:[p],captainId:p,code:"DO_NOT_RETURN_"+i,issuedAt,...(accepted!==undefined?{encounterAcceptedAt:accepted}:{})});
    const capital=await ctx.db.insert("teamBalances",{teamId,resourceCode:"CAPITAL",amount:[150,150,140,900,800][i],updatedAt:start});
    if(i===0){
@@ -55,11 +55,12 @@ it("reports five teams privately; ranks tied verified teams only after closure; 
  const out=(await query())!;
  expect(out.official).toBe(true);
  expect(out.rows).toHaveLength(5);
- expect(out.rows.map(r=>[r.teamId,r.rank]).slice(0,3)).toEqual([[ids[0],1],[ids[1],1],[ids[2],3]]);
+ expect(out.rows.map(r=>[r.teamId,r.rank]).slice(0,3)).toEqual([[ids[1],1],[ids[0],2],[ids[2],2]]);
  expect(out.rows.slice(3).map(r=>r.rank)).toEqual([null,null]);
- expect(out.rows[0]).toMatchObject({capital:150,influence:9,pass:2,firstInfluence:1,
+ expect(out.rows[1]).toMatchObject({capitalAtCutoff:150,penalty:12,capital:138,influence:9,pass:2,firstInfluence:1,
   claims:{words:1,puzzles:0,story:1,storyTotal:1,dossierSolved:true},gps:{expected:1,passed:true},
   capitalFlow:{income:55,expense:4,reserved:7,released:5},items:{setsSold:1}});
- expect(out.rows[1]).toMatchObject({influence:null,pass:null});
+ expect(out.rows[0]).toMatchObject({capitalAtCutoff:150,penalty:4,capital:146,influence:null,pass:null});
+ expect(out.rows.find(r=>r.teamId===ids[4])).toMatchObject({capitalAtCutoff:800,penalty:30,capital:770,rank:null});
  expect(JSON.stringify(out)).not.toMatch(/DO_NOT_RETURN|SECRET_WORD|SECRET_HASH|SECRET_PROMPT|adminToken|latitude|longitude/);
 });

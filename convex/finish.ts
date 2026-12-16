@@ -4,8 +4,10 @@ import { v } from "convex/values";
 import { requirePlayer, requireTeam } from "./players";
 import { FRESH_MS, MAX_ACCURACY, finishDistance, withinFinish } from "./finishGeometry";
 
+import {finishPenalty} from "./finishPenalty";
+
 const identity = { teamToken: v.string(), playerToken: v.string() };
-const hidden = { phase: "disabled" as const, expected: null, present: 0, inside: 0, target: null, radius: null, code: null, cutoff: null, closes: null, rostered: false };
+const hidden = { phase: "disabled" as const, expected: null, present: 0, inside: 0, target: null, radius: null, code: null, cutoff: null, closes: null, rostered: false, penalty: null };
 async function load(ctx:any, a:{teamToken:string;playerToken:string}, now:number) {
   const parent = await requireTeam(ctx,a.teamToken);
   const game = await ctx.db.query("gameConfig").unique();
@@ -29,6 +31,7 @@ async function load(ctx:any, a:{teamToken:string;playerToken:string}, now:number
     target: phase==="gather"&&member?game.finishTarget:null,
     code: phase==="gather" && roster?.issuedAt && member ? roster.code as string : null,
     cutoff: game.endsAt as number, closes: game.finishEndsAt as number, rostered: member,
+    penalty: member&&phase!=="pending" ? finishPenalty(game.endsAt,game.finishEndsAt,now,roster?.issuedAt??null) : null,
   };
   return { game, roster, player, fixes, info };
 }
@@ -66,7 +69,7 @@ export const checkIn = mutation({
       if(!snapshot)return current.info;
       const capital=snapshot.scores.find((r:any)=>r.teamId===player.teamId)?.capital;
       if(capital===undefined)throw Error("Нет зафиксированного счёта команды");
-      await ctx.db.patch(roster._id,{issuedAt:now,radius,finishCapital:capital});
+      await ctx.db.patch(roster._id,{issuedAt:now,radius,finishCapital:capital-finishPenalty(game.endsAt,game.finishEndsAt,now,now)});
       for(const row of await ctx.db.query("finishFixes").withIndex("by_roster",q=>q.eq("rosterId",roster._id)).collect())await ctx.db.delete(row._id);
       await ctx.db.insert("actionLog",{teamId:player.teamId, action:"finish_code_issued",detail:"Весь заявленный состав отмечен в одной финишной зоне",createdAt:now});
       return (await load(ctx,a,now))!.info;

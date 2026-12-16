@@ -1,7 +1,7 @@
 import {describe,expect,it} from "vitest";
 import {makeProtocolCsv,protocolCsvCell,sortFinishRows,type FinishProtocolRow} from "./FinishProtocol";
 const row=(team:string,rank:number|null,capital:number|null):FinishProtocolRow=>({
- team,teamId:team,rank,capital,influence:null,pass:null,gps:{expected:null,passed:null,issuedAt:null,acceptedAt:null},
+ team,teamId:team,rank,capital,capitalAtCutoff:capital,penalty:0,influence:null,pass:null,gps:{expected:null,passed:null,issuedAt:null,acceptedAt:null},
  claims:{words:null,puzzles:null,story:null,storyTotal:null,dossierSolved:null},capitalFlow:null,firstInfluence:null,itemSales:[],
 });
 describe("admin protocol presentation",()=>{
