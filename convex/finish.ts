@@ -93,9 +93,13 @@ async function captureCapital(ctx:any, gameId:any, now:number) {
   const auction=await ctx.db.query("auctions").withIndex("by_status_end",(q:any)=>q.eq("status","open")).first();
   if(trade||auction)return null;
   const teams=await ctx.db.query("teams").collect();
-  const scores=await Promise.all(teams.filter((t:any)=>t.active).map(async(t:any)=>{
-    const row=await ctx.db.query("teamBalances").withIndex("by_team_resource",(q:any)=>q.eq("teamId",t._id).eq("resourceCode","CAPITAL")).unique();
-    return {teamId:t._id,capital:row?.amount??0};
+  const linked=game.mandatoryGps?(await ctx.db.query("encounterTeamLinks").collect()).filter((l:any)=>l.status==="verified"&&l.encounterGameId==="83309").map((l:any)=>l.teamId):null;
+  const scores=await Promise.all(teams.filter((t:any)=>t.active&&(!linked||linked.includes(t._id))).map(async(t:any)=>{
+    const balances=await ctx.db.query("teamBalances").withIndex("by_team",(q:any)=>q.eq("teamId",t._id)).collect();
+    const row=balances.find((x:any)=>x.resourceCode==="CAPITAL");
+    const trusted=(code:string)=>balances.find((x:any)=>x.resourceCode===code&&x.updatedAt<game.endsAt)?.amount;
+    const influence=trusted("INFLUENCE"),pass=trusted("PASS");
+    return {teamId:t._id,capital:row?.amount??0,...(influence===undefined?{}:{influence}),...(pass===undefined?{}:{pass})};
   }));
   const snapshot={gameId,cutoff:game.endsAt,captAt:now,scores};
   await ctx.db.insert("finishScores",snapshot);

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { anyApi } from "convex/server";
+import FinishProtocol from "./FinishProtocol";
 
 type Team = { id: string; name: string; players: { id: string; name: string }[];
   roster: null | { players: string[]; captainId: string; issuedAt?: number; finishCapital?: number } };
@@ -130,6 +131,6 @@ export default function FinishAdminPanel({ adminToken }: { adminToken: string })
     </select></label>
     {(!data.target || data.closes === null) && <p>Сначала задайте точку геофиниша, затем сохраните составы команд.</p>}
     {team && <Roster key={team.id} team={team} adminToken={adminToken} disabled={locked || data.closes === null || !data.target} />}
-    <FinishResults adminToken={adminToken}/>
+    <FinishProtocol key={adminToken} adminToken={adminToken} fallback={<FinishResults adminToken={adminToken}/>}/>
   </section>;
 }

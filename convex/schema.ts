@@ -169,7 +169,7 @@ export default defineSchema({
   }).index("by_game_team", ["gameId", "teamId"]).index("by_code", ["code"]),
   finishScores: defineTable({
     gameId:v.id("gameConfig"), cutoff:v.number(), captAt:v.number(),
-    scores:v.array(v.object({teamId:v.id("teams"),capital:v.number()})),
+    scores:v.array(v.object({teamId:v.id("teams"),capital:v.number(),influence:v.optional(v.number()),pass:v.optional(v.number())})),
   }).index("by_game",["gameId"]),
   finishFixes: defineTable({
     rosterId: v.id("finishRosters"), playerId: v.id("players"), device: v.string(),
