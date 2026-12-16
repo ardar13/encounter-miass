@@ -21,7 +21,7 @@ it("plays field and dossier, freezes both balances, then admits only the crew wi
   const gameId=await ctx.db.insert("gameConfig",{title:"Simulation",status:"setup",startsAt:start,endsAt:cutoff,inventoryLimit:12});
   return {gameId,teamId,otherId};
  });
- await t.mutation(api.admin.configureFinish,{adminToken,closes});
+ await t.mutation(api.admin.configureFinish,{adminToken,closes,latitude:55.047,longitude:60.109});
  const words=Array.from({length:60},(_,i)=>"СЛОВО"+"АБВГ"[Math.floor(i/20)]+"АБВГДЕЖЗИКЛМНОПРСТУФ"[i%20]);
  await t.mutation(api.expedition.importPoints,{adminToken,prompt:"Куда переехал архив?",answer:"Тест",rows:words.map((fieldAnswer,i)=>({number:i+1,latitude:55.047+i*0.0001,longitude:60.109,type:i<48?"word":"puzzle",fieldAnswer,story:i<20,capital:2,checked:true,...(i===20?{rewardResource:"INFLUENCE",unique:true}:{})}))});
  const objects=(await t.run(ctx=>ctx.db.query("expeditionRules").unique()))!.points.map(p=>p.id);

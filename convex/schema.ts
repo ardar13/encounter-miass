@@ -132,6 +132,7 @@ export default defineSchema({
     startsAt: v.number(),
     endsAt: v.number(),
     finishEndsAt: v.optional(v.number()),
+    finishTarget: v.optional(v.object({latitude:v.number(),longitude:v.number()})),
     inventoryLimit: v.number(),
   }),
 

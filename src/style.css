@@ -63,3 +63,9 @@
 .enDispatch .leaflet-popup-content{color:#15252c}
 
 .trainingFlag{position:sticky;top:0;z-index:1100;padding:10px;background:#ffe097;color:#2f2204;text-align:center;font-weight:800;font-size:13px;letter-spacing:.08em}
+
+.finish-code-dialog{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(92vw,43rem);max-height:85vh;overflow:auto;padding:clamp(1.25rem,5vw,3rem);text-align:center;color:#fff4db;background:#182328;border:2px solid #e8ad55;border-radius:20px;box-shadow:0 20px 70px #000b}
+.finish-code-dialog::backdrop{background:rgba(9,14,16,.82)}
+.finish-code-dialog h2{margin:.3em 0;font-size:clamp(1.6rem,6vw,2.7rem);line-height:1.15}
+.finish-code-value{display:block;margin:1.15rem 0;padding:.6em .38em;border-radius:12px;background:#0d161a;color:#ffda90;font-size:clamp(1.1rem,5.6vw,2.5rem);font-weight:bold;letter-spacing:.07em;line-height:1.2;overflow-wrap:anywhere;user-select:all}
+.finish-code-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:.65rem}

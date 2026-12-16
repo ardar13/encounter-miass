@@ -77,21 +77,24 @@ export const encounterTeamLinksOverview = query({
 
 // Organizer-only operations; roster changes are locked once the hunt ends.
 export const configureFinish = mutation({
-  args:{adminToken:v.string(), closes:v.number()},
+  args:{adminToken:v.string(), closes:v.number(), latitude:v.number(), longitude:v.number()},
   handler:async(ctx,a)=>{
     await requireAdmin(ctx,a.adminToken);
     const g=await ctx.db.query("gameConfig").unique();
     if(!g||g.status==="finished"||Date.now()>=g.endsAt||a.closes!==g.endsAt+30*60_000)
       throw Error("Сбор настраивается до отсечки и длится ровно 30 минут");
+    if(!Number.isFinite(a.latitude)||!Number.isFinite(a.longitude)||Math.abs(a.latitude)>90||Math.abs(a.longitude)>180)
+      throw Error("Укажите координаты финиша");
+    const target={latitude:a.latitude,longitude:a.longitude};
     if(!g.finishEndsAt){
       const open=await ctx.db.query("auctions").withIndex("by_status_end",q=>q.eq("status","open")).collect();
       const offers=await ctx.db.query("tradeOffers").withIndex("by_status",q=>q.eq("status","pending")).collect();
       if(open.some(x=>x.endsAt>g.endsAt-120_000)||offers.some(x=>x.expiresAt>g.endsAt-120_000))
         throw Error("Сначала завершите торги и сделки, выходящие за допустимую отсечку");
-      await ctx.db.patch(g._id,{finishEndsAt:a.closes});
       await ctx.scheduler.runAt(g.endsAt,internal.finish.freezeCapital,{gameId:g._id});
     }
-    return {cutoff:g.endsAt,closes:a.closes};
+    await ctx.db.patch(g._id,{finishEndsAt:a.closes,finishTarget:target});
+    return {cutoff:g.endsAt,closes:a.closes,target};
   },
 });
 
@@ -102,7 +105,7 @@ export const finishOrganizerOverview = query({
     const g=await ctx.db.query("gameConfig").unique();
     const teams=await ctx.db.query("teams").collect();
     return {
-      cutoff:g?.endsAt??null, closes:g?.finishEndsAt??null,
+      cutoff:g?.endsAt??null, closes:g?.finishEndsAt??null, target:g?.finishTarget??null,
       teams:await Promise.all(teams.filter(t=>t.active).map(async t=>{
         const players=await ctx.db.query("players").withIndex("by_team",q=>q.eq("teamId",t._id)).collect();
         const roster=g?await ctx.db.query("finishRosters").withIndex("by_game_team",q=>q.eq("gameId",g._id).eq("teamId",t._id)).unique():null;
@@ -337,6 +340,7 @@ export const setGameStatus = mutation({
           const validNew=expedition?.points.length===60&&expedition.points.every(p=>points.some(o=>o._id===p.id&&o.field&&o.fieldCodeHash&&o.status==="available"));
           if (!(validNew||(!current.finishEndsAt&&moscow.every(p=>checked.has(p.code)))))
             throw Error("Сначала загрузите 60 проверенных точек и настройте новое досье");
+          if((expedition||current.finishEndsAt)&&!current.finishTarget)throw Error("Укажите координаты общего финиша");
           if(current.finishEndsAt){
             if(!expedition||expedition.points.filter(p=>p.item).length!==12)throw Error("Настройте 12 предметов для штурма");
             const linked=await ctx.db.query("encounterTeamLinks").collect();

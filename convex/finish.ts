@@ -2,14 +2,14 @@ import { internal } from "./_generated/api";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { requirePlayer, requireTeam } from "./players";
-import { FINISH_RADIUS, FINISH_TOLERANCE, FRESH_MS, MAX_ACCURACY, minimumRadius } from "./finishGeometry";
+import { FRESH_MS, MAX_ACCURACY, finishDistance, withinFinish } from "./finishGeometry";
 
 const identity = { teamToken: v.string(), playerToken: v.string() };
-const hidden = { phase: "disabled" as const, expected: null, present: 0, radius: null, code: null, cutoff: null, closes: null, rostered: false };
+const hidden = { phase: "disabled" as const, expected: null, present: 0, inside: 0, target: null, radius: null, code: null, cutoff: null, closes: null, rostered: false };
 async function load(ctx:any, a:{teamToken:string;playerToken:string}, now:number) {
   const parent = await requireTeam(ctx,a.teamToken);
   const game = await ctx.db.query("gameConfig").unique();
-  if (!game?.finishEndsAt) return null;
+  if (!game?.finishEndsAt || !game.finishTarget) return null;
   const player = a.playerToken ? (await requirePlayer(ctx,a.playerToken)).player : null;
   if (player && player.teamId !== parent._id) throw Error("Проверьте команду и профиль");
   const roster = await ctx.db.query("finishRosters").withIndex("by_game_team",(q:any)=>q.eq("gameId",game._id).eq("teamId",parent._id)).unique();
@@ -20,11 +20,14 @@ async function load(ctx:any, a:{teamToken:string;playerToken:string}, now:number
     : [];
   const phase = game.status==="finished" || now>=game.finishEndsAt ? "closed" as const
     : game.status!=="live" || now<game.endsAt ? "pending" as const : "gather" as const;
+  const distances=fixes.map((f:any)=>finishDistance(game.finishTarget,f));
   const info = {
     phase, expected: roster?.players.length ?? null,
     present: roster?.issuedAt ? roster.players.length : fixes.length,
-    radius: !member ? null : roster?.radius ?? (fixes.length && fixes.length===roster?.players.length ? minimumRadius(fixes) : null),
-    code: phase==="gather" && roster?.issuedAt && roster.captainId===player?._id ? roster.code as string : null,
+    radius: !member ? null : roster?.radius ?? (fixes.length && fixes.length===roster?.players.length ? Math.max(...distances) : null),
+    inside: !member ? 0 : roster?.issuedAt ? roster.players.length : distances.filter(withinFinish).length,
+    target: phase==="gather"&&member?game.finishTarget:null,
+    code: phase==="gather" && roster?.issuedAt && member ? roster.code as string : null,
     cutoff: game.endsAt as number, closes: game.finishEndsAt as number, rostered: member,
   };
   return { game, roster, player, fixes, info };
@@ -52,13 +55,13 @@ export const checkIn = mutation({
     const rows = await ctx.db.query("finishFixes").withIndex("by_roster",q=>q.eq("rosterId",roster._id)).collect();
     if(rows.some(f=>f.device===device&&f.playerId!==player._id))throw Error("Каждый участник отмечается со своего устройства");
     const old=rows.find(f=>f.playerId===player._id);
-    if(old && a.measuredAt<old.measuredAt)throw Error("Получена более старая координата");
+    if(old && a.measuredAt<=old.measuredAt)throw Error("Получена более старая координата");
     const value={rosterId:roster._id,playerId:player._id,device,latitude:a.latitude,longitude:a.longitude,measuredAt:a.measuredAt,receivedAt:now};
     if(old)await ctx.db.patch(old._id,value);else await ctx.db.insert("finishFixes",value);
     const current=(await load(ctx,a,now))!;
     const radius=current.info.radius;
     const stable = await Promise.all((roster.players as Array<typeof player._id>).map(id=>ctx.db.get(id)));
-    if(radius!==null && radius<=FINISH_RADIUS+FINISH_TOLERANCE && stable.every(p=>p?.active&&p.teamId===player.teamId)){
+    if(radius!==null && withinFinish(radius) && stable.every(p=>p?.active&&p.teamId===player.teamId)){
       const snapshot=await captureCapital(ctx,game._id,now);
       if(!snapshot)return current.info;
       const capital=snapshot.scores.find((r:any)=>r.teamId===player.teamId)?.capital;

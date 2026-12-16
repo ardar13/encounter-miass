@@ -1,98 +1,87 @@
-import { useEffect, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
-import { anyApi } from "convex/server";
+import {useCallback,useEffect,useRef,useState} from "react";
+import {useMutation,useQuery} from "convex/react";
+import {anyApi} from "convex/server";
 
-type Status = {
-  phase: "disabled" | "pending" | "gather" | "closed";
-  expected: number | null;
-  present: number;
-  radius: number | null;
-  code: string | null;
-  cutoff: number | null;
-  closes: number | null;
-  rostered: boolean;
-};
-
-const time = (value: number | null) => value === null ? "" : new Date(value).toLocaleTimeString("ru-RU", {
-  timeZone: "Asia/Yekaterinburg", hour: "2-digit", minute: "2-digit",
-});
-
-type Props = { teamToken: string; playerToken: string; onSetup: () => void };
-
-function FinishStatus({ teamToken, playerToken, onSetup }: Props) {
-  const api = anyApi.finish;
-  const [clockTick, setClockTick] = useState(() => Date.now());
-  const live = useQuery(api.status, teamToken ? { teamToken, playerToken, clockTick } : "skip") as Status | undefined;
-  const [lastStatus, setLastStatus] = useState<Status>();
-  useEffect(() => {
-    const interval = window.setInterval(() => setClockTick(Date.now()), 15_000);
-    const refresh = () => { if (!document.hidden) setClockTick(Date.now()); };
-    document.addEventListener("visibilitychange", refresh);
-    return () => { window.clearInterval(interval); document.removeEventListener("visibilitychange", refresh); };
-  }, []);
-  useEffect(() => { if (live) setLastStatus(live); }, [live]);
-  const submit = useMutation(api.checkIn);
-  const [stamp, setStamp] = useState<{ previous: Status | undefined; result: Status } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const state = stamp && (!live || stamp.previous === live) ? stamp.result : live ?? lastStatus;
-
-  const dispersed = state?.phase === "gather" && state.radius !== null && state.radius > 35;
-  if (state?.phase === "disabled") return null;
-
-  function checkIn() {
-    if (busy || !teamToken || !playerToken || !state?.rostered || state.phase !== "gather") return;
-    if (!navigator.geolocation) { setMessage("На этом устройстве браузер не определяет местоположение."); return; }
-    setBusy(true);
-    setMessage("Определяем местоположение…");
-    navigator.geolocation.getCurrentPosition(async ({ coords, timestamp }) => {
-      try {
-        const result = await submit({
-          teamToken, playerToken, latitude: coords.latitude, longitude: coords.longitude,
-          accuracy: coords.accuracy, measuredAt: timestamp,
-        }) as Status;
-        setStamp({ previous: live, result });
-        setMessage(result.code ? "Код получен." : result.phase === "gather" ? "Отметка принята." : "Сбор сейчас недоступен.");
-      } catch {
-        setMessage("Отметку не удалось принять. Проверьте, что вы у финиша, геолокация точная и есть интернет, затем попробуйте снова.");
-      } finally { setBusy(false); }
-    }, (error) => {
-      setBusy(false);
-      setMessage(error.code === 1 ? "Разрешите этому сайту доступ к геолокации и попробуйте снова." :
-        "Не удалось определить местоположение. Выйдите на открытое место и попробуйте снова.");
-    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 });
-  }
-
-  return <section className="panel content" aria-label="Финиш">
-    <div className="eyebrow">ДВЕНАДЦАТЬ СТУЛЬЕВ</div>
-    <h2>Сбор команды на финише</h2>
-    {!teamToken ? <p>Войдите под своей командой.</p> :
-      !state ? <p role="status">Проверяем состояние финиша…</p> :
-      <>
-        {state.phase === "pending" && <p>Геоотметки ещё не открыты.</p>}
-        {state.phase === "gather" && <p>Каждый участник отмечается со своего телефона в точке сбора.</p>}
-        {state.phase === "closed" && <p>Приём геоотметок завершён.</p>}
-        {state.cutoff !== null && <p>Начало сбора: <b>{time(state.cutoff)}</b> по Миассу.</p>}
-        {state.closes !== null && <p>Окончание сбора: <b>{time(state.closes)}</b> по Миассу.</p>}
-        {state.radius !== null && state.phase === "gather" && <p>Радиус группы по отметкам: {Math.round(state.radius)} м.</p>}
-        {state.expected !== null && <p>Отметились: <b>{state.present} из {state.expected}</b>. Осталось: <b>{Math.max(0, state.expected - state.present)}</b>.</p>}
-        {state.expected !== null && state.expected > 0 && state.present >= state.expected && !dispersed && !state.code && state.phase === "gather" && <p>Все участники отметились. Код финиша отображается у капитана команды.</p>}
-        {dispersed && <p className="notice">Вы слишком далеко друг от друга. Соберитесь вместе и пусть каждый отметится заново.</p>}
-        {state.code !== null && <div className="notice" role="status">Код финиша: <strong>{state.code}</strong></div>}
-        {state.phase === "gather" && !playerToken && <>
-          <p>Сначала откройте свой профиль участника команды.</p>
-          <button type="button" className="primary" onClick={onSetup}>Открыть профиль</button>
-        </>}
-        {state.phase === "gather" && playerToken && !state.rostered && <p>Этого участника нет в списке команды на финиш. Если это ошибка, обратитесь к организатору.</p>}
-        {state.phase === "gather" && playerToken && state.rostered && !state.code && (state.expected === null || state.present < state.expected || dispersed) && <>
-          <p>Геолокация отправляется только при нажатии на кнопку.</p>
-          <button type="button" className="primary" onClick={checkIn} disabled={busy}>{busy ? "Проверяем…" : dispersed ? "Отметиться заново" : "Отметиться на финише"}</button>
-        </>}
-        {message && <p role="status">{message}</p>}
-      </>}
-  </section>;
+type Target={latitude:number,longitude:number};
+type Status={phase:"disabled"|"pending"|"gather"|"closed",expected:number|null,present:number,inside?:number,radius:number|null,code:string|null,cutoff:number|null,closes:number|null,rostered:boolean,target?:Target|null};
+const time=(n:number|null)=>n===null?"—":new Date(n).toLocaleTimeString("ru-RU",{timeZone:"Asia/Yekaterinburg",hour:"2-digit",minute:"2-digit"});
+type Props={teamToken:string,playerToken:string,onSetup:()=>void};
+function FinishCodeModal({code,dismiss}:{code:string,dismiss:()=>void}){
+ const ref=useRef<HTMLDialogElement>(null);
+ const [note,setNote]=useState("");
+ useEffect(()=>{
+  const dialog=ref.current;if(!dialog)return;
+  if(typeof dialog.showModal==="function"){if(!dialog.open)dialog.showModal();}
+  else dialog.setAttribute("open","");
+  return ()=>{if(typeof dialog.close==="function"&&dialog.open)dialog.close();};
+ },[]);
+ return <dialog ref={ref} className="finish-code-dialog" aria-labelledby="finish-code-title" onCancel={e=>{e.preventDefault();dismiss();}}>
+  <p className="eyebrow">ЗАДАНИЕ №3 / ФИНИШ</p>
+  <h2 id="finish-code-title">Команда в сборе</h2>
+  <p>Один участник вводит этот код в третье задание Encounter до 02:30.</p>
+  <code className="finish-code-value" tabIndex={0}>{code}</code>
+  <div className="finish-code-actions">
+   <button type="button" className="primary" onClick={async()=>{try{await navigator.clipboard.writeText(code);setNote("Код скопирован.");}catch{setNote("Выделите код и скопируйте вручную.");}}}>Скопировать код</button>
+   <button type="button" onClick={dismiss}>Закрыть</button>
+  </div>
+  {note&&<p role="status">{note}</p>}
+ </dialog>;
 }
 
-export default function FinishPanel(props: Props) {
-  return <FinishStatus key={JSON.stringify([props.teamToken, props.playerToken])} {...props} />;
+function FinishStatus({teamToken,playerToken,onSetup}:Props){
+ const [tick,setTick]=useState(Date.now),[known,setKnown]=useState<Status>(),[auto,setAuto]=useState(false),[busy,setBusy]=useState(false),[note,setNote]=useState("");
+ const inFlight=useRef(false),generation=useRef(0);
+ const [dismissedCode,setDismissedCode]=useState<string|null>(null);
+ const live=useQuery(anyApi.finish.status,teamToken?{teamToken,playerToken,clockTick:tick}:"skip") as Status|undefined;
+ const check=useMutation(anyApi.finish.checkIn);
+ useEffect(()=>{if(live)setKnown(live);},[live]);
+ const s=live??known, gathering=s?.phase==="gather"&&(s.closes===null||tick<s.closes), code=gathering&&s?.rostered?s.code:null;
+ const ready=Boolean(gathering&&s?.rostered&&playerToken&&teamToken&&!code);
+ const end=s?.closes??null;
+ const stop=useCallback(()=>{generation.current++;inFlight.current=false;setAuto(false);setBusy(false);},[]);
+ useEffect(()=>{
+  const refresh=()=>{setTick(Date.now());if(document.hidden)stop();};
+  const id=window.setInterval(refresh,10_000);
+  document.addEventListener("visibilitychange",refresh);window.addEventListener("pagehide",stop);
+  return ()=>{generation.current++;window.clearInterval(id);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("pagehide",stop);};
+ },[stop]);
+ useEffect(()=>{if(!ready)stop();},[ready,stop]);
+ const send=useCallback((quiet=false)=>{
+  if(inFlight.current||!ready||document.hidden||(end!==null&&Date.now()>=end))return;
+  if(!navigator.geolocation){stop();setNote("Браузер не определяет местоположение.");return;}
+  const n=++generation.current;inFlight.current=true;setBusy(true);
+  if(!quiet)setNote("Проверяем GPS…");
+  const current=()=>n===generation.current&&!document.hidden&&(end===null||Date.now()<end);
+  const release=()=>{if(n===generation.current){inFlight.current=false;setBusy(false);}};
+  navigator.geolocation.getCurrentPosition(async ({coords,timestamp})=>{
+   if(!current()){release();return;}
+   try{
+    const result=await check({teamToken,playerToken,latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy,measuredAt:timestamp}) as Status;
+    if(current()){setKnown(result);setTick(Date.now());setNote(result.code?"Код получен.":"GPS-отметка обновлена.");}
+   }catch{if(current())setNote("Отметка не принята. Проверьте точность GPS и интернет, затем повторите.");}
+   finally{release();}
+  },err=>{if(current()){if(err.code===1){stop();setNote("Разрешите сайту доступ к геолокации и попробуйте снова.");}else setNote("GPS не определён. Попробуйте на открытом месте или отметьтесь вручную.");}release();},{enableHighAccuracy:true,maximumAge:0,timeout:10_000});
+ },[check,end,playerToken,ready,stop,teamToken]);
+ useEffect(()=>{if(!auto||!ready)return;const id=window.setInterval(()=>send(true),12_000);return()=>window.clearInterval(id);},[auto,ready,send]);
+ useEffect(()=>{if(end===null||end<=Date.now())return;const id=window.setTimeout(()=>{stop();setTick(Date.now());},Math.max(0,end-Date.now()));return()=>window.clearTimeout(id);},[end,stop]);
+ if(!s||s.phase==="disabled")return null;
+ const t=gathering&&s.rostered?s.target:null;
+ return <section id="team-finish" className="panel content" aria-label="Финиш">
+  <div className="eyebrow">ЗАДАНИЕ №3 / ФИНИШ</div><h2>Сбор команды</h2>
+  <p>Окно финиша: <b>{time(s.cutoff)}–{time(s.closes)}</b> по Миассу. Весь заявленный состав должен одновременно находиться в пределах <b>30 м</b> от точки.</p>
+  {s.phase==="pending"&&<p>Проверка откроется после окончания штурма.</p>}
+  {(s.phase==="closed"||(s.phase==="gather"&&!gathering))&&<p>Приём отметок завершён.</p>}
+  {t&&<p><b>Точка сбора</b> · <a target="_blank" rel="noopener noreferrer" href={"https://yandex.ru/maps/?pt="+t.longitude+","+t.latitude+"&z=18"}>Открыть на карте</a> · {t.latitude.toFixed(5)}, {t.longitude.toFixed(5)}</p>}
+  {gathering&&s.rostered&&s.expected!==null&&<p>Отметилось <b>{s.present} из {s.expected}</b>. В зоне: <b>{s.inside??0} из {s.expected}</b>.</p>}
+  {code&&<div className="notice" role="status"><strong>Финишный код команды: <code>{code}</code></strong><p>Код одинаковый для всей команды. Один из участников вводит его в поле «Ответ» задания №3 Encounter.</p><button type="button" onClick={()=>setDismissedCode(null)}>Показать код крупно</button></div>}
+  {code&&dismissedCode!==code&&<FinishCodeModal code={code} dismiss={()=>setDismissedCode(code)}/>}
+  {gathering&&!playerToken&&<button type="button" className="primary" onClick={onSetup}>Открыть личный профиль</button>}
+  {gathering&&playerToken&&!s.rostered&&<p>Профиля нет в заявленном составе. Обратитесь к организатору.</p>}
+  {ready&&<><p>Подтвердите GPS со своего телефона. Автоматическая проверка работает только в открытой вкладке после вашего нажатия и прекращается при уходе из неё.</p>
+   <button type="button" className="primary" onClick={()=>{if(auto){stop();setNote("GPS-проверка остановлена.");}else{setAuto(true);send();}}}>{auto?"Остановить GPS-проверку":"Начать GPS-проверку"}</button>{" "}
+   <button type="button" disabled={busy} onClick={()=>send()}>{busy?"Проверяем…":"Проверить GPS сейчас"}</button>
+  </>}
+  {note&&gathering&&!code&&<p role="status">{note}</p>}
+ </section>;
 }
+export default function FinishPanel(p:Props){return <FinishStatus key={JSON.stringify([p.teamToken,p.playerToken])} {...p}/>;}

@@ -366,6 +366,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
       {gate?.required&&serverTime<gate.end&&<p>Каждый игрок включает GPS на своём телефоне. Игровые действия откроются после старта и первой принятой позиции. Если остановить передачу или более двух минут нет свежих данных, доступ приостановится. Прогресс команды сохранится.</p>}
       {gate?.required&&<p>Держите игру открытой. После возвращения из навигатора дождитесь обновления. Показ позиции сокомандникам по желанию.</p>}
     </section>}
+    {finishMode&&<button type="button" className="primary" onClick={()=>document.getElementById("team-finish")?.scrollIntoView({block:"start"})}>Финиш</button>}
     {!practice&&token&&<FinishPanel teamToken={token} playerToken={playerToken} onSetup={()=>setTab("team")}/>}
     {!practice&&token&&!finishMode&&<Gps onRun={onRun} canStart={canStart} key={playerToken+":"+token} playerToken={playerToken} teamToken={token} ready={Boolean(playerProfile&&playerProfile.teamName===teamName)} shared={Boolean(playerLocationStatus?.sharing)} showSetup={tab==="team"}/>}
     {practice&&playerToken&&tab==="team"&&<section className="panel content"><button onClick={()=>setMockGps(!mockGps)}>{mockGps?"Остановить учебный GPS":"Показать учебную метку GPS"}</button>{mockGps&&<p>● Учебная метка · ±15 м. Откройте «Карта» и нажмите на свой позывной. Координаты не собираются.</p>}</section>}

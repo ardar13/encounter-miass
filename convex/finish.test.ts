@@ -2,13 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
-import { minimumRadius } from "./finishGeometry";
+import { finishDistance,withinFinish } from "./finishGeometry";
 
 const modules=import.meta.glob("./**/*.ts");
 const cutoff=Date.parse("2026-12-19T21:00:00Z");
 const closes=cutoff+30*60_000;
 const code="FA1234567890BCDEF";
-const coordinate=(east:number,north=0,accuracy=6)=>({latitude:55.047+north/111195,longitude:60.109+east/(111195*Math.cos(55.047*Math.PI/180)),accuracy});
+const target={latitude:55.047,longitude:60.109};
+const metersPerDegree=6_371_008.8*Math.PI/180;
+const coordinate=(east:number,north=0,accuracy=6)=>({latitude:55.047+north/metersPerDegree,longitude:60.109+east/(metersPerDegree*Math.cos(55.047*Math.PI/180)),accuracy});
 async function hash(value:string) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,"0")).join("");
 }
@@ -35,33 +37,51 @@ async function fixture() {
     return t.mutation(api.players.registerPlayer,{teamToken,playerToken,displayName:"Player "+i})
       .then(p=>({teamToken,playerToken,id:p.playerId}));
   }));
-  await t.mutation(api.admin.configureFinish,{adminToken,closes});
+  await t.mutation(api.admin.configureFinish,{adminToken,closes,...target});
   await t.mutation(api.admin.setFinishRoster,{adminToken,teamId:ids.team,players:units.slice(0,5).map(u=>u.id),captainId:units[0].id,code});
   const args=(i:number)=>({teamToken:units[i].teamToken,playerToken:units[i].playerToken});
   return {t,units,args,adminToken,ids,fix:(i:number,east:number,north=0,accuracy=6,measuredAt=Date.now())=>t.mutation(api.finish.checkIn,{...args(i),...coordinate(east,north,accuracy),measuredAt})};
 }
 afterEach(()=>vi.useRealTimers());
 describe("finish circle",()=>{
-  it("uses a single circle rather than the distance between two participants",()=>{
-    expect(minimumRadius([coordinate(-34.9),coordinate(34.9),coordinate(0,10)])).toBeCloseTo(34.9,1);
-    expect(minimumRadius([coordinate(-36),coordinate(36)])).toBeCloseTo(36,1);
-    expect(minimumRadius([coordinate(0,34.65),coordinate(-30,-17.32),coordinate(30,-17.32)])).toBeCloseTo(34.64,1);
-    expect(minimumRadius([coordinate(0)])).toBe(0);
+  it("accepts exactly 30 m from the fixed center and rejects any material excess",()=>{
+    expect(finishDistance(target,coordinate(0,30))).toBeCloseTo(30,8);
+    expect(withinFinish(finishDistance(target,coordinate(0,30)))).toBe(true);
+    expect(withinFinish(finishDistance(target,coordinate(0,30.0001)))).toBe(false);
   });
-  it("hides the finish code at four of five, then rejects a scattered five before accepting a 69.8 m diameter",async()=>{
+  it("requires five fresh fixes at the fixed point and delivers the same code to all five",async()=>{
     const {t,args,fix}=await fixture();
     await expect(fix(0,0)).rejects.toThrow("окно финиша");
+    expect((await t.query(api.finish.status,args(0))).target).toBeNull();
     vi.setSystemTime(cutoff+100);
-    for(const i of [0,1,2,3])await fix(i,-34.9);
-    expect(await t.query(api.finish.status,args(0))).toMatchObject({present:4,expected:5,code:null});
-    expect(await fix(4,36)).toMatchObject({present:5,code:null});
-    const state=await fix(4,34.9);
-    expect(state.code).toBeNull();
-    expect((await t.query(api.finish.status,args(0))).code).toBe(code);
-    expect((await t.query(api.finish.status,args(1))).code).toBeNull();
+    for(const i of [0,1,2,3])await fix(i,90);
+    expect(await t.query(api.finish.status,args(0))).toMatchObject({present:4,inside:0,expected:5,code:null,target});
+    expect(await fix(4,90)).toMatchObject({present:5,inside:0,code:null});
+    vi.setSystemTime(cutoff+150);
+    for(const i of [0,1,2,3])expect((await fix(i,0)).code).toBeNull();
+    vi.setSystemTime(cutoff+200);
+    expect(await fix(4,0,30.001)).toMatchObject({present:5,inside:4,code:null});
+    await expect(fix(4,0,0,6,cutoff+190)).rejects.toThrow("более старая");
+    vi.setSystemTime(cutoff+300);
+    expect(await fix(4,0,30)).toMatchObject({code,present:5,inside:5});
+    for(const i of [0,1,2,3,4])expect((await t.query(api.finish.status,args(i))).code).toBe(code);
+    expect(await t.query(api.finish.status,args(5))).toMatchObject({code:null,target:null,inside:0});
+    const outsider="9".repeat(64), outsiderMember="8".repeat(64);
+    await t.run(async ctx=>{await ctx.db.insert("teams",{name:"Outside",sessionToken:await hash(outsider),active:true,score:0,createdAt:Date.now()});});
+    await t.mutation(api.players.registerPlayer,{teamToken:outsider,playerToken:outsiderMember,displayName:"Outside"});
+    expect(await t.query(api.finish.status,{teamToken:outsider,playerToken:outsiderMember})).toMatchObject({code:null,target:null,inside:0});
+    await expect(t.query(api.finish.status,{...args(2),playerToken:outsiderMember})).rejects.toThrow("команду и профиль");
     const persisted=await t.run(async ctx=>({fixes:await ctx.db.query("finishFixes").collect(),rows:await ctx.db.query("finishRosters").collect()}));
     expect(persisted.fixes).toHaveLength(0);
     expect(persisted.rows[0].finishCapital).toBe(110);
+  });
+  it("cannot use stale in-circle fixes from another moment",async()=>{
+    const {t,args,fix}=await fixture();
+    vi.setSystemTime(cutoff+100);
+    for(const i of [0,1,2,3])await fix(i,0);
+    vi.setSystemTime(cutoff+46_000);
+    expect(await fix(4,0)).toMatchObject({present:1,inside:1,code:null});
+    expect((await t.query(api.finish.status,args(0))).code).toBeNull();
   });
   it("uses the cutoff snapshot, not an altered balance later in the finish window",async()=>{
     const {t,ids,args,fix,adminToken}=await fixture();

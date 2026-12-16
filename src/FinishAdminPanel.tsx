@@ -4,7 +4,7 @@ import { anyApi } from "convex/server";
 
 type Team = { id: string; name: string; players: { id: string; name: string }[];
   roster: null | { players: string[]; captainId: string; issuedAt?: number; finishCapital?: number } };
-type Overview = { cutoff: number | null; closes: number | null; teams: Team[] };
+type Overview = { cutoff: number | null; closes: number | null; target?: {latitude:number,longitude:number}|null; teams: Team[] };
 const date = (n: number) => new Date(n).toLocaleString("ru-RU", {
   timeZone:"Asia/Yekaterinburg", day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit",
 });
@@ -48,7 +48,7 @@ function Roster({ team, adminToken, disabled }: { team: Team; adminToken: string
     catch { setVisible(true);setNote("Не удалось скопировать автоматически. Выделите видимый код и скопируйте вручную."); }
   }
   return <div>
-    {team.roster && <p>Сохранённый состав: {team.roster.players.length}. {team.roster.issuedAt ? "Финишный код выдан капитану." : "Код ещё не выдан игрокам."}</p>}
+    {team.roster && <p>Сохранённый состав: {team.roster.players.length}. {team.roster.issuedAt ? "Финишный код выдан заявленным участникам." : "Код ещё не выдан игрокам."}</p>}
     <fieldset disabled={disabled || busy}>
       <legend>Состав: от 1 до 5 участников</legend>
       {!team.players.length && <p>У команды нет активных профилей.</p>}
@@ -98,17 +98,21 @@ export default function FinishAdminPanel({ adminToken }: { adminToken: string })
   const [teamId, setTeamId] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [lat,setLat]=useState(""),[lon,setLon]=useState("");
   if (!adminToken) return null;
   if (!data) return <p role="status">Загружаем настройки финиша…</p>;
   const cutoff = data.cutoff;
   const proposed = cutoff === null ? null : cutoff + 30 * 60_000;
   const locked = cutoff === null || Date.now() >= cutoff;
+  const coord=(raw:string,fallback?:number)=>raw.trim()?Number(raw.trim().replace(",",".")):fallback??NaN;
+  const latitude=coord(lat,data.target?.latitude),longitude=coord(lon,data.target?.longitude);
+  const valid=Number.isFinite(latitude)&&Number.isFinite(longitude)&&Math.abs(latitude)<=90&&Math.abs(longitude)<=180;
   const team = data.teams.find(t => t.id === teamId);
   async function enable() {
-    if (proposed === null || locked || busy) return;
+    if (proposed === null || locked || busy || !valid) return;
     setBusy(true);setNote("");
-    try { await configure({ adminToken, closes: proposed });setNote("Финиш настроен."); }
-    catch { setNote("Не удалось настроить финиш. Проверьте время окончания штурма."); }
+    try { await configure({ adminToken, closes: proposed, latitude, longitude });setLat("");setLon("");setNote("Координаты финиша сохранены."); }
+    catch { setNote("Не удалось настроить финиш. Проверьте координаты и время окончания штурма."); }
     finally { setBusy(false); }
   }
   return <section className="panel content" aria-label="Настройки геофиниша">
@@ -116,14 +120,16 @@ export default function FinishAdminPanel({ adminToken }: { adminToken: string })
     <p>Отсечка штурма: <strong>{cutoff === null ? "не настроена" : date(cutoff)}</strong>.</p>
     <p>Закрытие сбора: <strong>{proposed === null ? "—" : date(data.closes ?? proposed)}</strong> по Миассу. Окно: 30 минут.</p>
     {locked && <p>Изменения доступны только до отсечки штурма.</p>}
-    {data.closes === null && <button type="button" className="primary" onClick={enable} disabled={locked || busy}>Включить геофиниш</button>}
+    <p>Точка сбора: {data.target ? `${data.target.latitude}, ${data.target.longitude}` : "не задана"}. Радиус проверки: 30 м.</p>
+    <div className="questions"><label>Широта <input inputMode="decimal" value={lat} placeholder={data.target?String(data.target.latitude):"Введите широту"} disabled={locked||busy} onChange={e=>setLat(e.target.value)}/></label><label>Долгота <input inputMode="decimal" value={lon} placeholder={data.target?String(data.target.longitude):"Введите долготу"} disabled={locked||busy} onChange={e=>setLon(e.target.value)}/></label></div>
+    <button type="button" className="primary" onClick={enable} disabled={locked||busy||!valid}>{data.target?"Сохранить координаты":"Включить геофиниш"}</button>
     {note && <p role="status">{note}</p>}
     <label>Команда <select value={teamId} onChange={e => setTeamId(e.target.value)}>
       <option value="">Выберите команду</option>
       {data.teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
     </select></label>
-    {data.closes === null && <p>Сначала включите геофиниш, затем сохраните составы команд.</p>}
-    {team && <Roster key={team.id} team={team} adminToken={adminToken} disabled={locked || data.closes === null} />}
+    {(!data.target || data.closes === null) && <p>Сначала задайте точку геофиниша, затем сохраните составы команд.</p>}
+    {team && <Roster key={team.id} team={team} adminToken={adminToken} disabled={locked || data.closes === null || !data.target} />}
     <FinishResults adminToken={adminToken}/>
   </section>;
 }
