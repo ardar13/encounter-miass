@@ -338,6 +338,7 @@ export const setGameStatus = mutation({
           if (!(validNew||(!current.finishEndsAt&&moscow.every(p=>checked.has(p.code)))))
             throw Error("Сначала загрузите 60 проверенных точек и настройте новое досье");
           if(current.finishEndsAt){
+            if(!expedition||expedition.points.filter(p=>p.item).length!==12)throw Error("Настройте 12 предметов для штурма");
             const linked=await ctx.db.query("encounterTeamLinks").collect();
             const five=linked.filter(x=>x.encounterGameId===moscowId && x.status==="verified");
             const teams=await Promise.all(five.map(x=>ctx.db.get(x.teamId)));

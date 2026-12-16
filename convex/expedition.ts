@@ -10,14 +10,32 @@ export async function expeditionRule(ctx:any,gameId:any){return ctx.db.query("ex
 const scouts=(ctx:any,gameId:any,teamId:any)=>ctx.db.query("expeditionScouts").withIndex("by_team",(q:any)=>q.eq("gameId",gameId).eq("teamId",teamId)).collect();
 const claims=(ctx:any,teamId:any)=>ctx.db.query("teamClaims").withIndex("by_team_object",(q:any)=>q.eq("teamId",teamId)).collect();
 
+const itemValidator=v.object({key:v.string(),title:v.string(),setKey:v.string(),setTitle:v.string()});
+type ItemInput={key:string,title:string,setKey:string,setTitle:string};
+function validateItems(points:{type:string;isStory:boolean;item?:ItemInput}[]){
+ const rows=points.filter(p=>p.item);
+ if(!rows.length)return; // Existing technical fixtures may omit items.
+ const entries=rows.map(r=>r.item!);
+ const groups=new Map<string,ItemInput[]>();
+ for(const e of entries){
+  if(!/^[a-z][a-z0-9_-]{1,39}$/.test(e.key)||!/^[a-z][a-z0-9_-]{1,39}$/.test(e.setKey)||!e.title.trim()||e.title.length>80||!e.setTitle.trim()||e.setTitle.length>60)
+   throw Error("Проверьте ключи и названия предметов");
+  groups.set(e.setKey,[...(groups.get(e.setKey)??[]),e]);
+ }
+ if(rows.length!==12||new Set(entries.map(e=>e.key)).size!==12||rows.some(p=>p.isStory)||rows.filter(p=>p.type==="word").length!==8||groups.size!==4
+   ||[...groups.values()].some(xs=>xs.length!==3||new Set(xs.map(x=>x.setTitle)).size!==1||rows.filter(r=>r.item!.setKey===xs[0].setKey&&r.type==="puzzle").length!==1))
+  throw Error("Нужны 12 разных предметов: 8 обычных слов, 4 головоломки, четыре набора по 3 без сюжетных точек");
+}
+
 export const configure=mutation({
- args:{adminToken:v.string(),prompt:v.string(),answer:v.string(),points:v.array(v.object({id:v.id("mapObjects"),number:v.number(),type:v.union(v.literal("word"),v.literal("puzzle")),fragment:v.optional(v.string())}))},
+ args:{adminToken:v.string(),prompt:v.string(),answer:v.string(),points:v.array(v.object({id:v.id("mapObjects"),number:v.number(),type:v.union(v.literal("word"),v.literal("puzzle")),fragment:v.optional(v.string()),item:v.optional(itemValidator)}))},
  handler:async(ctx,a)=>{
   await requireAdmin(ctx,a.adminToken);
   const g=await ctx.db.query("gameConfig").unique();
   if(!g||g.status!=="setup")throw Error("Настройте до запуска");
   const points=[...a.points].sort((a,b)=>a.number-b.number);
   if(points.length!==60||new Set(points.map(p=>p.id)).size!==60||points.some((p,i)=>p.number!==i+1)||points.filter(p=>p.type==="word").length!==48||points.filter(p=>p.fragment).length!==20||points.some(p=>p.fragment&&p.type!=="word"))throw Error("Нужны номера 1–60, 48 слов, 12 ребусов, 20 сюжетных слов");
+  validateItems(points.map(p=>({type:p.type,isStory:Boolean(p.fragment),item:p.item})));
   const answer=clean(a.answer);
   if(!/^[А-Я]{2,60}$/u.test(answer)||a.prompt.trim().length<5||a.prompt.length>240)throw Error("Укажите вопрос и одно слово-ответ");
   for(const p of points){
@@ -63,7 +81,7 @@ export async function expeditionMap(ctx:any,team:any,game:any,rule:any,objects:a
   const taken=owned.some((c:any)=>c.objectId===p.id),scouted=revealed.some((r:any)=>r.objectId===p.id);
   return [{_id:o._id,code:String(p.number).padStart(2,"0"),number:p.number,expedition:true,scouted,
    x:o.x,y:o.y,field:{latitude:o.field.latitude,longitude:o.field.longitude},claimEnabled:enabled&&!taken,
-   claimedByYou:taken,status:taken?"taken":"available",...(taken||scouted?{type:p.type,reward:o.reward,story:Boolean(p.fragment)}:{})}];
+   claimedByYou:taken,status:taken?"taken":"available",...(taken||scouted?{type:p.type,reward:o.reward,story:Boolean(p.fragment),...(p.item?{item:{title:p.item.title,setTitle:p.item.setTitle}}:{})}:{})}];
  });
 }
 export const dossierStatus=query({args:{teamToken:v.string()},handler:async(ctx,a)=>{
@@ -102,7 +120,7 @@ export const importPoints=mutation({
  args:{adminToken:v.string(),prompt:v.string(),answer:v.string(),rows:v.array(v.object({
   number:v.number(),latitude:v.number(),longitude:v.number(),type:v.union(v.literal("word"),v.literal("puzzle")),
   fieldAnswer:v.string(),story:v.boolean(),capital:v.number(),checked:v.boolean(),
-  rewardResource:v.optional(v.string()),unique:v.optional(v.boolean()),
+  rewardResource:v.optional(v.string()),unique:v.optional(v.boolean()),item:v.optional(itemValidator),
  }))},
  handler:async(ctx,a)=>{
   await requireAdmin(ctx,a.adminToken);
@@ -116,12 +134,14 @@ export const importPoints=mutation({
     !Number.isSafeInteger(r.capital)||r.capital<1||r.capital>1000||!word.test(normalized[i])||(r.story&&(r.type!=="word"||r.unique)))||
     rows.filter(r=>r.type==="word").length!==48||rows.filter(r=>r.story).length!==20)
    throw Error("Нужны 60 проверенных точек Миасса: разные слова, 48 слов/12 головоломок, 20 сюжетных");
+  validateItems(rows.map(r=>({type:r.type,isStory:r.story,item:r.item})));
   const answer=clean(a.answer);
   if(!/^[А-Я]{2,60}$/u.test(answer)||a.prompt.trim().length<5||a.prompt.length>240)throw Error("Укажите вопрос и одно слово-ответ");
   if(normalized.some(x=>clean(x)===answer))throw Error("Финальный ответ не должен совпадать с ответом на полевой точке");
   const capital=await ctx.db.query("resourceTypes").withIndex("by_code",q=>q.eq("code","CAPITAL")).unique();
   if(!capital?.active)throw Error("Сначала настройте стартовую экономику");
   const resources=await ctx.db.query("resourceTypes").collect();
+  if(!resources.some(r=>r.active&&r.code==="INFLUENCE"))throw Error("Сначала настройте влияние");
   const rewards=rows.map(r=>r.rewardResource?.trim().toUpperCase()??"CAPITAL");
   if(rewards.some(code=>!resources.some(r=>r.active&&r.code===code)))throw Error("У награды должна быть активная валюта");
   const now=Date.now();
@@ -129,13 +149,66 @@ export const importPoints=mutation({
    const code="M343-"+String(r.number).padStart(2,"0");
    const id=await ctx.db.insert("mapObjects",{
     code,title:"Точка "+r.number,kind:r.type==="puzzle"?"complex":"cache",x:5+10*(i%10),y:8+16*Math.floor(i/10),
-    status:"available",unique:r.unique??false,points:0,createdAt:now,fieldCodeHash:await hash(normalized[i]),
+    status:"available",unique:false,points:0,createdAt:now,fieldCodeHash:await hash(normalized[i]),
     field:{latitude:r.latitude,longitude:r.longitude,hint:"",task:"",zone:"",minutes:0},
     reward:{resourceCode:rewards[i],amount:r.capital},
    });
-   return {id,number:r.number,type:r.type,...(r.story?{fragment:r.fieldAnswer.normalize("NFKC").trim()}:{})};
+   return {id,number:r.number,type:r.type,...(r.story?{fragment:r.fieldAnswer.normalize("NFKC").trim()}:{}),...(r.item?{item:r.item}:{})};
   }));
   await ctx.db.insert("expeditionRules",{gameId:g._id,prompt:a.prompt.trim(),answerHash:await hash(answer),points});
   return {imported:points.length};
  }
 });
+
+const capacity=6;
+async function itemState(ctx:any,teamToken:string){
+ const s=await state(ctx,teamToken);
+ if(!s)return null;
+ const items=s.rule.points.filter((p:any)=>p.item).map((p:any)=>({...p.item,number:p.number,objectId:p.id})) as (ItemInput&{number:number,objectId:string})[];
+ if(!items.length)return null;
+ const rows=await ctx.db.query("expeditionItems").withIndex("by_team",(q:any)=>q.eq("gameId",s.game._id).eq("teamId",s.team._id)).collect();
+ const has=(key:string)=>rows.some((r:any)=>r.key===key&&r.status==="carried");
+ return {...s,items,rows,has};
+}
+export const inventory=query({args:{teamToken:v.string()},handler:async(ctx,{teamToken})=>{
+ const s=await itemState(ctx,teamToken);if(!s)return null;
+ const dto=({objectId:_objectId,...p}:typeof s.items[number])=>p;
+ const carried=s.items.filter(p=>s.has(p.key));
+ const sets=[...new Set(s.items.map(x=>x.setKey))].map(setKey=>{
+   const xs=s.items.filter(x=>x.setKey===setKey);
+   return {setKey,setTitle:xs[0].setTitle,itemKeys:xs.map(x=>x.key),itemTitles:xs.map(x=>x.title),complete:xs.every(x=>s.has(x.key))};
+ });
+ const sales=(await ctx.db.query("expeditionItemSales").withIndex("by_team",q=>q.eq("gameId",s.game._id).eq("teamId",s.team._id)).collect()).map(({key,title,capital,at})=>({key,title,capital,at}));
+ return {capacity,used:carried.length,open:live(s.game,Date.now()),eligible:s.items.filter(p=>s.own.some((r:any)=>r.objectId===p.objectId)&&!s.rows.some((r:any)=>r.key===p.key)).map(dto),carried:carried.map(dto),sets,sales};
+}});
+export const takeItem=mutation({args:{teamToken:v.string(),key:v.string()},handler:async(ctx,a)=>{
+ await enforceGps(ctx,a.teamToken);
+ const s=await itemState(ctx,a.teamToken),now=Date.now();
+ if(!s||!live(s.game,now))throw Error("Получение предметов закрыто");
+ const item=s.items.find(x=>x.key===a.key&&s.own.some((c:any)=>c.objectId===x.objectId));
+ if(!item)throw Error("Предмет пока не найден");
+ if(s.rows.some((r:any)=>r.key===item.key))throw Error("Этот предмет уже получен");
+ if(s.items.filter(x=>s.has(x.key)).length>=capacity)throw Error("В инвентаре нет места");
+ await ctx.db.insert("expeditionItems",{gameId:s.game._id,teamId:s.team._id,key:item.key,status:"carried",takenAt:now});
+ return {ok:true};
+}});
+async function sell(ctx:any,a:{teamToken:string;key:string},set:boolean){
+ await enforceGps(ctx,a.teamToken);
+ const s=await itemState(ctx,a.teamToken),now=Date.now();
+ if(!s||!live(s.game,now))throw Error("Сдача предметов закрыта");
+ const items=s.items.filter(x=>set?x.setKey===a.key:x.key===a.key),capital=set?15:3;
+ if(items.length!==(set?3:1)||!items.every(x=>s.has(x.key)))throw Error(set?"В инвентаре нет полного набора":"Предмета нет в инвентаре");
+ const res=await ctx.db.query("resourceTypes").withIndex("by_code",(q:any)=>q.eq("code","CAPITAL")).unique();
+ if(!res?.active)throw Error("Капитал недоступен");
+ const row=await ctx.db.query("teamBalances").withIndex("by_team_resource",(q:any)=>q.eq("teamId",s.team._id).eq("resourceCode","CAPITAL")).unique(),before=row?.amount??0;
+ if(before<0||!Number.isSafeInteger(before)||!Number.isSafeInteger(before+capital))throw Error("Проверьте баланс");
+ for(const item of items)await ctx.db.patch(s.rows.find((r:any)=>r.key===item.key)._id,{status:"sold",soldAt:now});
+ if(row)await ctx.db.patch(row._id,{amount:before+capital,updatedAt:now});
+ else await ctx.db.insert("teamBalances",{teamId:s.team._id,resourceCode:"CAPITAL",amount:capital,updatedAt:now});
+ const key=(set?"set:":"item:")+a.key,title=set?items[0].setTitle:items[0].title;
+ await ctx.db.insert("economyLedger",{kind:"sale",resourceCode:"CAPITAL",amount:capital,toTeamId:s.team._id,actor:"expedition",reason:"Сдано: "+title,idempotencyKey:"expedition-sale:"+s.game._id+":"+s.team._id+":"+key,createdAt:now});
+ await ctx.db.insert("expeditionItemSales",{gameId:s.game._id,teamId:s.team._id,key,title,capital,at:now});
+ return {ok:true};
+}
+export const sellItem=mutation({args:{teamToken:v.string(),key:v.string()},handler:async(ctx,a)=>sell(ctx,a,false)});
+export const sellSet=mutation({args:{teamToken:v.string(),setKey:v.string()},handler:async(ctx,a)=>sell(ctx,{teamToken:a.teamToken,key:a.setKey},true)});

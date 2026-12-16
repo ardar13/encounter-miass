@@ -135,9 +135,16 @@ export default defineSchema({
     inventoryLimit: v.number(),
   }),
 
+  expeditionItems: defineTable({
+    gameId:v.id("gameConfig"),teamId:v.id("teams"),key:v.string(),
+    status:v.union(v.literal("carried"),v.literal("sold")),takenAt:v.number(),soldAt:v.optional(v.number())
+  }).index("by_team",["gameId","teamId"]),
+  expeditionItemSales: defineTable({
+    gameId:v.id("gameConfig"),teamId:v.id("teams"),key:v.string(),title:v.string(),capital:v.number(),at:v.number()
+  }).index("by_team",["gameId","teamId"]),
   expeditionRules: defineTable({
     gameId:v.id("gameConfig"), prompt:v.string(), answerHash:v.string(),
-    points:v.array(v.object({id:v.id("mapObjects"),number:v.number(),type:v.union(v.literal("word"),v.literal("puzzle")),fragment:v.optional(v.string())})),
+    points:v.array(v.object({id:v.id("mapObjects"),number:v.number(),type:v.union(v.literal("word"),v.literal("puzzle")),fragment:v.optional(v.string()),item:v.optional(v.object({key:v.string(),title:v.string(),setKey:v.string(),setTitle:v.string()}))})),
   }).index("by_game",["gameId"]),
   expeditionScouts: defineTable({
     gameId:v.id("gameConfig"),teamId:v.id("teams"),objectId:v.id("mapObjects"),bonusKeyId:v.id("bonusKeys"),

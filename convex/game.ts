@@ -94,6 +94,7 @@ export const mapDiagnostics = query({
       ctx.db.query("mapObjects").collect(),
       ctx.db.query("gameConfig").collect(),
     ]);
+    const expedition=configs.length===1?await expeditionRule(ctx,configs[0]._id):null;
     const tokenHash = await digest(args.teamToken);
     const device = await ctx.db.query("teamSessions").withIndex("by_token_hash", q=>q.eq("tokenHash",tokenHash)).unique();
     const claims = await ctx.db.query("teamClaims").withIndex("by_team_object", q=>q.eq("teamId",team._id)).collect();
@@ -101,7 +102,7 @@ export const mapDiagnostics = query({
     return {
       authorized: true,
       gameId: device?.encounterGameId, encounterTeamId: device?.encounterTeamId,
-      inventoryLimit: configs.length===1 ? configs[0].inventoryLimit : 12,
+      inventoryLimit: expedition?6:configs.length===1 ? configs[0].inventoryLimit : 12,
       claimed: claims.map(row=>row.objectId),
       history: versions.map(row=>({id:row._id, claim:row.claim, at:row.submittedAt, count:row.evidenceLootIds.length})),
       teamName: team.name,
@@ -114,8 +115,8 @@ export const mapDiagnostics = query({
       mapHiddenReason: configs.length !== 1 ? "configuration_count" :
         configs[0].status === "finished" ? "game_finished" :
         configs[0].status === "live" && Date.now() >= configs[0].endsAt ? "game_time_expired" : "none",
-      availableCount: objects.filter((object) => object.status === "available").length,
-      lockedCount: objects.filter((object) => object.status === "locked").length,
+      availableCount: expedition?expedition.points.length:objects.filter((object) => object.status === "available").length,
+      lockedCount: expedition?0:objects.filter((object) => object.status === "locked").length,
     };
   },
 });
@@ -220,35 +221,32 @@ export const claimObject = mutation({
       const itemCount = priorItems.filter((row) => row.objectId === object._id).length;
       return { ok: true, duplicate: true, capturePoints: priorClaim.pointsAwarded, items: itemCount };
     }
-    if (object.status !== "available") throw new Error("Объект уже недоступен");
     const configs = await ctx.db.query("gameConfig").collect();
     if (configs.length !== 1) throw new Error("Игровая конфигурация не настроена однозначно");
     const config = configs[0];
     const expedition=await expeditionRule(ctx,config._id);
     if(expedition&&!expedition.points.some((p:any)=>p.id===object._id))throw Error("Точка не входит в эту игру");
+    const point=expedition?.points.find((p:any)=>p.id===object._id);
+    if(!point&&object.status!=="available")throw Error("Объект уже недоступен");
+    if(point&&object.status!=="available"&&!(point.type==="puzzle"&&object.status==="taken"))throw Error("Ответ не зачтён");
     const claimTime = Date.now();
     if (config.status !== "live") throw new Error("Игра сейчас не активна");
     if (claimTime < config.startsAt) throw new Error("Игра ещё не началась");
     if (claimTime >= config.endsAt) throw new Error("Время игры завершено");
     if (!object.fieldCodeHash) throw new Error("Для этой точки ещё не настроен полевой код");
     const suppliedFieldCode = await digest(expedition?cleanExpeditionAnswer(args.fieldCode):args.fieldCode.trim().toUpperCase());
-    if (suppliedFieldCode !== object.fieldCodeHash) throw new Error("Неверный полевой код. Проверьте код на месте.");
-
-
-
-    const inventory = await ctx.db.query("teamInventory")
-      .withIndex("by_team", (q) => q.eq("teamId", team._id)).collect();
-    const links = await ctx.db.query("objectLoot")
-      .withIndex("by_object", (q) => q.eq("objectId", object._id)).collect();
-    const items = await Promise.all(links.map((link) => ctx.db.get(link.lootId)));
-    const loot = items.filter((item) => item !== null);
-    const usedWeight = await Promise.all(inventory.map(async (row) => {
-      const item = await ctx.db.get(row.lootId);
-      return item?.weight ?? 0;
-    })).then((weights) => weights.reduce((sum, weight) => sum + weight, 0));
-    const newWeight = loot.reduce((sum, item) => sum + item.weight, 0);
-    const limit = config?.inventoryLimit ?? 12;
-    if (usedWeight + newWeight > limit) throw new Error("Недостаточно места в инвентаре");
+    if (suppliedFieldCode !== object.fieldCodeHash) throw new Error(point?.type==="puzzle"?"Ответ не зачтён":"Неверный полевой код. Проверьте код на месте.");
+    const earlier=point?await ctx.db.query("teamClaims").withIndex("by_object",q=>q.eq("objectId",object._id))
+      .filter(q=>q.and(q.gte(q.field("claimedAt"),config.startsAt),q.lt(q.field("claimedAt"),config.endsAt))).first():null;
+    if(point?.type==="puzzle"&&(earlier||object.status==="taken"))throw Error("Ответ не зачтён");
+    const loot=[];
+    if(!point){
+      const inventory=await ctx.db.query("teamInventory").withIndex("by_team",q=>q.eq("teamId",team._id)).collect();
+      const links=await ctx.db.query("objectLoot").withIndex("by_object",q=>q.eq("objectId",object._id)).collect();
+      loot.push(...(await Promise.all(links.map(link=>ctx.db.get(link.lootId)))).filter(item=>item!==null));
+      const weights=await Promise.all(inventory.map(async row=>(await ctx.db.get(row.lootId))?.weight??0));
+      if(weights.reduce((a,b)=>a+b,0)+loot.reduce((a,b)=>a+b.weight,0)>config.inventoryLimit)throw Error("Недостаточно места в инвентаре");
+    }
 
     // Use the same timestamp that passed the game-window check for the claim record.
     // A second Date.now() here could cross endsAt between validation and persistence.
@@ -267,7 +265,19 @@ export const claimObject = mutation({
       else await ctx.db.insert("teamBalances",{teamId:team._id,resourceCode,amount,updatedAt:now});
       await ctx.db.insert("economyLedger",{kind:"reward",resourceCode,amount,toTeamId:team._id,actor:"field",reason:"Захват "+object.code,idempotencyKey:key,createdAt:now});
     }
-    if (object.unique) {
+    if(point?.type==="word"&&!earlier){
+      const res=await ctx.db.query("resourceTypes").withIndex("by_code",q=>q.eq("code","INFLUENCE")).unique();
+      // Imported battle configurations require both resources; old practice data remains readable.
+      if(res?.active){
+        const row=await ctx.db.query("teamBalances").withIndex("by_team_resource",q=>q.eq("teamId",team._id).eq("resourceCode","INFLUENCE")).unique();
+        const before=row?.amount??0;
+        if(!Number.isSafeInteger(before)||before<0||!Number.isSafeInteger(before+1))throw Error("Ошибка баланса");
+        if(row)await ctx.db.patch(row._id,{amount:before+1,updatedAt:now});
+        else await ctx.db.insert("teamBalances",{teamId:team._id,resourceCode:"INFLUENCE",amount:1,updatedAt:now});
+        await ctx.db.insert("economyLedger",{kind:"reward",resourceCode:"INFLUENCE",amount:1,toTeamId:team._id,actor:"field",reason:"Первая отметка словесной точки №"+point.number,idempotencyKey:"first-word:"+config._id+":"+object._id,createdAt:now});
+      }
+    }
+    if (!point&&object.unique) {
       await ctx.db.patch(object._id, {
         status: "taken", claimedBy: team._id, claimedAt: now,
       });

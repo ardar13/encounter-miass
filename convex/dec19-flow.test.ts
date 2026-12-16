@@ -40,8 +40,8 @@ it("plays field and dossier, freezes both balances, then admits only the crew wi
  await expect(t.mutation(api.dossier.submit,{teamToken:a,answers:["Первый","Второе","Третья"]})).rejects.toThrow(/настроено|недоступно/);
  expect(await t.mutation(api.game.claimObject,{teamToken:a,objectId:objects[20],fieldCode:words[20]})).toMatchObject({ok:true});
  const influence=await t.run(ctx=>ctx.db.query("teamBalances").withIndex("by_team_resource",q=>q.eq("teamId",teamId).eq("resourceCode","INFLUENCE")).unique());
- expect(influence?.amount).toBe(2);
- await expect(t.mutation(api.game.claimObject,{teamToken:b,objectId:objects[20],fieldCode:words[20]})).rejects.toThrow("недоступен");
+ expect(influence?.amount).toBe(23);
+ expect(await t.mutation(api.game.claimObject,{teamToken:b,objectId:objects[20],fieldCode:words[20]})).toMatchObject({ok:true});
  const answer="Тест";
  expect(await t.mutation(api.expedition.solve,{teamToken:a,answer})).toMatchObject({solved:true});
  await expect(t.mutation(api.expedition.solve,{teamToken:b,answer})).rejects.toThrow("сюжетные слова");
