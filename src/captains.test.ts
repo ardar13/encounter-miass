@@ -1,0 +1,20 @@
+import {pinsFor} from "./cityModel";
+import {expect,it} from "vitest";
+import {training} from "./practice";
+import key from "./organizer-key.json";
+it("serves 30 virtual points with separate simulated profiles and rewards",()=>{
+ const a=training(true),b=training(true), map=a.read("listMapObjects");
+ expect(map).toHaveLength(30);
+ expect(pinsFor(map,false,new Set(),()=>"")).toHaveLength(30);
+ expect(training().read("listMapObjects")).toHaveLength(4);
+ const doPoint=(i:number,code:string)=>a.act("claimObject",{objectId:map[i]._id,fieldCode:code});
+ expect(()=>doPoint(0,"WRONG")).toThrow("Код не подошёл");
+ expect(doPoint(0,key[0].answer)).toMatchObject({items:0});
+ expect(doPoint(0,key[0].answer)).toMatchObject({duplicate:true});
+ expect(a.read("myEconomy").resources[0].amount).toBe(104);
+ expect(b.read("myEconomy").resources[0].amount).toBe(100);
+ expect(doPoint(8,key[8].answer)).toMatchObject({items:1});
+ expect(doPoint(9,key[9].answer)).toMatchObject({items:0});
+ expect(a.read("myInventory")).toHaveLength(1);
+ expect(a.read("myEconomy").resources.map((r:{amount:number})=>r.amount)).toEqual([104,7,2]);
+});

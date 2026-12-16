@@ -1,8 +1,11 @@
+import catalog from "./catalog.json";
+import captainAnswers from "./organizer-key.json";
 import {useSyncExternalStore} from "react";
 import {getFunctionName} from "convex/server";
 
 export const rehearsal=typeof window!=="undefined"&&window.location.pathname.replace(/\/$/,"")==="/rehearsal";
-export const practice=rehearsal||(typeof window!=="undefined"&&window.location.pathname.replace(/\/$/,"")==="/practice");
+export const captains=typeof window!=="undefined"&&window.location.pathname.replace(/\/$/,"")==="/captains-343";
+export const practice=captains||rehearsal||(typeof window!=="undefined"&&window.location.pathname.replace(/\/$/,"")==="/practice");
 export const opening=Date.parse("2026-12-19T21:00:00+05:00"), finish=opening+3600000;
 export function phase(now:number){return now<opening?"wait":now<finish?"train":"play";}
 const vault=new Map<string,string>();
@@ -15,14 +18,14 @@ export const localOnly={
  clearPendingOperation:(_scope:string,_key:string)=>{}
 };
 const names:Record<string,string>={CAPITAL:"Капитал",INFLUENCE:"Влияние",PASS:"Пропуск"};
-export function training(){
+export function training(isCaptains=false){
  let plans:any[]=[];
  const team="Учебный экипаж", rival="Контора «Рога»";
  const funds:Record<string,number>={CAPITAL:100,INFLUENCE:5,PASS:1};
  const journal:any[]=[],bag:any[]=[],claimed:string[]=[],history:any[]=[],orders:any[]=[],outgoing:any[]=[];
  const incoming:any[]=[{_id:"offer",expiresAt:Date.now()+3600000,offeredResources:[{resourceCode:"PASS",amount:1}],requestedResources:[{resourceCode:"CAPITAL",amount:5}]}];
  const lots:any[]=[{id:"sample",sellerName:rival,lotResourceCode:"PASS",lotAmount:2,bidResourceCode:"CAPITAL",startingBid:5,minIncrement:1,status:"open",highestBidAmount:null,recentBids:[],endsAt:Date.now()+300000}];
- const objects=["КАССА","ОПИСЬ","КРЕСЛО","ПЕЧАТЬ"].map((code,i)=>({_id:String(i),code,kind:["cache","archive","rare","complex"][i],x:[19,45,73,55][i],y:[58,27,42,76][i],unique:i===2,points:5,status:"available",claimEnabled:true,claimedByYou:false}));
+ const objects:any[]=isCaptains?catalog.map(p=>({...p,_id:p.code,claimEnabled:true,claimedByYou:false})):["КАССА","ОПИСЬ","КРЕСЛО","ПЕЧАТЬ"].map((code,i)=>({_id:String(i),code,kind:["cache","archive","rare","complex"][i],x:[19,45,73,55][i],y:[58,27,42,76][i],unique:i===2,points:5,status:"available",claimEnabled:true,claimedByYou:false}));
  let player="",seq=0;
  function check(c:string,n:number){if(!Object.hasOwn(names,c)||!Number.isSafeInteger(n)||n<=0)throw Error("Проверьте ресурс и количество");}
  function pay(c:string,n:number,reason:string){
@@ -40,7 +43,7 @@ export function training(){
    switch(key){
      case "teamPlans":return plans;
      case "listMapObjects":return objects;
-     case "mapDiagnostics":return {authorized:true,inventoryLimit:12,claimed,history,gameStatus:"live",endsAt:rehearsal?Date.now()+3600000:finish,serverNow:Date.now()};
+     case "mapDiagnostics":return {authorized:true,inventoryLimit:12,claimed,history,gameStatus:"live",endsAt:(rehearsal||isCaptains)?Date.now()+3600000:finish,serverNow:Date.now()};
      case "myInventory":return [...bag];
      case "captureStats":return [{name:team,_id:"team",capturePoints:claimed.length*5},{name:rival,_id:"rival",capturePoints:10}].sort((a,b)=>b.capturePoints-a.capturePoints);
      case "myEconomy":return {resources,tradeableResources:resources,ledger:journal,bonusKeys:claimed.includes("1")?[{title:"Архив",code:"ДЕМО",description:"Открывает учебную опись"}]:[]};
@@ -63,7 +66,14 @@ export function training(){
     case "revokeMySession":player="";break;
     case "claimObject":{
       const o=objects.find(o=>o._id===a.objectId);
-      if(!o||a.fieldCode.trim().toUpperCase()!==o.code)throw Error("Введите название выбранной метки, например КАССА");
+      if(!o||a.fieldCode.trim().toUpperCase()!==(isCaptains?captainAnswers.find(k=>k.point===o.code)?.answer:o.code))throw Error(isCaptains?"Код не подошёл. Подсказка в карточке этой точки.":"Введите название выбранной метки, например КАССА");
+      if(isCaptains){
+        const items=o.kind==="archive"?1:0;
+        if(claimed.includes(o._id))return {duplicate:true,capturePoints:0,items};
+        claimed.push(o._id);o.claimedByYou=true;
+        if(items)bag.push({id:o._id,lootId:o._id,title:"Учебная выписка "+o.code,description:"Материал учебного дела",category:"document",weight:1,documentContent:"Учебная улика для пробной отправки досье."});
+        pay(o.reward.resourceCode,o.reward.amount,"Учебная точка "+o.code);return {items,capturePoints:0};
+      }
       if(claimed.includes(o._id))return {duplicate:true,capturePoints:5,items:1};
       claimed.push(o._id);o.claimedByYou=true;
       bag.push({id:o._id,lootId:o._id,title:o.code,description:"Материал учебного дела",category:"document",weight:1,documentContent:["В кассе недостача 20 рублей.","В описи указан лот 18.","Кресло выдано по билету 81.","Кассир перепутал цифры на печати."][Number(o._id)]});
@@ -95,7 +105,7 @@ export function training(){
  }
  return {read,act,close};
 }
-const demo=training();
+const demo=training(captains);
 const listeners=new Set<()=>void>();let version=0;
 function refresh(){version++;listeners.forEach(f=>f());}
 function subscribe(f:()=>void){listeners.add(f);return ()=>{listeners.delete(f);};}

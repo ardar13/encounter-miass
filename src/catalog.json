@@ -1,0 +1,692 @@
+[
+  {
+    "code": "LAB343-01",
+    "title": "Учебная точка 01 · Отметка",
+    "x": 5,
+    "y": 15,
+    "field": {
+      "zone": "Юг · учебная зона",
+      "latitude": 54.986742,
+      "longitude": 60.10237,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 45 и 11, умножьте сумму на 3 и допишите результат к LAB-MSK-01-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 4
+    },
+    "fieldCodeHash": "488c7f8acdd2ea9549f8cbc525a99e5fc686f25fd8390fe570f530f9ceea7654",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-02",
+    "title": "Учебная точка 02 · Архив",
+    "x": 15,
+    "y": 15,
+    "field": {
+      "zone": "Юг · учебная зона",
+      "latitude": 54.98806,
+      "longitude": 60.103148,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 35 и 42, умножьте сумму на 3 и допишите результат к LAB-EN-02-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 5
+    },
+    "fieldCodeHash": "3d13f8223bcd3f93761321b16d4c765a4bc41847da2b74f30c8aa0ca6ee08700",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-03",
+    "title": "Учебная точка 03 · Закладка",
+    "x": 25,
+    "y": 15,
+    "field": {
+      "zone": "Юг · учебная зона",
+      "latitude": 54.989422,
+      "longitude": 60.103254,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 56 и 24, умножьте сумму на 3 и допишите результат к LAB-VGN-03-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 6
+    },
+    "fieldCodeHash": "f4cd8e451f3f33e180ed8c8a57ac53e5930d8916e0233f8c33785c2513e20333",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-04",
+    "title": "Учебная точка 04 · Шифр",
+    "x": 35,
+    "y": 15,
+    "field": {
+      "zone": "Юг · учебная зона",
+      "latitude": 54.990676,
+      "longitude": 60.103687,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 29 и 48, умножьте сумму на 3 и допишите результат к LAB-ARK-04-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 7
+    },
+    "fieldCodeHash": "f4c88d5b77b7cc528f68c34be9fabe829176ae80caa05ea4db6b8dc9fe5a2ed5",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-05",
+    "title": "Учебная точка 05 · Склад",
+    "x": 45,
+    "y": 15,
+    "field": {
+      "zone": "Юг · учебная зона",
+      "latitude": 54.99202,
+      "longitude": 60.104315,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 17 и 32, умножьте сумму на 3 и допишите результат к LAB-KAP-05-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 8
+    },
+    "fieldCodeHash": "d883e30f0a420af0220a210302fea03e855ac6d91aeab4f8c6bc42dbd7446135",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-06",
+    "title": "Учебная точка 06 · Отметка",
+    "x": 55,
+    "y": 15,
+    "field": {
+      "zone": "Юг · учебная зона",
+      "latitude": 54.986305,
+      "longitude": 60.105517,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 44 и 23, умножьте сумму на 3 и допишите результат к LAB-MSK-06-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 9
+    },
+    "fieldCodeHash": "97040d72b9db9069eb63a618f32b692fece52c7300990ab386002b381ac93ad1",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-07",
+    "title": "Учебная точка 07 · Архив",
+    "x": 65,
+    "y": 15,
+    "field": {
+      "zone": "Юг · учебная зона",
+      "latitude": 54.988138,
+      "longitude": 60.10594,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 24 и 29, умножьте сумму на 3 и допишите результат к LAB-EN-07-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 10
+    },
+    "fieldCodeHash": "0790efb759e764ca0fa5ab07f1e37a575fc9196d0a997aed3a0c7a24a9927565",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-08",
+    "title": "Учебная точка 08 · Закладка",
+    "x": 75,
+    "y": 15,
+    "field": {
+      "zone": "Юг · учебная зона",
+      "latitude": 54.989586,
+      "longitude": 60.106436,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 34 и 40, умножьте сумму на 3 и допишите результат к LAB-VGN-08-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 4
+    },
+    "fieldCodeHash": "e311631b73f33b6cb670bc235746ad3cda4a842c9e6cdbd73c3b5183b51cd521",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-09",
+    "title": "Учебная точка 09 · Шифр",
+    "x": 85,
+    "y": 15,
+    "field": {
+      "zone": "Юг · учебная зона",
+      "latitude": 54.990692,
+      "longitude": 60.106511,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 49 и 24, умножьте сумму на 3 и допишите результат к LAB-ARK-09-."
+    },
+    "reward": {
+      "resourceCode": "INFLUENCE",
+      "amount": 2
+    },
+    "fieldCodeHash": "168ebc02cff6dae76a6c345a201572bcef46c8d6db0559b51e107f51b3328534",
+    "kind": "archive",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-10",
+    "title": "Учебная точка 10 · Склад",
+    "x": 95,
+    "y": 15,
+    "field": {
+      "zone": "Юг · учебная зона",
+      "latitude": 54.991917,
+      "longitude": 60.106866,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 41 и 26, умножьте сумму на 3 и допишите результат к LAB-KAP-10-."
+    },
+    "reward": {
+      "resourceCode": "PASS",
+      "amount": 1
+    },
+    "fieldCodeHash": "84738db13ff5934f1b855b02928b88253a6f825fd540796199ce68db5b23147f",
+    "kind": "rare",
+    "unique": true,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-11",
+    "title": "Учебная точка 11 · Отметка",
+    "x": 5,
+    "y": 50,
+    "field": {
+      "zone": "Центр · учебная зона",
+      "latitude": 55.04361,
+      "longitude": 60.108461,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 20 и 42, умножьте сумму на 3 и допишите результат к LAB-MSK-11-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 7
+    },
+    "fieldCodeHash": "2f6d03a75c4a1b78cd69ec5d338f78ad5007ec68456eeb1d403f5bc4416d6192",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-12",
+    "title": "Учебная точка 12 · Архив",
+    "x": 15,
+    "y": 50,
+    "field": {
+      "zone": "Центр · учебная зона",
+      "latitude": 55.04512,
+      "longitude": 60.108566,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 51 и 23, умножьте сумму на 3 и допишите результат к LAB-EN-12-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 8
+    },
+    "fieldCodeHash": "f83a55054f1fe06aecb7d6cef3f9a56b90b4eb428353505afcc561158e97e69d",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-13",
+    "title": "Учебная точка 13 · Закладка",
+    "x": 25,
+    "y": 50,
+    "field": {
+      "zone": "Центр · учебная зона",
+      "latitude": 55.046361,
+      "longitude": 60.109148,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 14 и 25, умножьте сумму на 3 и допишите результат к LAB-VGN-13-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 9
+    },
+    "fieldCodeHash": "bb763bf3d2e3f04fe3e9ffb3f7c8323853dddbccdb54c136e4c907c1df8f5e1f",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-14",
+    "title": "Учебная точка 14 · Шифр",
+    "x": 35,
+    "y": 50,
+    "field": {
+      "zone": "Центр · учебная зона",
+      "latitude": 55.047537,
+      "longitude": 60.110153,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 46 и 26, умножьте сумму на 3 и допишите результат к LAB-ARK-14-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 10
+    },
+    "fieldCodeHash": "cb2da952af98c11e0f54360dfc22cab6ed4ae06c8f66c003f95fefe2e0d440cb",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-15",
+    "title": "Учебная точка 15 · Склад",
+    "x": 45,
+    "y": 50,
+    "field": {
+      "zone": "Центр · учебная зона",
+      "latitude": 55.048929,
+      "longitude": 60.110528,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 22 и 25, умножьте сумму на 3 и допишите результат к LAB-KAP-15-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 4
+    },
+    "fieldCodeHash": "04786cdb4fae7ae3af962b71811a9fac1ddb05329ca08775038a736de8c8bbbb",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-16",
+    "title": "Учебная точка 16 · Отметка",
+    "x": 55,
+    "y": 50,
+    "field": {
+      "zone": "Центр · учебная зона",
+      "latitude": 55.043374,
+      "longitude": 60.111443,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 51 и 28, умножьте сумму на 3 и допишите результат к LAB-MSK-16-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 5
+    },
+    "fieldCodeHash": "b5ca260bae02f97e5d55dc8f022525f555bf5282fe300846c84373ebc20482d6",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-17",
+    "title": "Учебная точка 17 · Архив",
+    "x": 65,
+    "y": 50,
+    "field": {
+      "zone": "Центр · учебная зона",
+      "latitude": 55.045016,
+      "longitude": 60.111658,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 57 и 46, умножьте сумму на 3 и допишите результат к LAB-EN-17-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 6
+    },
+    "fieldCodeHash": "085e9045b6aeba86ea72a7289496b8686abc4898c182788f8f859e7c8f89c208",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-18",
+    "title": "Учебная точка 18 · Закладка",
+    "x": 75,
+    "y": 50,
+    "field": {
+      "zone": "Центр · учебная зона",
+      "latitude": 55.046272,
+      "longitude": 60.112602,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 55 и 43, умножьте сумму на 3 и допишите результат к LAB-VGN-18-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 7
+    },
+    "fieldCodeHash": "be4b6e2ad0032cba04bbc1169259b28085791c56914070a6899068461f67b030",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-19",
+    "title": "Учебная точка 19 · Шифр",
+    "x": 85,
+    "y": 50,
+    "field": {
+      "zone": "Центр · учебная зона",
+      "latitude": 55.047889,
+      "longitude": 60.112997,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 15 и 23, умножьте сумму на 3 и допишите результат к LAB-ARK-19-."
+    },
+    "reward": {
+      "resourceCode": "INFLUENCE",
+      "amount": 2
+    },
+    "fieldCodeHash": "7cce2edac6e58a870dc1574937986a249e135363cadcb6c16352e65f1197cb75",
+    "kind": "archive",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-20",
+    "title": "Учебная точка 20 · Склад",
+    "x": 95,
+    "y": 50,
+    "field": {
+      "zone": "Центр · учебная зона",
+      "latitude": 55.048928,
+      "longitude": 60.113106,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 15 и 17, умножьте сумму на 3 и допишите результат к LAB-KAP-20-."
+    },
+    "reward": {
+      "resourceCode": "PASS",
+      "amount": 1
+    },
+    "fieldCodeHash": "9132872e3164346a6c8deb2f1a9605a9229160babf2a7ad5efbda3ac16becb0a",
+    "kind": "rare",
+    "unique": true,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-21",
+    "title": "Учебная точка 21 · Отметка",
+    "x": 5,
+    "y": 85,
+    "field": {
+      "zone": "Север · учебная зона",
+      "latitude": 55.148466,
+      "longitude": 60.147527,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 21 и 48, умножьте сумму на 3 и допишите результат к LAB-MSK-21-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 10
+    },
+    "fieldCodeHash": "8607399b9c5ac380cb066f26df25f44c45b3523672781562bfd629727fa8a3c3",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-22",
+    "title": "Учебная точка 22 · Архив",
+    "x": 15,
+    "y": 85,
+    "field": {
+      "zone": "Север · учебная зона",
+      "latitude": 55.150139,
+      "longitude": 60.14752,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 17 и 33, умножьте сумму на 3 и допишите результат к LAB-EN-22-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 4
+    },
+    "fieldCodeHash": "ca80c56747e2b9766739d93267ea478e8397f8f8032124e02a387b2091e400b4",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-23",
+    "title": "Учебная точка 23 · Закладка",
+    "x": 25,
+    "y": 85,
+    "field": {
+      "zone": "Север · учебная зона",
+      "latitude": 55.151027,
+      "longitude": 60.148685,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 19 и 16, умножьте сумму на 3 и допишите результат к LAB-VGN-23-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 5
+    },
+    "fieldCodeHash": "f633abcdff49c01b74980cc2d1f15eef666dc857a86290300da3c9e56e821c3c",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-24",
+    "title": "Учебная точка 24 · Шифр",
+    "x": 35,
+    "y": 85,
+    "field": {
+      "zone": "Север · учебная зона",
+      "latitude": 55.152693,
+      "longitude": 60.149082,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 51 и 12, умножьте сумму на 3 и допишите результат к LAB-ARK-24-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 6
+    },
+    "fieldCodeHash": "a94b6f2f1f32d80a1c9fc1b22bb8502b29dc6fd8de922b02284646a7620f2490",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-25",
+    "title": "Учебная точка 25 · Склад",
+    "x": 45,
+    "y": 85,
+    "field": {
+      "zone": "Север · учебная зона",
+      "latitude": 55.153981,
+      "longitude": 60.149107,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 30 и 33, умножьте сумму на 3 и допишите результат к LAB-KAP-25-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 7
+    },
+    "fieldCodeHash": "ae1b6f03cb1fb3929205e6620133c506f3e83f645af9a54c6419c444bf0c7a70",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-26",
+    "title": "Учебная точка 26 · Отметка",
+    "x": 55,
+    "y": 85,
+    "field": {
+      "zone": "Север · учебная зона",
+      "latitude": 55.148496,
+      "longitude": 60.151108,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 44 и 20, умножьте сумму на 3 и допишите результат к LAB-MSK-26-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 8
+    },
+    "fieldCodeHash": "1d2b9e4f76f0ea5915d385e71f4eebad34cafb57f2b39e7cc8c3806db6d061aa",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-27",
+    "title": "Учебная точка 27 · Архив",
+    "x": 65,
+    "y": 85,
+    "field": {
+      "zone": "Север · учебная зона",
+      "latitude": 55.150055,
+      "longitude": 60.151182,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 24 и 50, умножьте сумму на 3 и допишите результат к LAB-EN-27-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 9
+    },
+    "fieldCodeHash": "4c98c27bad578e66a7ebc101ba97ed514b8786e8e694e6054599853e3e6f4efe",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-28",
+    "title": "Учебная точка 28 · Закладка",
+    "x": 75,
+    "y": 85,
+    "field": {
+      "zone": "Север · учебная зона",
+      "latitude": 55.151537,
+      "longitude": 60.1512,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 52 и 34, умножьте сумму на 3 и допишите результат к LAB-VGN-28-."
+    },
+    "reward": {
+      "resourceCode": "CAPITAL",
+      "amount": 10
+    },
+    "fieldCodeHash": "62521c7d0f88f20564d5fd52021dcb57cd3cdb93f50c6d935f50d23c2f9d9cfc",
+    "kind": "cache",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-29",
+    "title": "Учебная точка 29 · Шифр",
+    "x": 85,
+    "y": 85,
+    "field": {
+      "zone": "Север · учебная зона",
+      "latitude": 55.152729,
+      "longitude": 60.151425,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 49 и 15, умножьте сумму на 3 и допишите результат к LAB-ARK-29-."
+    },
+    "reward": {
+      "resourceCode": "INFLUENCE",
+      "amount": 2
+    },
+    "fieldCodeHash": "2d3833656101eb357aa967e4a171dbab4296025e148e6b405543a6aa1d74669d",
+    "kind": "archive",
+    "unique": false,
+    "points": 0,
+    "status": "available"
+  },
+  {
+    "code": "LAB343-30",
+    "title": "Учебная точка 30 · Склад",
+    "x": 95,
+    "y": 85,
+    "field": {
+      "zone": "Север · учебная зона",
+      "latitude": 55.153885,
+      "longitude": 60.152274,
+      "hint": "Только виртуально. Не выезжайте к метке. Код решается в приложении.",
+      "minutes": 1,
+      "task": "Виртуальная точка: ехать не нужно. Сложите 24 и 32, умножьте сумму на 3 и допишите результат к LAB-KAP-30-."
+    },
+    "reward": {
+      "resourceCode": "PASS",
+      "amount": 1
+    },
+    "fieldCodeHash": "b5d8d534f21e79c23f34c17b30964f4404de93f6d5eeed817a026ff86327614a",
+    "kind": "rare",
+    "unique": true,
+    "points": 0,
+    "status": "available"
+  }
+]
