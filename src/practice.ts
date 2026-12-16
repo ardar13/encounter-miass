@@ -35,6 +35,12 @@ export function training(isCaptains=false){
  }]));
  const alreadyByRival=new Set([4,14,24,30].map(n=>"LAB343-"+n.toString().padStart(2,"0")));
  const firstBonuses=new Set<string>();
+ const awaitsFirstBonus=new Set<string>();
+ function creditFirst(id:string){
+   if(firstBonuses.has(id))return;
+   firstBonuses.add(id);awaitsFirstBonus.delete(id);
+   pay("INFLUENCE",1,"Первая команда на общей точке "+id);
+ }
  const kitSold={value:false};
  const critical=[2,11,19,27];
  const numberId=(n:number)=>"LAB343-"+String(n).padStart(2,"0");
@@ -45,7 +51,7 @@ export function training(isCaptains=false){
  const storeTitle=isCaptains?"Пропуск за капитал":"Входной билет";
  const words=()=>[...claimed].sort().map(id=>{
    const n=Number(id.slice(-2));
-   return {id,n,...summary(id),firstBonus:firstBonuses.has(id),word:clues[critical.indexOf(n)]??["ОПИСЬ","КВИТАНЦИЯ","ПЕЧАТЬ","БИЛЕТ"][n%4],part:critical.includes(n)};
+   return {id,n,...summary(id),firstBonus:firstBonuses.has(id),awaitsFirstBonus:awaitsFirstBonus.has(id),word:clues[critical.indexOf(n)]??["ОПИСЬ","КВИТАНЦИЯ","ПЕЧАТЬ","БИЛЕТ"][n%4],part:critical.includes(n)};
  });
  function check(c:string,n:number){if(!Object.hasOwn(names,c)||!Number.isSafeInteger(n)||n<=0)throw Error("Проверьте ресурс и количество");}
  function pay(c:string,n:number,reason:string){
@@ -97,7 +103,9 @@ export function training(isCaptains=false){
         if(o.unique&&alreadyByRival.has(o._id))throw Error("Ответ не зачтён. Сверьте номер точки и код из учебного бланка.");
         claimed.push(o._id);o.claimedByYou=true;
         pay(o.reward.resourceCode,o.reward.amount,"Учебная точка "+o.code);
-        if(!o.unique&&!alreadyByRival.has(o._id)){firstBonuses.add(o._id);pay("INFLUENCE",1,"Первая команда на общей точке "+o.code);}
+        if(!o.unique&&!alreadyByRival.has(o._id)){
+          if(itemsByPoint.has(o._id))awaitsFirstBonus.add(o._id);else creditFirst(o._id);
+        }
         return {items:0,capturePoints:0};
       }
       if(claimed.includes(o._id))return {duplicate:true,capturePoints:5,items:1};
@@ -111,7 +119,7 @@ export function training(isCaptains=false){
       if(takenItems.has(item.id))return {duplicate:true};
       if(bag.length>=6)throw Error("Инвентарь заполнен (6/6). Освободите место и вернитесь к карточке.");
       bag.push({...item,lootId:item.id,category:"evidence",description:item.set?"Входит в учебный комплект":"Обычный учебный предмет"});
-      takenItems.add(item.id);return {ok:true};
+      takenItems.add(item.id);const firstBonus=awaitsFirstBonus.has(a.objectId);if(firstBonus)creditFirst(a.objectId);return {ok:true,firstBonus};
     }
     case "sellCaptainItem":{
       const i=bag.findIndex(item=>item.id===a.id);

@@ -17,7 +17,7 @@ it("serves 30 virtual points with separate simulated profiles and rewards",()=>{
  expect(doPoint(8,key[8].answer)).toMatchObject({items:0});
  expect(doPoint(9,key[9].answer)).toMatchObject({items:0});
  expect(a.read("myInventory")).toHaveLength(0);
- expect(a.read("myEconomy").resources.map((r:{amount:number})=>r.amount)).toEqual([104,9,2]);
+ expect(a.read("myEconomy").resources.map((r:{amount:number})=>r.amount)).toEqual([104,7,2]);
 });
 it("unlocks content once without claiming and pays the sorted dossier exactly once",()=>{
  const a=training(true), b=training(true);
@@ -59,7 +59,10 @@ it("takes optional loot separately, fits only six of eight, and sells once",()=>
  const before=capital();
  expect(claim(7)).toMatchObject({items:0});
  expect(capital()).toBeGreaterThan(before);
+ const influence=()=>a.read("myEconomy").resources[1].amount;
+ const beforeFull=influence();
  expect(()=>take(7)).toThrow("заполнен");
+ expect(influence()).toBe(beforeFull);
  claim(9);
  expect(()=>take(9)).toThrow("заполнен");
  const preKit=capital();
@@ -67,7 +70,11 @@ it("takes optional loot separately, fits only six of eight, and sells once",()=>
  expect(capital()).toBe(preKit+15);
  expect(a.act("sellCaptainKit",{})).toEqual({duplicate:true});
  expect(take(1)).toEqual({duplicate:true});
- take(7);take(9);
+ const beforeRecovered=influence();
+ expect(take(7)).toMatchObject({firstBonus:true});
+ expect(take(7)).toEqual({duplicate:true});
+ expect(influence()).toBe(beforeRecovered+1);
+ expect(take(9)).toMatchObject({firstBonus:true});
  const item=a.read("myInventory")[0];
  const afterKit=capital();
  a.act("sellCaptainItem",{id:item.id});
@@ -90,6 +97,15 @@ it("withholds rival status and only pays first influence on eligible valid captu
  expect(score()).toBe(base);
  a.act("claimObject",input(10));
  expect(score()).toBe(base);
+ a.act("claimObject",input(8));a.act("claimObject",input(8));
+ expect(score()).toBe(base+1);
  a.act("claimObject",input(1));a.act("claimObject",input(1));
  expect(score()).toBe(base+1);
+ expect(a.read("captainTraining").words.find((w:{n:number})=>w.n===1)).toMatchObject({awaitsFirstBonus:true,firstBonus:false});
+ expect(a.act("takeCaptainItem",{objectId:input(1).objectId})).toMatchObject({firstBonus:true});
+ expect(a.act("takeCaptainItem",{objectId:input(1).objectId})).toEqual({duplicate:true});
+ expect(score()).toBe(base+2);
+ expect(a.read("captainTraining").words.find((w:{n:number})=>w.n===1)).toMatchObject({awaitsFirstBonus:false,firstBonus:true});
+ expect(a.act("takeCaptainItem",{objectId:input(4).objectId})).toMatchObject({firstBonus:false});
+ expect(score()).toBe(base+2);
 });
