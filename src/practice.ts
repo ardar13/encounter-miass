@@ -28,15 +28,24 @@ export function training(isCaptains=false){
  const objects:any[]=isCaptains?catalog.map(p=>({...p,_id:p.code,claimEnabled:true,claimedByYou:false})):["КАССА","ОПИСЬ","КРЕСЛО","ПЕЧАТЬ"].map((code,i)=>({_id:String(i),code,kind:["cache","archive","rare","complex"][i],x:[19,45,73,55][i],y:[58,27,42,76][i],unique:i===2,points:5,status:"available",claimEnabled:true,claimedByYou:false}));
  let player="",seq=0;
  const opened=new Set<string>();
+ const takenItems=new Set<string>();
+ const itemsByPoint=new Map([1,2,3,4,5,6,7,9].map((n,i)=>["LAB343-"+String(n).padStart(2,"0"),{
+  id:"TRAIN-ITEM-"+(i+1),title:["Квитанция","Печать","Бирка","Блокнот","Фотография","Карта","Жетон","Выписка"][i],weight:1,
+  set:i<3,
+ }]));
+ const alreadyByRival=new Set([4,14,24,30].map(n=>"LAB343-"+n.toString().padStart(2,"0")));
+ const firstBonuses=new Set<string>();
+ const kitSold={value:false};
  const critical=[2,11,19,27];
  const numberId=(n:number)=>"LAB343-"+String(n).padStart(2,"0");
- const summary=(id:string)=>{const o=objects.find(o=>o._id===id);return o?{kind:o.kind,reward:o.reward}:{};};
+ const summary=(id:string)=>{const o=objects.find(o=>o._id===id);const item=itemsByPoint.get(id);
+   return o?{kind:o.kind,reward:o.reward,unique:o.unique,item: item?{...item,taken:takenItems.has(item.id)}:null}:{};};
  const clues=["АРХИВ","ХРАНИТ","СИНЮЮ","ПАПКУ"];
  let bonus=3, rewardPaid=false;
  const storeTitle=isCaptains?"Пропуск за капитал":"Входной билет";
  const words=()=>[...claimed].sort().map(id=>{
    const n=Number(id.slice(-2));
-   return {id,n,...summary(id),word:clues[critical.indexOf(n)]??["ОПИСЬ","КВИТАНЦИЯ","ПЕЧАТЬ","БИЛЕТ"][n%4],part:critical.includes(n)};
+   return {id,n,...summary(id),firstBonus:firstBonuses.has(id),word:clues[critical.indexOf(n)]??["ОПИСЬ","КВИТАНЦИЯ","ПЕЧАТЬ","БИЛЕТ"][n%4],part:critical.includes(n)};
  });
  function check(c:string,n:number){if(!Object.hasOwn(names,c)||!Number.isSafeInteger(n)||n<=0)throw Error("Проверьте ресурс и количество");}
  function pay(c:string,n:number,reason:string){
@@ -58,8 +67,8 @@ export function training(isCaptains=false){
        field:{latitude:o.field.latitude,longitude:o.field.longitude},kind:"cache",status:o.status,
        claimEnabled:true,claimedByYou:o.claimedByYou,unique:false
      }));
-     case "captainTraining":return {bonus,words:words(),rewardPaid,opened:[...opened].map(id=>({id,...summary(id),task:objects.find(o=>o._id===id)?.field.task}))};
-     case "mapDiagnostics":return {authorized:true,inventoryLimit:12,claimed,history,gameStatus:"live",endsAt:(rehearsal||isCaptains)?Date.now()+3600000:finish,serverNow:Date.now()};
+     case "captainTraining":return {bonus,words:words(),rewardPaid,kitSold:kitSold.value,kitNames:[...itemsByPoint.values()].filter(item=>item.set).map(item=>item.title),opened:[...opened].map(id=>({id,...summary(id),task:objects.find(o=>o._id===id)?.field.task}))};
+     case "mapDiagnostics":return {authorized:true,inventoryLimit:isCaptains?6:12,claimed,history,gameStatus:"live",endsAt:(rehearsal||isCaptains)?Date.now()+3600000:finish,serverNow:Date.now()};
      case "myInventory":return [...bag];
      case "captureStats":return [{name:team,_id:"team",capturePoints:claimed.reduce((sum,id)=>sum+(objects.find(o=>o._id===id)?.points??0),0)},{name:rival,_id:"rival",capturePoints:10}].sort((a,b)=>b.capturePoints-a.capturePoints);
      case "myEconomy":return {resources,tradeableResources:resources,ledger:journal,bonusKeys:claimed.includes("1")?[{title:"Архив",code:"ДЕМО",description:"Открывает учебную опись"}]:[]};
@@ -82,18 +91,39 @@ export function training(isCaptains=false){
     case "revokeMySession":player="";break;
     case "claimObject":{
       const o=objects.find(o=>o._id===a.objectId);
-      if(!o||a.fieldCode.trim().toUpperCase()!==(isCaptains?captainAnswers.find(k=>k.point===o.code)?.answer:o.code))throw Error(isCaptains?"Код не подошёл. Возьмите код выбранной точки из учебного бланка.":"Введите название выбранной метки, например КАССА");
+      if(!o||a.fieldCode.trim().toUpperCase()!==(isCaptains?captainAnswers.find(k=>k.point===o.code)?.answer:o.code))throw Error(isCaptains?"Ответ не зачтён. Сверьте номер точки и код из учебного бланка.":"Введите название выбранной метки, например КАССА");
       if(isCaptains){
-        const items=o.kind==="archive"?1:0;
-        if(claimed.includes(o._id))return {duplicate:true,capturePoints:0,items};
+        if(claimed.includes(o._id))return {duplicate:true,capturePoints:0,items:0};
+        if(o.unique&&alreadyByRival.has(o._id))throw Error("Ответ не зачтён. Сверьте номер точки и код из учебного бланка.");
         claimed.push(o._id);o.claimedByYou=true;
-        if(items)bag.push({id:o._id,lootId:o._id,title:"Учебная выписка "+o.code,description:"Материал учебного дела",category:"document",weight:1,documentContent:"Учебная улика для пробной отправки досье."});
-        pay(o.reward.resourceCode,o.reward.amount,"Учебная точка "+o.code);return {items,capturePoints:0};
+        pay(o.reward.resourceCode,o.reward.amount,"Учебная точка "+o.code);
+        if(!o.unique&&!alreadyByRival.has(o._id)){firstBonuses.add(o._id);pay("INFLUENCE",1,"Первая команда на общей точке "+o.code);}
+        return {items:0,capturePoints:0};
       }
       if(claimed.includes(o._id))return {duplicate:true,capturePoints:5,items:1};
       claimed.push(o._id);o.claimedByYou=true;
       bag.push({id:o._id,lootId:o._id,title:o.code,description:"Материал учебного дела",category:"document",weight:1,documentContent:["В кассе недостача 20 рублей.","В описи указан лот 18.","Кресло выдано по билету 81.","Кассир перепутал цифры на печати."][Number(o._id)]});
       pay("CAPITAL",10,"Точка "+o.code);return {items:1,capturePoints:5};
+    }
+    case "takeCaptainItem":{
+      const item=itemsByPoint.get(a.objectId);
+      if(!isCaptains||!item||!claimed.includes(a.objectId))throw Error("Сначала возьмите точку с предметом");
+      if(takenItems.has(item.id))return {duplicate:true};
+      if(bag.length>=6)throw Error("Инвентарь заполнен (6/6). Освободите место и вернитесь к карточке.");
+      bag.push({...item,lootId:item.id,category:"evidence",description:item.set?"Входит в учебный комплект":"Обычный учебный предмет"});
+      takenItems.add(item.id);return {ok:true};
+    }
+    case "sellCaptainItem":{
+      const i=bag.findIndex(item=>item.id===a.id);
+      if(!isCaptains||i<0)throw Error("Этого предмета нет в инвентаре");
+      bag.splice(i,1);pay("CAPITAL",3,"Продажа учебного предмета");return {ok:true};
+    }
+    case "sellCaptainKit":{
+      if(!isCaptains||kitSold.value)return {duplicate:true};
+      const ids=[...itemsByPoint.values()].filter(item=>item.set).map(item=>item.id);
+      if(!ids.every(id=>bag.some(item=>item.id===id)))throw Error("Нужны все три разных предмета учебного комплекта");
+      for(const id of ids)bag.splice(bag.findIndex(item=>item.id===id),1);
+      kitSold.value=true;pay("CAPITAL",15,"Продажа учебного комплекта");return {ok:true};
     }
     case "openCaptainPoint":{
       if(!isCaptains || !objects.some(o=>o._id===a.objectId))throw Error("Учебная точка недоступна");

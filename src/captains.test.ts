@@ -8,16 +8,16 @@ it("serves 30 virtual points with separate simulated profiles and rewards",()=>{
  expect(pinsFor(map,false,new Set(),()=>"")).toHaveLength(30);
  expect(training().read("listMapObjects")).toHaveLength(4);
  const doPoint=(i:number,code:string)=>a.act("claimObject",{objectId:map[i]._id,fieldCode:code});
- expect(()=>doPoint(0,"WRONG")).toThrow("Код не подошёл");
+ expect(()=>doPoint(0,"WRONG")).toThrow("Ответ не зачтён. Сверьте номер точки и код из учебного бланка.");
  expect(doPoint(0,key[0].answer)).toMatchObject({items:0});
  expect(doPoint(0,key[0].answer)).toMatchObject({duplicate:true});
  expect(a.read("myEconomy").resources[0].amount).toBe(104);
  expect(a.read("captureStats").find((x:{_id:string})=>x._id==="team").capturePoints).toBe(0);
  expect(b.read("myEconomy").resources[0].amount).toBe(100);
- expect(doPoint(8,key[8].answer)).toMatchObject({items:1});
+ expect(doPoint(8,key[8].answer)).toMatchObject({items:0});
  expect(doPoint(9,key[9].answer)).toMatchObject({items:0});
- expect(a.read("myInventory")).toHaveLength(1);
- expect(a.read("myEconomy").resources.map((r:{amount:number})=>r.amount)).toEqual([104,7,2]);
+ expect(a.read("myInventory")).toHaveLength(0);
+ expect(a.read("myEconomy").resources.map((r:{amount:number})=>r.amount)).toEqual([104,9,2]);
 });
 it("unlocks content once without claiming and pays the sorted dossier exactly once",()=>{
  const a=training(true), b=training(true);
@@ -42,4 +42,54 @@ it("unlocks content once without claiming and pays the sorted dossier exactly on
  expect(solve("синяя")).toMatchObject({duplicate:true});
  expect(a.read("myEconomy").resources[0].amount).toBe(before+30);
  expect(a.read("listStoreCatalog")[0]).toMatchObject({title:"Пропуск за капитал",price:{amount:4},remaining:3});
+});
+
+it("takes optional loot separately, fits only six of eight, and sells once",()=>{
+ const a=training(true),b=training(true);
+ const list=[1,2,3,4,5,6,7,9], code=(n:number)=>key[n-1];
+ const take=(n:number)=>a.act("takeCaptainItem",{objectId:code(n).point});
+ const claim=(n:number)=>a.act("claimObject",{objectId:code(n).point,fieldCode:code(n).answer});
+ const capital=()=>a.read("myEconomy").resources[0].amount;
+ expect(a.read("mapDiagnostics").inventoryLimit).toBe(6);
+ expect(()=>take(1)).toThrow("Сначала");
+ expect(()=>a.act("sellCaptainKit",{})).toThrow("все три");
+ for(const n of list.slice(0,6)){claim(n);take(n);}
+ expect(a.read("myInventory")).toHaveLength(6);
+ expect(a.read("captainTraining").words.find((w:{n:number})=>w.n===2).part).toBe(true);
+ const before=capital();
+ expect(claim(7)).toMatchObject({items:0});
+ expect(capital()).toBeGreaterThan(before);
+ expect(()=>take(7)).toThrow("заполнен");
+ claim(9);
+ expect(()=>take(9)).toThrow("заполнен");
+ const preKit=capital();
+ a.act("sellCaptainKit",{});
+ expect(capital()).toBe(preKit+15);
+ expect(a.act("sellCaptainKit",{})).toEqual({duplicate:true});
+ expect(take(1)).toEqual({duplicate:true});
+ take(7);take(9);
+ const item=a.read("myInventory")[0];
+ const afterKit=capital();
+ a.act("sellCaptainItem",{id:item.id});
+ expect(capital()).toBe(afterKit+3);
+ expect(()=>a.act("sellCaptainItem",{id:item.id})).toThrow("нет");
+ expect(b.read("myInventory")).toHaveLength(0);
+});
+it("withholds rival status and only pays first influence on eligible valid captures",()=>{
+ const a=training(true);
+ const input=(n:number)=>({objectId:key[n-1].point,fieldCode:key[n-1].answer});
+ const score=()=>a.read("myEconomy").resources[1].amount;
+ const before=a.read("listMapObjects");
+ expect(before[29]).toMatchObject({unique:false,status:"available"});
+ const rejected=()=>a.act("claimObject",input(30));
+ expect(()=>a.act("claimObject",{...input(30),fieldCode:"NOPE"})).toThrow("Ответ не зачтён. Сверьте номер точки и код из учебного бланка.");
+ expect(rejected).toThrow("Ответ не зачтён. Сверьте номер точки и код из учебного бланка.");
+ expect(a.read("listMapObjects")[29]).toEqual(before[29]);
+ const base=score();
+ a.act("claimObject",input(4));
+ expect(score()).toBe(base);
+ a.act("claimObject",input(10));
+ expect(score()).toBe(base);
+ a.act("claimObject",input(1));a.act("claimObject",input(1));
+ expect(score()).toBe(base+1);
 });
