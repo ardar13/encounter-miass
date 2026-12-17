@@ -131,7 +131,7 @@ export const confirmEncounterFinish = mutation({
       return {ok:true};
     }
     await ctx.db.patch(r._id,{encounterAcceptedAt:a.acceptedAt});
-    await ctx.db.insert("actionLog",{teamId:a.teamId,action:"confirm_encounter_finish",detail:"Организатор сверил время принятого ответа уровня 3",createdAt:Date.now()});
+    await ctx.db.insert("actionLog",{teamId:a.teamId,action:"confirm_encounter_finish",detail:"Организатор сверил время принятого ответа уровня 2",createdAt:Date.now()});
     return {ok:true};
   },
 });
@@ -323,7 +323,7 @@ export const setGameStatus = mutation({
     const value = { title: args.title.trim(), status: args.status, startsAt: args.startsAt, endsAt: args.endsAt, inventoryLimit: args.inventoryLimit };
     if (current) {
       if(current.finishEndsAt && (current.endsAt!==value.endsAt || (args.status==="finished" && Date.now()<current.finishEndsAt)))
-        throw Error("Штурм и окно сбора уже настроены; не закрывайте игру до конца сбора");
+        throw Error("Основной уровень и окно сбора уже настроены; не закрывайте игру до конца сбора");
       const allowed: Record<string, string[]> = {
         setup: ["setup", "live"],
         live: ["live", "finished"],
@@ -345,7 +345,7 @@ export const setGameStatus = mutation({
             throw Error("Сначала загрузите 60 проверенных точек и настройте новое досье");
           if((expedition||current.finishEndsAt)&&!current.finishTarget)throw Error("Укажите координаты общего финиша");
           if(current.finishEndsAt){
-            if(!expedition||expedition.points.filter(p=>p.item).length!==12)throw Error("Настройте 12 предметов для штурма");
+            if(!expedition||expedition.points.filter(p=>p.item).length!==12)throw Error("Настройте 12 предметов для основного уровня");
             const links=await ctx.db.query("encounterTeamLinks").withIndex("by_game_team",q=>q.eq("encounterGameId",moscowId)).collect();
             const verified=links.filter(link=>link.status==="verified");
             const roster=await ctx.db.query("moscowRosters").withIndex("by_game",q=>q.eq("gameId",moscowId)).unique();

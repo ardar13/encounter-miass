@@ -53,7 +53,7 @@ export const checkIn = mutation({
     if(!Number.isFinite(a.latitude)||Math.abs(a.latitude)>90||!Number.isFinite(a.longitude)||Math.abs(a.longitude)>180
       ||!Number.isFinite(a.accuracy)||a.accuracy<=0||a.accuracy>MAX_ACCURACY)throw Error("GPS неточен. Выйдите на открытое место и повторите.");
     if(!Number.isFinite(a.measuredAt)||a.measuredAt<game.endsAt||a.measuredAt<=now-FRESH_MS||a.measuredAt>now+5_000)
-      throw Error("Нужна свежая координата, полученная после окончания штурма");
+      throw Error("Нужна свежая координата, полученная после окончания основного уровня");
     const device = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(a.teamToken))),b=>b.toString(16).padStart(2,"0")).join("");
     const rows = await ctx.db.query("finishFixes").withIndex("by_roster",q=>q.eq("rosterId",roster._id)).collect();
     if(rows.some(f=>f.device===device&&f.playerId!==player._id))throw Error("Каждый участник отмечается со своего устройства");

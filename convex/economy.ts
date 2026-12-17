@@ -216,7 +216,7 @@ export const createTradeOffer = mutation({
     if (!Number.isSafeInteger(args.expiresAt) || args.expiresAt <= now) throw new Error("Срок действия предложения должен быть в будущем");
     if (args.expiresAt > now + 15 * 60_000) throw new Error("Срок действия предложения не может превышать 15 минут");
     const game=await requireLiveGame(ctx);
-    if(game.finishEndsAt&&args.expiresAt>game.endsAt-120_000)throw Error("Сделка должна завершиться за 2 минуты до конца штурма");
+    if(game.finishEndsAt&&args.expiresAt>game.endsAt-120_000)throw Error("Сделка должна завершиться за 2 минуты до конца основного уровня");
     for (const line of [...offered, ...requested]) await assertTradeable(ctx, line.resourceCode);
     for (const line of offered) {
       const balance = await tradeBalance(ctx, sender._id, line.resourceCode);
