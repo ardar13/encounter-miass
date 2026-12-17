@@ -49,6 +49,18 @@ export function training(isCaptains=false){
  const clues=["АРХИВ","ХРАНИТ","СИНЮЮ","ПАПКУ"];
  let bonus=3, rewardPaid=false;
  const storeTitle=isCaptains?"Пропуск за капитал":"Входной билет";
+ const shop=[
+   {id:"ticket",title:storeTitle,description:isCaptains?"Потратьте 4 капитала и получите 1 пропуск.":"Один пропуск для торговли",
+     priceCode:"CAPITAL",priceAmount:4,priceName:"капитала",rewardCode:"PASS",rewardAmount:1,rewardName:"пропуск",limit:3},
+   ...(isCaptains?[
+     {id:"influence-pass",title:"Купить пропуск за 2 влияния",description:"До 3 покупок на команду.",
+       priceCode:"INFLUENCE",priceAmount:2,priceName:"влияния",rewardCode:"PASS",rewardAmount:1,rewardName:"пропуск",limit:3},
+     {id:"redeem-passes",title:"Сдать 3 пропуска за 10 капитала",description:"До 2 обменов на команду.",
+       priceCode:"PASS",priceAmount:3,priceName:"пропуска",rewardCode:"CAPITAL",rewardAmount:10,rewardName:"капитала",limit:2},
+   ]:[]),
+ ];
+ const storeReceipts=new Map<string,{catalogItemId:string;rewardAmount:number}>();
+ const purchaseCount=(id:string)=>orders.filter(row=>row.catalogItemId===id).length;
  const words=()=>[...claimed].sort().map(id=>{
    const n=Number(id.slice(-2));
    return {id,n,...summary(id),firstBonus:firstBonuses.has(id),awaitsFirstBonus:awaitsFirstBonus.has(id),word:clues[critical.indexOf(n)]??["ОПИСЬ","КВИТАНЦИЯ","ПЕЧАТЬ","БИЛЕТ"][n%4],part:critical.includes(n)};
@@ -81,7 +93,13 @@ export function training(isCaptains=false){
      case "bankOverview":return {rates:[{version:1,fromResource:"CAPITAL",toResource:"INFLUENCE",rateNumerator:1,rateDenominator:2}]};
      case "listTradeTargets":return [{teamId:"rival",name:rival}];
      case "listMyTradeOffers":return {incoming,outgoing};
-     case "listStoreCatalog":return [{id:"ticket",title:storeTitle,description:"Один пропуск для торговли",price:{amount:4,name:"капитала"},reward:{amount:1,name:"пропуск"},remaining:3-orders.length,purchasedByTeam:orders.length,available:orders.length<3}];
+     case "listStoreCatalog":return shop.map(item=>{
+       const count=purchaseCount(item.id);
+       return {id:item.id,title:item.title,description:item.description,price:{amount:item.priceAmount,name:item.priceName},
+         reward:{amount:item.rewardAmount,name:item.rewardName},remaining:item.limit-count,purchasedByTeam:count,
+         actionLabel:item.id==="redeem-passes"?"Обменять":undefined,
+         available:count<item.limit&&(!isCaptains||funds[item.priceCode]>=item.priceAmount)};
+     });
      case "listMyStorePurchases":return orders;
      case "listAuctions":return lots;
      case "myProfile":return player?{teamName:team,displayName:player}:null;
@@ -148,7 +166,23 @@ export function training(isCaptains=false){
     }
     case "submitEvidence":history.unshift({id:++seq,claim:a.claim,at:now,count:a.evidenceLootIds.length});break;
     case "exchangeAtBank":if(a.amountIn%2)throw Error("Для курса 1/2 введите чётную сумму");pay("CAPITAL",-a.amountIn,"Банк");pay("INFLUENCE",a.amountIn/2,"Банк");return {amountOut:a.amountIn/2};
-    case "purchaseStoreItem":if(orders.length>=3)throw Error("Запас исчерпан");pay("CAPITAL",-4,"Билет");pay("PASS",1,"Билет");orders.unshift({id:++seq,title:storeTitle,purchasedAt:now,priceAmount:4,priceResourceCode:"CAPITAL",rewardAmount:1,rewardResourceCode:"PASS"});return {rewardAmount:1};
+    case "purchaseStoreItem":{
+      const item=shop.find(row=>row.id===(a.catalogItemId??(!isCaptains?"ticket":undefined)));
+      if(!item)throw Error("Товар не найден");
+      const key=typeof a.idempotencyKey==="string"&&a.idempotencyKey?a.idempotencyKey:null;
+      const receipt=key?storeReceipts.get(key):undefined;
+      if(receipt){
+        if(receipt.catalogItemId!==item.id)throw Error("Этот запрос относится к другому товару");
+        return {rewardAmount:receipt.rewardAmount,duplicate:true};
+      }
+      if(purchaseCount(item.id)>=item.limit)throw Error("Лимит этой операции исчерпан");
+      pay(item.priceCode,-item.priceAmount,item.title);
+      pay(item.rewardCode,item.rewardAmount,item.title);
+      orders.unshift({id:++seq,catalogItemId:item.id,title:item.title,purchasedAt:now,priceAmount:item.priceAmount,
+        priceResourceCode:item.priceCode,rewardAmount:item.rewardAmount,rewardResourceCode:item.rewardCode});
+      if(key)storeReceipts.set(key,{catalogItemId:item.id,rewardAmount:item.rewardAmount});
+      return {rewardAmount:item.rewardAmount};
+    }
     case "respondToTradeOffer":if(!incoming.length)throw Error("Предложение уже обработано");if(a.decision==="accept"){pay("CAPITAL",-5,"Обмен");pay("PASS",1,"Обмен");}incoming.pop();break;
     case "createTradeOffer":{
       const give=a.offeredResources[0],want=a.requestedResources[0];check(give.resourceCode,give.amount);check(want.resourceCode,want.amount);

@@ -298,14 +298,14 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
   }
   async function doPurchase(item: any) {
     if (!token || !item?.id) return;
-    if (!window.confirm(`Купить «${item.title}» за ${item.price.amount} ${item.price.name}? Вы получите ${item.reward.amount} ${item.reward.name}.`)) return;
+    if (!window.confirm(`Подтвердить операцию? Будет списано: ${item.price.amount} ${item.price.name}. Вы получите ${item.reward.amount} ${item.reward.name}.`)) return;
     try {
       const pending=await getPendingOperation("store_purchase",JSON.stringify({catalogItemId:item.id}));
       const result = await purchaseStoreItem({
         teamToken: token, catalogItemId: item.id, idempotencyKey: pending.key,
       });
       clearPendingOperation("store_purchase",pending.key);
-      setNotice(result.duplicate ? "Покупка уже была обработана ранее." : `Покупка выполнена: получено ${result.rewardAmount} ${item.reward.name}.`);
+      setNotice(result.duplicate ? "Покупка уже была обработана ранее." : `Готово: получено ${result.rewardAmount} ${item.reward.name}.`);
     } catch (e) { setNotice(errorText(e)); }
   }
   async function doSubmit() {
@@ -353,7 +353,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
         map:captains?"30 виртуальных точек. Ехать не нужно. До взятия видны номер и координаты. На общей точке первый получает +1 влияния: сразу, если предмета нет, или после выдачи предмета; одноразовая головоломка такой премии не даёт. Соперник в песочнице имитируется. Учебный бонус может открыть содержимое одной точки. Прогресс сбросится после обновления.":"Выберите метку 1 и введите КАССА. Коды остальных меток — ОПИСЬ, КРЕСЛО и ПЕЧАТЬ. Каждая даёт документ и 10 капитала.",
         inventory:captains?"Здесь появляются предметы с учебных точек. Сюжетные слова собраны отдельно, в разделе «Досье».":"Сопоставьте номера лотов в двух документах. Передайте версию в разделе «Досье».",
         auction:"Попробуйте поставить 5 капитала за два пропуска. Можно выставить и отменить свой лот.",
-        store:captains?"Купите «Пропуск за капитал» за 4 капитала. Остаток проверьте во вкладке «Экономика».":"Купите билет за 4 капитала. Остаток проверьте во вкладке «Экономика».",
+        store:captains?"Купите два пропуска по 2 влияния и обменяйте их вместе со стартовым пропуском на 10 капитала. Баланс проверьте во вкладке «Экономика».":"Купите билет за 4 капитала. Остаток проверьте во вкладке «Экономика».",
         economy:"Обменяйте 10 капитала на 5 влияния. Затем примите входящее предложение или создайте и отмените своё.",
         dossier:captains?"Соберите учебную историю из найденных слов и ответьте на вопрос.":"Отметьте улики, напишите, как перепутали лоты, и проверьте отправленную версию.",
         ranking:"Статистика захватов показывает активность. Итог зависит от остатка капитала.",
@@ -418,7 +418,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
         <p>Покупка списывает указанную цену и сразу зачисляет награду. Повторный сетевой запрос не создаёт вторую покупку.</p>
         {!storeItems?<p>Загрузка каталога…</p>:storeItems.length?storeItems.map((item:any)=><div className="rank" key={item.id}>
           <span><b>{item.title}</b><br/><small>{item.description}</small><br/><small>Цена: {item.price.amount} {item.price.name} · Награда: {item.reward.amount} {item.reward.name}</small><br/><small>{item.remaining===null?"Без ограничения запаса":`Остаток: ${item.remaining}`} · Ваши покупки: {item.purchasedByTeam}</small></span>
-          <button className="primary" disabled={!item.available} onClick={()=>doPurchase(item)}>{!item.available?"Недоступно":"Купить"}</button>
+          <button className="primary" disabled={!item.available} onClick={()=>doPurchase(item)}>{!item.available?"Недоступно":item.actionLabel??"Купить"}</button>
         </div>):<p>Каталог пока пуст. Организатор добавит товары до начала игры.</p>}
         <h3>История покупок</h3>
         {storeHistory?.length?storeHistory.map((purchase:any)=><div className="rank" key={purchase.id}>
