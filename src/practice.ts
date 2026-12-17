@@ -53,7 +53,7 @@ export function training(isCaptains=false){
    {id:"ticket",title:storeTitle,description:isCaptains?"Потратьте 4 капитала и получите 1 пропуск.":"Один пропуск для торговли",
      priceCode:"CAPITAL",priceAmount:4,priceName:"капитала",rewardCode:"PASS",rewardAmount:1,rewardName:"пропуск",limit:3},
    ...(isCaptains?[
-     {id:"influence-pass",title:"Купить пропуск за 2 влияния",description:"До 3 покупок на команду.",
+     {id:"influence-pass",title:"Рекомендация",description:"Даёт 1 пропуск за 2 влияния. До 3 покупок на команду.",
        priceCode:"INFLUENCE",priceAmount:2,priceName:"влияния",rewardCode:"PASS",rewardAmount:1,rewardName:"пропуск",limit:3},
      {id:"redeem-passes",title:"Сдать 3 пропуска за 10 капитала",description:"До 2 обменов на команду.",
        priceCode:"PASS",priceAmount:3,priceName:"пропуска",rewardCode:"CAPITAL",rewardAmount:10,rewardName:"капитала",limit:2},
