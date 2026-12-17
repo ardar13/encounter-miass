@@ -16,9 +16,11 @@ try {
    /^[a-f0-9]{40}$/.test(sha??"")&&sha===e.VERCEL_GIT_COMMIT_SHA,"Unexpected build identity/revision");
  assert(e.EN343_DEPLOYMENT===target&&e.ENCOUNTER_343_BACKEND_HOST===host,"Unexpected release backend");
  validateRelease343(e);
- assert(/^prod:efficient-dove-936\|[^|\s]+$/.test(e.EN343_DEPLOY_KEY??""),"Production deploy key is absent or for a different target");
+ const key=(e.EN343_DEPLOY_KEY??"").trim().replace(/%7c/i,"|");
+ assert(key,"Production deploy key is not available in this build");
+ assert(/^prod:efficient-dove-936\|[^|\s]+$/.test(key),"Saved deploy key does not identify this production deployment");
  assert(!e.CONVEX_DEPLOY_KEY&&!e.CONVEX_DEPLOYMENT&&!e.CONVEX_SELF_HOSTED_URL&&!e.CONVEX_SELF_HOSTED_ADMIN_KEY&&!e.CONVEX_URL,"Conflicting Convex deployment configuration");
- const cliEnv={...e,CONVEX_DEPLOY_KEY:e.EN343_DEPLOY_KEY};
+ const cliEnv={...e,CONVEX_DEPLOY_KEY:key};
  for(const k of Object.keys(cliEnv)) if(k.startsWith("EN343_")||k==="ADMIN_SECRET")delete cliEnv[k];
  function run(label,...command){
    const r=spawnSync("node_modules/.bin/convex",command,{env:cliEnv,encoding:"utf8",timeout:120_000});
