@@ -70,7 +70,7 @@ function FinishStatus({teamToken,playerToken,onSetup}:Props){
  return <section id="team-finish" className="panel content" aria-label="Финиш">
   <div className="eyebrow">ЗАДАНИЕ №3 / ФИНИШ</div><h2>Сбор команды</h2>
   <p>Окно финиша: <b>{time(s.cutoff)}–{time(s.closes)}</b> по Миассу. Весь заявленный состав должен одновременно находиться в пределах <b>30 м</b> от точки.</p>
-  {s.phase==="pending"&&<p>В 02:00 штурм закончится и здесь появятся координаты сбора. После этого за каждую полную минуту до выдачи GPS-кода из зачёта вычитается 1 капитал. Планируйте маршрут заранее.</p>}
+  {s.phase==="pending"&&<p>В 02:00 закончится уровень 1 и откроется уровень 2 «Финиш: сбор команды». Здесь появятся координаты сбора. После этого за каждую полную минуту до выдачи GPS-кода из зачёта вычитается 1 капитал. Планируйте маршрут заранее.</p>}
   {(s.phase==="closed"||(s.phase==="gather"&&!gathering))&&<p>Приём отметок завершён.</p>}
   {s.rostered&&s.penalty!=null&&<p><b>Штраф за время сбора: {s.penalty} капитала.</b> {code?"Штраф зафиксирован.":gathering?"Минус 1 за каждую полную минуту до выдачи кода.":"Окно сбора закрыто."}</p>}
   {t&&<p><b>Точка сбора</b> · <a target="_blank" rel="noopener noreferrer" href={"https://yandex.ru/maps/?pt="+t.longitude+","+t.latitude+"&z=18"}>Открыть на карте</a> · {t.latitude.toFixed(5)}, {t.longitude.toFixed(5)}</p>}

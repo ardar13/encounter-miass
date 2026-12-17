@@ -81,7 +81,7 @@ function FinishResults({adminToken}:{adminToken:string}){
  const confirm=useMutation(anyApi.admin.confirmEncounterFinish);
  const [times,setTimes]=useState<Record<string,string>>({}),[note,setNote]=useState(""),[busy,setBusy]=useState(false);
  if(!data)return null;
- return <section><h3>Зачёт после 02:00</h3><p>Записывайте только время принятого кода по журналу уровня 3. Ввод времени по Миассу.</p>
+ return <section><h3>Зачёт после 02:00</h3><p>Записывайте только время принятого кода по журналу уровня 2. Ввод времени по Миассу.</p>
  {data.rows.map(r=><div key={r.teamId} className="rank"><span><b>{r.team}</b> · {r.capital} зачётного капитала (штраф {r.penalty})<br/>{r.acceptedAt?"В зачёте · "+date(r.acceptedAt):r.issuedAt?"Код выдан; ответ Encounter не подтверждён":"Финиш не подтверждён"}</span>
  {r.issuedAt&&!r.acceptedAt&&<div><input aria-label={"Время принятого ответа "+r.team} type="datetime-local" step="1" value={times[r.teamId]??""} onChange={e=>setTimes({...times,[r.teamId]:e.target.value})}/>
  <button type="button" disabled={busy||!times[r.teamId]} onClick={async()=>{
@@ -113,14 +113,14 @@ export default function FinishAdminPanel({ adminToken }: { adminToken: string })
     if (proposed === null || locked || busy || !valid) return;
     setBusy(true);setNote("");
     try { await configure({ adminToken, closes: proposed, latitude, longitude });setLat("");setLon("");setNote("Координаты финиша сохранены."); }
-    catch { setNote("Не удалось настроить финиш. Проверьте координаты и время окончания штурма."); }
+    catch { setNote("Не удалось настроить финиш. Проверьте координаты и время окончания основного уровня."); }
     finally { setBusy(false); }
   }
   return <section className="panel content" aria-label="Настройки геофиниша">
     <h2>Геофиниш</h2>
-    <p>Отсечка штурма: <strong>{cutoff === null ? "не настроена" : date(cutoff)}</strong>.</p>
+    <p>Отсечка основного уровня: <strong>{cutoff === null ? "не настроена" : date(cutoff)}</strong>.</p>
     <p>Закрытие сбора: <strong>{proposed === null ? "—" : date(data.closes ?? proposed)}</strong> по Миассу. Окно: 30 минут.</p>
-    {locked && <p>Изменения доступны только до отсечки штурма.</p>}
+    {locked && <p>Изменения доступны только до отсечки основного уровня.</p>}
     <p>Точка сбора: {data.target ? `${data.target.latitude}, ${data.target.longitude}` : "не задана"}. Радиус проверки: 30 м.</p>
     <div className="questions"><label>Широта <input inputMode="decimal" value={lat} placeholder={data.target?String(data.target.latitude):"Введите широту"} disabled={locked||busy} onChange={e=>setLat(e.target.value)}/></label><label>Долгота <input inputMode="decimal" value={lon} placeholder={data.target?String(data.target.longitude):"Введите долготу"} disabled={locked||busy} onChange={e=>setLon(e.target.value)}/></label></div>
     <button type="button" className="primary" onClick={enable} disabled={locked||busy||!valid}>{data.target?"Сохранить координаты":"Включить геофиниш"}</button>
