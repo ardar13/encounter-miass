@@ -346,11 +346,14 @@ export const setGameStatus = mutation({
           if((expedition||current.finishEndsAt)&&!current.finishTarget)throw Error("Укажите координаты общего финиша");
           if(current.finishEndsAt){
             if(!expedition||expedition.points.filter(p=>p.item).length!==12)throw Error("Настройте 12 предметов для штурма");
-            const linked=await ctx.db.query("encounterTeamLinks").collect();
-            const five=linked.filter(x=>x.encounterGameId===moscowId && x.status==="verified");
-            const teams=await Promise.all(five.map(x=>ctx.db.get(x.teamId)));
-            if(five.length!==5||new Set(five.map(x=>x.teamId)).size!==5||teams.some(x=>!x?.active))
-              throw Error("Для запуска нужны ровно пять активных привязок №343");
+            const links=await ctx.db.query("encounterTeamLinks").withIndex("by_game_team",q=>q.eq("encounterGameId",moscowId)).collect();
+            const verified=links.filter(link=>link.status==="verified");
+            const roster=await ctx.db.query("moscowRosters").withIndex("by_game",q=>q.eq("gameId",moscowId)).unique();
+            const expected=roster?.slots.filter(slot=>slot.tid)??[];
+            const teams=await Promise.all(verified.map(link=>ctx.db.get(link.teamId)));
+            if(expected.length!==6||verified.length!==6||new Set(verified.map(link=>link.teamId)).size!==6||
+              expected.some(slot=>!verified.some((link,i)=>link.encounterTeamId===slot.tid&&teams[i]?.active&&teams[i]?.name===slot.name)))
+              throw Error("Для запуска нужны шесть активных команд, точно совпадающих с составом №343");
 
           }
         }

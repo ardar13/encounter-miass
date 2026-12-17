@@ -40,6 +40,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
   const [accessCode, setAccessCode] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [fieldCode, setFieldCode] = useState("");
+  const [claimError, setClaimError] = useState<{pointId:string; text:string} | null>(null);
   const [claimText, setClaimText] = useState("");
   const [notice, setNotice] = useState("");
   const [noticeKind, setNoticeKind] = useState<"normal" | "duplicate">("normal");
@@ -126,7 +127,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
   const [claiming,setClaiming]=useState(false);
   const [sending,setSending]=useState(false);
   const [excluded,setExcluded]=useState<string[]>([]);
-  function selectPoint(id:string){setSelected(id);setFieldCode("");}
+  function selectPoint(id:string){setSelected(id);setFieldCode("");setClaimError(null);}
   const picked = (inventory??[]).filter(item=>!excluded.includes(item.id));
   const history = mapDiagnostics?.history ?? [];
   const score = ranking?.find((t) => t.name === teamName)?.capturePoints ?? 0;
@@ -198,13 +199,16 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
   async function doClaim() {
     if (!active || !token || claiming || completed.has(active._id)) return;
     setClaiming(true);
+    setClaimError(null);
     try {
       const result = await claim({ teamToken: token, objectId: active._id, fieldCode });
       if(result.ok===false){
         setNoticeKind("normal");
-        setNotice(result.reason==="invalid_code"?"Код не подходит. Проверьте ввод":
+        const message=result.reason==="invalid_code"?"Код не подходит. Проверьте ввод":
           result.reason==="single_use_taken"?"Код верный, но одноразовая точка уже взята. Награда не начислена":
-          "Точка сейчас недоступна. Награда не начислена.");
+          "Точка сейчас недоступна. Награда не начислена.";
+        if(active.expedition){setNotice("");setClaimError({pointId:active._id,text:message});}
+        else setNotice(message);
         return;
       }
       setFieldCode("");
@@ -214,6 +218,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
         : `Находка получена. Статистика захвата: ${result.capturePoints} очков; предметов: ${result.items}.`);
     } catch (e) {
       const message = errorText(e);
+      if(active.expedition){setNotice("");setClaimError({pointId:active._id,text:message});return;}
       if (message.includes("Ваша команда уже забирала эту находку")) {
         setNoticeKind("duplicate");
         setNotice("НАХОДКА УЖЕ ПОЛУЧЕНА\nВаша команда уже забрала этот объект. Повторное получение невозможно.");
@@ -297,7 +302,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
   }
   async function doPurchase(item: any) {
     if (!token || !item?.id) return;
-    if (!window.confirm(`Купить «${item.title}» за ${item.price.amount} ${item.price.name}? Вы получите ${item.reward.amount} ${item.reward.name}.`)) return;
+    if (!window.confirm(`Подтвердить «${item.title}»? Списание: ${item.price.amount} ${item.price.name}. Зачисление: ${item.reward.amount} ${item.reward.name}.`)) return;
     try {
       const pending=await getPendingOperation("store_purchase",JSON.stringify({catalogItemId:item.id}));
       const result = await purchaseStoreItem({
@@ -395,7 +400,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
       {active.type&&<p>{active.type==="word"?"Словесная точка":"Головоломка"}{active.story?" · сюжетная":""}{active.reward?" · +"+active.reward.amount+" "+active.reward.resourceCode:""}</p>}
       {active.item&&<p>Предмет: <strong>{active.item.title}</strong> · {active.item.setTitle}</p>}
       {active.claimEnabled&&playerToken&&<div><p>{going(active._id)}</p><button onClick={()=>mark("walk")}>Иду пешком</button><button onClick={()=>mark("car")}>Еду на машине</button><button onClick={()=>mark("clear")}>Снять мою отметку</button></div>}
-      {active.claimedByYou?<><p>Точка взята.</p>{expeditionInventory&&<ExpeditionInventory key={active._id} teamToken={token} data={expeditionInventory} point={active.number}/>}</>:<><label>Ответ с места<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)}/></label><button className="primary" disabled={claiming||!active.claimEnabled||!fieldCode.trim()} onClick={doClaim}>Подтвердить ответ</button></>}</>:active?<><small>{kindName(active.kind)} · {active.code}</small>{active.field&&<><h2>{active.title}</h2><b>{active.field.zone} · ≈ {active.field.minutes} мин</b><p>{active.field.hint}</p><a style={{color:"inherit"}} target="_blank" rel="noopener noreferrer" href={"https://yandex.ru/maps/?pt="+active.field.longitude+","+active.field.latitude+"&z=18"}>{active.field.latitude}, {active.field.longitude} ↗</a></>}{!practice&&active.claimEnabled&&<ArchiveHint key={active._id} teamToken={token} objectId={active._id}/> }<h2>{active.status==="taken"?(active.claimedByYou?"Находка ваша":"Объект изъят"):active.unique?"Уникальная находка":"Общая находка"}</h2><p>{active.status==="available"?(active.field?.task??"Найдите физическую точку и введите код, размещённый организатором на месте."):active.status==="taken"?(active.claimedByYou?"Ваша команда уже получила эту находку. Прогресс сохранён.":"Эту уникальную находку раньше вас получила другая команда. Повторный захват невозможен."):"Доступ закрыт. Нужна предварительная зацепка."}</p>{active.status==="available"&&active.claimEnabled&&<div><p>{going(active._id)}</p>{playerToken?<><small>Показать команде свой выбор на 15 минут. GPS не нужен. Новая отметка заменит предыдущую.</small><div><button onClick={()=>mark("walk")}>Иду пешком</button><button onClick={()=>mark("car")}>Еду на машине</button><button onClick={()=>mark("clear")}>Снять мою отметку</button></div></>:<button onClick={()=>setTab("team")}>Создать позывной для координации</button>}</div>}{active.status==="available"&&<label>Полевой код<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)} placeholder="Код с места"/></label>}<div className="meta">{active.reward&&<b>+{active.reward.amount} {active.reward.resourceCode} · </b>}{active.points} стат. очков · {active.unique?"Только одной команде":"Доступна каждой команде один раз"}</div>{!active.claimEnabled&&<p className="notice">Предварительный просмотр: объекты видны, но захват станет доступен после запуска игры.</p>}<button className="primary" disabled={claiming||!active.claimEnabled||active.status!=="available"||fieldCode.trim().length<4} onClick={doClaim}>{completed.has(active._id)?"Уже получено":claiming?"Проверяем код…":active.status!=="available"?"Недоступно":active.claimEnabled?"Подтвердить код и получить находку":"Захват закрыт"}</button></>:<div className="empty"><h2>Выберите метку</h2><p>Нажмите на объект на карте.</p></div>}<div className="team"><small>ВАША КОМАНДА</small><b>{teamName}</b><span>{expeditionInventory?.used??inventory?.length??0} предметов · {score} стат. очков захватов</span></div></aside></section>}
+      {active.claimedByYou?<><p>Точка взята.</p>{expeditionInventory&&<ExpeditionInventory key={active._id} teamToken={token} data={expeditionInventory} point={active.number}/>}</>:<><label>Ответ с места<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)}/></label><button className="primary" disabled={claiming||!active.claimEnabled||!fieldCode.trim()} onClick={doClaim}>Подтвердить ответ</button>{claimError&&claimError.pointId===active._id&&<p className="notice" role="alert">{claimError.text}</p>}</>}</>:active?<><small>{kindName(active.kind)} · {active.code}</small>{active.field&&<><h2>{active.title}</h2><b>{active.field.zone} · ≈ {active.field.minutes} мин</b><p>{active.field.hint}</p><a style={{color:"inherit"}} target="_blank" rel="noopener noreferrer" href={"https://yandex.ru/maps/?pt="+active.field.longitude+","+active.field.latitude+"&z=18"}>{active.field.latitude}, {active.field.longitude} ↗</a></>}{!practice&&active.claimEnabled&&<ArchiveHint key={active._id} teamToken={token} objectId={active._id}/> }<h2>{active.status==="taken"?(active.claimedByYou?"Находка ваша":"Объект изъят"):active.unique?"Уникальная находка":"Общая находка"}</h2><p>{active.status==="available"?(active.field?.task??"Найдите физическую точку и введите код, размещённый организатором на месте."):active.status==="taken"?(active.claimedByYou?"Ваша команда уже получила эту находку. Прогресс сохранён.":"Эту уникальную находку раньше вас получила другая команда. Повторный захват невозможен."):"Доступ закрыт. Нужна предварительная зацепка."}</p>{active.status==="available"&&active.claimEnabled&&<div><p>{going(active._id)}</p>{playerToken?<><small>Показать команде свой выбор на 15 минут. GPS не нужен. Новая отметка заменит предыдущую.</small><div><button onClick={()=>mark("walk")}>Иду пешком</button><button onClick={()=>mark("car")}>Еду на машине</button><button onClick={()=>mark("clear")}>Снять мою отметку</button></div></>:<button onClick={()=>setTab("team")}>Создать позывной для координации</button>}</div>}{active.status==="available"&&<label>Полевой код<input value={fieldCode} onChange={e=>setFieldCode(e.target.value)} placeholder="Код с места"/></label>}<div className="meta">{active.reward&&<b>+{active.reward.amount} {active.reward.resourceCode} · </b>}{active.points} стат. очков · {active.unique?"Только одной команде":"Доступна каждой команде один раз"}</div>{!active.claimEnabled&&<p className="notice">Предварительный просмотр: объекты видны, но захват станет доступен после запуска игры.</p>}<button className="primary" disabled={claiming||!active.claimEnabled||active.status!=="available"||fieldCode.trim().length<4} onClick={doClaim}>{completed.has(active._id)?"Уже получено":claiming?"Проверяем код…":active.status!=="available"?"Недоступно":active.claimEnabled?"Подтвердить код и получить находку":"Захват закрыт"}</button></>:<div className="empty"><h2>Выберите метку</h2><p>Нажмите на объект на карте.</p></div>}<div className="team"><small>ВАША КОМАНДА</small><b>{teamName}</b><span>{expeditionInventory?.used??inventory?.length??0} предметов · {score} стат. очков захватов</span></div></aside></section>}
       {tab==="inventory"&&expeditionInventory&&<ExpeditionInventory teamToken={token} data={expeditionInventory}/>}
       {tab==="inventory"&&!expeditionInventory&&<section className="panel content"><div className="eyebrow">ИНВЕНТАРЬ / {capacity} ЕДИНИЦ ВЕСА</div><h2>Изъятые материалы</h2><p>Занято: {weight} / {capacity}</p>{inventory?.length?inventory.map((item)=><div className="rank" key={item.id}><b>{item.weight}</b><span><strong>{item.title}</strong><br/><small>{categoryName(item.category)} · {item.description}{item.documentLocked?" · 🔒 Нужен ключ "+item.requiredBonusKeyCode:""}{item.documentContent?" · Документ открыт":""}</small>{item.documentContent&&<p className="document-content">{item.documentContent}</p>}</span></div>):<p>Пока нет полученных предметов.</p>}</section>}
 
@@ -404,8 +409,8 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
         <div className="eyebrow">ТОРГОВАЯ ПЛОЩАДКА / КАТАЛОГ</div><h2>Магазин операции</h2>
         <p>Покупка списывает указанную цену и сразу зачисляет награду. Повторный сетевой запрос не создаёт вторую покупку.</p>
         {!storeItems?<p>Загрузка каталога…</p>:storeItems.length?storeItems.map((item:any)=><div className="rank" key={item.id}>
-          <span><b>{item.title}</b><br/><small>{item.description}</small><br/><small>Цена: {item.price.amount} {item.price.name} · Награда: {item.reward.amount} {item.reward.name}</small><br/><small>{item.remaining===null?"Без ограничения запаса":`Остаток: ${item.remaining}`} · Ваши покупки: {item.purchasedByTeam}</small></span>
-          <button className="primary" disabled={!item.available} onClick={()=>doPurchase(item)}>{!item.available?"Недоступно":"Купить"}</button>
+          <span><b>{item.title}</b><br/><small>{item.description}</small><br/><small>В обмен: {item.price.amount} {item.price.name} → {item.reward.amount} {item.reward.name}</small><br/><small>{item.remaining===null?"Без ограничения запаса":`Остаток: ${item.remaining}`} · Ваши покупки: {item.purchasedByTeam}</small></span>
+          <button className="primary" disabled={!item.available} onClick={()=>doPurchase(item)}>{!item.available?"Недоступно":item.code==="REFUND"?"Обменять":"Купить"}</button>
         </div>):<p>Каталог пока пуст. Организатор добавит товары до начала игры.</p>}
         <h3>История покупок</h3>
         {storeHistory?.length?storeHistory.map((purchase:any)=><div className="rank" key={purchase.id}>
