@@ -13,7 +13,7 @@ it("arms only the six named crews and keeps all 60 expedition points hidden unti
   const gameId=await t.run(async ctx=>{
    await ctx.db.insert("adminSessions",{tokenHash:await h(adminToken),createdAt:now,expiresAt:endsAt,lastUsedAt:now});
    for(const code of ["CAPITAL","INFLUENCE"])await ctx.db.insert("resourceTypes",{code,name:code,unit:"",role:code==="CAPITAL"?"primary":"special",transferable:true,bankable:true,convertible:false,active:true});
-   return ctx.db.insert("gameConfig",{title:"Москва",status:"setup",startsAt,endsAt,inventoryLimit:12,mandatoryGps:true,finishTarget:{latitude:55.01,longitude:60.01},finishEndsAt:endsAt+1800000});
+   return ctx.db.insert("gameConfig",{title:"Москва",status:"setup",startsAt,endsAt,inventoryLimit:12,mandatoryGps:true,unifiedFinish:true,finishTarget:{latitude:55.01,longitude:60.01},finishEndsAt:endsAt+1800000});
   });
   const slots=Array.from({length:8},(_,i)=>({slot:i+1,name:i<6?"Crew "+i:"",tid:i<6?String(i+1):""}));
   await t.mutation(api.admin.saveRoster343,{adminToken,gameId:"83309",expectedRevision:0,slots});
@@ -34,6 +34,9 @@ it("arms only the six named crews and keeps all 60 expedition points hidden unti
   });
   await expect(t.mutation(api.admin.setGameStatus,{...arm,startsAt:startsAt-1})).rejects.toThrow("утверждённые время");
   expect(await t.mutation(api.admin.setGameStatus,arm)).toEqual({ok:true});
+  expect(await t.mutation(api.admin.setGameStatus,arm)).toEqual({ok:true});
+  const jobs=await t.run(ctx=>ctx.db.system.query("_scheduled_functions").collect());
+  expect(jobs.filter(j=>j.name==="finish:unwindMarket")).toMatchObject([{scheduledTime:endsAt-1000}]);
   expect(await t.query(api.game.listMapObjects,{teamToken:token})).toEqual([]);
   const objects=await t.run(ctx=>ctx.db.query("mapObjects").collect());
   expect(objects).toHaveLength(60);

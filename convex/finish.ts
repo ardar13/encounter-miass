@@ -7,6 +7,7 @@ import type { Id, Doc } from "./_generated/dataModel";
 import { FRESH_MS, MAX_ACCURACY, finishDistance, withinFinish } from "./finishGeometry";
 
 import {finishPenalty} from "./finishPenalty";
+import {finalMarketCutoff, unwindMarketAtCutoff} from "./economy";
 
 const identity = { teamToken: v.string(), playerToken: v.string() };
 const hidden = (serverNow:number) => ({ serverNow, unifiedFinish:false, gpsWaived:false, issuedAt:null, finishMethod:null, capitalAtCutoff:null, finishCapital:null, phase: "disabled" as const, expected: null, present: 0, inside: 0, target: null, radius: null, code: null, cutoff: null, closes: null, rostered: false, penalty: null });
@@ -100,6 +101,7 @@ export async function captureCapital(ctx:MutationCtx, gameId:Id<"gameConfig">, n
   const game=await ctx.db.get(gameId);
   if(prior)return prior.cutoff===game?.endsAt?prior:null;
   if(!game?.finishEndsAt||game.status!=="live"||now<game.endsAt)return null;
+  await unwindMarketAtCutoff(ctx,game,now);
   const trade=await ctx.db.query("tradeOffers").withIndex("by_status",q=>q.eq("status","pending")).first();
   const auction=await ctx.db.query("auctions").withIndex("by_status_end",q=>q.eq("status","open")).first();
   if(trade||auction)return null;
@@ -108,7 +110,7 @@ export async function captureCapital(ctx:MutationCtx, gameId:Id<"gameConfig">, n
   const scores=await Promise.all(teams.filter(t=>t.active&&(!linked||linked.includes(t._id))).map(async t=>{
     const balances=await ctx.db.query("teamBalances").withIndex("by_team",q=>q.eq("teamId",t._id)).collect();
     const row=balances.find(x=>x.resourceCode==="CAPITAL");
-    const trusted=(code:string)=>balances.find(x=>x.resourceCode===code&&x.updatedAt<game.endsAt)?.amount;
+    const trusted=(code:string)=>balances.find(x=>x.resourceCode===code&&(x.updatedAt<game.endsAt||finalMarketCutoff(game)!==null))?.amount;
     const influence=trusted("INFLUENCE"),pass=trusted("PASS");
     return {teamId:t._id,capital:row?.amount??0,...(influence===undefined?{}:{influence}),...(pass===undefined?{}:{pass})};
   }));
@@ -116,6 +118,14 @@ export async function captureCapital(ctx:MutationCtx, gameId:Id<"gameConfig">, n
   await ctx.db.insert("finishScores",snapshot);
   return snapshot;
 }
+
+export const unwindMarket=internalMutation({
+  args:{gameId:v.id("gameConfig")},
+  handler:async(ctx,{gameId})=>{
+    const game=await ctx.db.get(gameId);
+    if(game)await unwindMarketAtCutoff(ctx,game,Date.now());
+  },
+});
 
 export const freezeCapital=internalMutation({
   args:{gameId:v.id("gameConfig")},

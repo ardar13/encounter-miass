@@ -2,6 +2,8 @@ import {gpsAllowed,enforceGps} from "./admission";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
+import type { MutationCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 
 async function digest(value: string): Promise<string> {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
@@ -290,7 +292,9 @@ export const respondToTradeOffer = mutation({
       await ctx.db.insert("actionLog", { teamId: team._id, action: "trade_offer_rejected", detail: "Торговое предложение отклонено", createdAt: now });
       return { ok: true, duplicate: false, status: "rejected" as const };
     }
-    await requireLiveGame(ctx);
+    const game=await requireLiveGame(ctx);
+    const cutoff=finalMarketCutoff(game);
+    if(cutoff!==null&&now>=cutoff)throw new Error("Сделки закрыты перед финишем");
     for (const line of offer.requestedResources) {
       const balance = await tradeBalance(ctx, team._id, line.resourceCode);
       if (!balance) throw new Error(`Недостаточно ресурса ${line.resourceCode}`);
@@ -1000,6 +1004,58 @@ export const cancelAuction = mutation({
   },
 });
 
+async function returnAuctionReserves(ctx:MutationCtx, auction:Doc<"auctions">, now:number, actor:"admin"|"system", reason:string) {
+  const bids=await ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction._id)).collect();
+  // Only the leading bid remains escrowed; outbid bids were already refunded.
+  const leading=bids.filter((bid)=>bid.status==="leading");
+  if(leading.length>1) throw new Error("Нарушена целостность ставок: найдено несколько активных резервов");
+  if(auction.highestBidId){
+    const current=await ctx.db.get(auction.highestBidId);
+    if(!current||current.status!=="leading"||leading.length!==1||leading[0]._id!==current._id||
+      current.bidderTeamId!==auction.highestBidderId||current.amount!==auction.highestBidAmount)
+      throw new Error("Нарушена целостность ведущей ставки; отмена остановлена без изменения балансов");
+  } else if(leading.length!==0||auction.highestBidderId!==undefined||auction.highestBidAmount!==undefined){
+    throw new Error("Нарушена целостность ставок; отмена остановлена без изменения балансов");
+  }
+  await tradeChange(ctx,auction.sellerTeamId,auction.lotResourceCode,auction.lotAmount,now);
+  await ctx.db.insert("economyLedger",{
+    kind:"trade_release",resourceCode:auction.lotResourceCode,amount:auction.lotAmount,
+    toTeamId:auction.sellerTeamId,actor:actor,reason:"Возврат лота: "+reason,
+    idempotencyKey:`${auction._id}:${actor}-cancel-lot`,createdAt:now,
+  });
+  if(leading[0]){
+    const bid=leading[0];
+    await tradeChange(ctx,bid.bidderTeamId,auction.bidResourceCode,bid.amount,now);
+    await ctx.db.patch(bid._id,{status:"refunded"});
+    await ctx.db.insert("economyLedger",{
+      kind:"trade_release",resourceCode:auction.bidResourceCode,amount:bid.amount,
+      toTeamId:bid.bidderTeamId,actor:actor,reason:"Возврат ставки: "+reason,
+      idempotencyKey:`${bid._id}:${actor}-cancel-refund`,createdAt:now,
+    });
+  }
+  await ctx.db.patch(auction._id,{status:"cancelled",closedAt:now});
+  return leading.length;
+}
+
+export const finalMarketCutoff = (game:Doc<"gameConfig">) =>
+  game.mandatoryGps && game.unifiedFinish && game.finishEndsAt ? game.endsAt-1000 : null;
+
+const marketCutoffReason="торги остановлены перед финишем";
+export async function unwindMarketAtCutoff(ctx:MutationCtx, game:Doc<"gameConfig">, now:number) {
+  const cutoff=finalMarketCutoff(game);
+  if(cutoff===null||game.status!=="live"||now<cutoff)return;
+  const offers=await ctx.db.query("tradeOffers").withIndex("by_status",q=>q.eq("status","pending")).collect();
+  const auctions=await ctx.db.query("auctions").withIndex("by_status_end",q=>q.eq("status","open")).collect();
+  for(const offer of offers){
+    const escrow=validateResourceEscrow(offer,await ctx.db.query("tradeEscrow").withIndex("by_offer",q=>q.eq("offerId",offer._id)).collect());
+    await releaseTradeEscrow(ctx,offer,escrow,now,"Возврат резерва: "+marketCutoffReason);
+    await ctx.db.patch(offer._id,{status:"cancelled",completedAt:now});
+  }
+  for(const auction of auctions)await returnAuctionReserves(ctx,auction,now,"system",marketCutoffReason);
+  if(offers.length||auctions.length)await ctx.db.insert("actionLog",{action:"finish_market_unwound",
+    detail:`Перед финишем отменено сделок: ${offers.length}, открытых лотов: ${auctions.length}; резервы возвращены`,createdAt:now});
+}
+
 export const adminCancelAuction = mutation({
   args:{adminToken:v.string(),auctionId:v.id("auctions")},
   handler:async(ctx,args)=>{
@@ -1014,37 +1070,9 @@ export const adminCancelAuction = mutation({
     if(!auction) throw new Error("Аукцион не найден");
     if(auction.status!=="open") return {ok:true,duplicate:true,status:auction.status};
     const now=Date.now();
-    const bids=await ctx.db.query("auctionBids").withIndex("by_auction",(q)=>q.eq("auctionId",auction._id)).collect();
-    // Only the leading bid remains escrowed; outbid bids were already refunded.
-    const leading=bids.filter((bid)=>bid.status==="leading");
-    if(leading.length>1) throw new Error("Нарушена целостность ставок: найдено несколько активных резервов");
-    if(auction.highestBidId){
-      const current=await ctx.db.get(auction.highestBidId);
-      if(!current||current.status!=="leading"||leading.length!==1||leading[0]._id!==current._id||
-        current.bidderTeamId!==auction.highestBidderId||current.amount!==auction.highestBidAmount)
-        throw new Error("Нарушена целостность ведущей ставки; отмена остановлена без изменения балансов");
-    } else if(leading.length!==0||auction.highestBidderId!==undefined||auction.highestBidAmount!==undefined){
-      throw new Error("Нарушена целостность ставок; отмена остановлена без изменения балансов");
-    }
-    await tradeChange(ctx,auction.sellerTeamId,auction.lotResourceCode,auction.lotAmount,now);
-    await ctx.db.insert("economyLedger",{
-      kind:"trade_release",resourceCode:auction.lotResourceCode,amount:auction.lotAmount,
-      toTeamId:auction.sellerTeamId,actor:"admin",reason:"Возврат лота: аукцион отменён организатором",
-      idempotencyKey:`${auction._id}:admin-cancel-lot`,createdAt:now,
-    });
-    if(leading[0]){
-      const bid=leading[0];
-      await tradeChange(ctx,bid.bidderTeamId,auction.bidResourceCode,bid.amount,now);
-      await ctx.db.patch(bid._id,{status:"refunded"});
-      await ctx.db.insert("economyLedger",{
-        kind:"trade_release",resourceCode:auction.bidResourceCode,amount:bid.amount,
-        toTeamId:bid.bidderTeamId,actor:"admin",reason:"Возврат ставки: аукцион отменён организатором",
-        idempotencyKey:`${bid._id}:admin-cancel-refund`,createdAt:now,
-      });
-    }
-    await ctx.db.patch(auction._id,{status:"cancelled",closedAt:now});
+    const refundedBids=await returnAuctionReserves(ctx,auction,now,"admin","аукцион отменён организатором");
     await ctx.db.insert("actionLog",{action:"auction_admin_cancelled",detail:`Организатор отменил аукцион ${auction._id}; возвращены все резервы`,createdAt:now});
-    return {ok:true,duplicate:false,status:"cancelled",refundedBids:leading.length};
+    return {ok:true,duplicate:false,status:"cancelled",refundedBids};
   },
 });
 
@@ -1054,6 +1082,12 @@ export const closeAuction = internalMutation({
     const auction=await ctx.db.get(args.auctionId);
     if(!auction||auction.status!=="open") return {ok:true,duplicate:true};
     const now=Date.now();
+    const game=await ctx.db.query("gameConfig").unique();
+    const cutoff=game?finalMarketCutoff(game):null;
+    if(cutoff!==null&&now>=cutoff){
+      await returnAuctionReserves(ctx,auction,now,"system",marketCutoffReason);
+      return {ok:true,status:"cancelled"};
+    }
     if(now<auction.endsAt){
       await ctx.scheduler.runAt(auction.endsAt,internal.economy.closeAuction,{auctionId:auction._id});
       return {ok:true,rescheduled:true};

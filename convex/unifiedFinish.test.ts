@@ -117,3 +117,72 @@ it("enables the mode without launching only on the exact staged game and six ver
  vi.setSystemTime(start);
  await expect(change()).rejects.toThrow("expected pre-start");
 });
+
+async function openMarket(f:Awaited<ReturnType<typeof fixture>>){
+ const {t,teams}=f;
+ return await t.run(async ctx=>{
+  const [seller,bidder]=teams.map(team=>team.id);
+  for(const [teamId,amount] of [[seller,95],[bidder,132]] as const){
+   const b=await ctx.db.query("teamBalances").withIndex("by_team_resource",q=>q.eq("teamId",teamId).eq("resourceCode","CAPITAL")).unique();
+   await ctx.db.patch(b!._id,{amount});
+  }
+  const offer={fromTeamId:seller,toTeamId:bidder,offeredResources:[{resourceCode:"CAPITAL",amount:15}],requestedResources:[{resourceCode:"CAPITAL",amount:10}],
+   offeredLootIds:[],requestedLootIds:[],expiresAt:cutoff-120_000,createdAt:start};
+  const pending=await ctx.db.insert("tradeOffers",{...offer,idempotencyKey:"pending",status:"pending"});
+  const accepted=await ctx.db.insert("tradeOffers",{...offer,idempotencyKey:"accepted",status:"accepted",completedAt:start+1});
+  await ctx.db.insert("tradeEscrow",{offerId:pending,teamId:seller,assetType:"resource",resourceCode:"CAPITAL",amount:15,createdAt:start});
+  const lot={sellerTeamId:seller,lotResourceCode:"CAPITAL",lotAmount:10,bidResourceCode:"CAPITAL",startingBid:5,minIncrement:1,endsAt:cutoff-120_000,extensionCount:0,createdAt:start};
+  const auction=await ctx.db.insert("auctions",{...lot,idempotencyKey:"open",status:"open"});
+  const sold=await ctx.db.insert("auctions",{...lot,idempotencyKey:"sold",status:"sold",closedAt:start+1});
+  const lead=await ctx.db.insert("auctionBids",{auctionId:auction,bidderTeamId:bidder,amount:8,status:"leading",idempotencyKey:"lead",createdAt:start});
+  const outbid=await ctx.db.insert("auctionBids",{auctionId:auction,bidderTeamId:teams[2].id,amount:6,status:"outbid",idempotencyKey:"outbid",createdAt:start});
+  await ctx.db.patch(auction,{highestBidId:lead,highestBidderId:bidder,highestBidAmount:8});
+  return {pending,accepted,auction,sold,lead,outbid};
+ });
+}
+
+it("returns only unfinished market reserves at 01:59:59, then freezes restored balances at 02:00",async()=>{
+ const f=await fixture(), {t,game,status}=f, m=await openMarket(f);
+ const unwind=()=>t.mutation(internal.finish.unwindMarket,{gameId:game});
+ const read=()=>t.run(async ctx=>({trade:(await ctx.db.get(m.pending))?.status, closedTrade:(await ctx.db.get(m.accepted))?.status,
+   auction:(await ctx.db.get(m.auction))?.status, closedAuction:(await ctx.db.get(m.sold))?.status,
+   bid:(await ctx.db.get(m.lead))?.status, outbid:(await ctx.db.get(m.outbid))?.status,
+   balances:(await ctx.db.query("teamBalances").collect()).map(b=>b.amount),
+   refunds:(await ctx.db.query("economyLedger").collect()).length, escrows:(await ctx.db.query("tradeEscrow").collect()).length}));
+ vi.setSystemTime(cutoff-1001);
+ await unwind();
+ expect(await read()).toMatchObject({trade:"pending",auction:"open",balances:[95,132,100],refunds:0});
+ vi.setSystemTime(cutoff-1000);
+ await unwind();
+ await unwind();
+ expect(await read()).toEqual({trade:"cancelled",closedTrade:"accepted",auction:"cancelled",closedAuction:"sold",bid:"refunded",outbid:"outbid",balances:[120,140,100],refunds:3,escrows:0});
+ vi.setSystemTime(cutoff);
+ await t.mutation(internal.finish.freezeCapital,{gameId:game});
+ await t.mutation(internal.economy.closeAuction,{auctionId:m.auction});
+ await t.mutation(internal.economy.expireTradeOffer,{offerId:m.pending});
+ expect(await status()).toMatchObject({capitalAtCutoff:120,penalty:0});
+ expect(await read()).toMatchObject({balances:[120,140,100],refunds:3});
+});
+
+it("uses the same refund before GPS code issuance even when the scheduled job has not run",async()=>{
+ const f=await fixture(), {t,players}=f;
+ const m=await openMarket(f);
+ vi.setSystemTime(cutoff+75_000);
+ // A late auction scheduler must not sell a lot after the deadline.
+ expect(await t.mutation(internal.economy.closeAuction,{auctionId:m.auction})).toMatchObject({status:"cancelled"});
+ const gps=(i:number)=>t.mutation(api.finish.checkIn,{teamToken:players[i].teamToken,playerToken:players[i].playerToken,...target,accuracy:6,measuredAt:Date.now()});
+ await gps(0);
+ expect(await gps(1)).toMatchObject({code,capitalAtCutoff:120,finishCapital:119});
+ expect(await t.run(ctx=>ctx.db.get(m.pending))).toMatchObject({status:"cancelled"});
+});
+
+it("rolls back the entire market refund and does not freeze invalid reserves",async()=>{
+ const f=await fixture(),{t,game,status}=f;
+ const m=await openMarket(f);
+ await t.run(ctx=>ctx.db.patch(m.lead,{amount:7}));
+ vi.setSystemTime(cutoff);
+ await expect(t.mutation(internal.finish.freezeCapital,{gameId:game})).rejects.toThrow("целостность");
+ expect(await t.run(ctx=>ctx.db.get(m.pending))).toMatchObject({status:"pending"});
+ expect(await t.run(ctx=>ctx.db.query("economyLedger").collect())).toHaveLength(0);
+ expect(await status()).toMatchObject({capitalAtCutoff:null});
+});

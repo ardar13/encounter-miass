@@ -4,6 +4,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { TableNames } from "./_generated/dataModel";
 import schema from "./schema";
 import { captureCapital, issueFinish } from "./finish";
+import { finalMarketCutoff } from "./economy";
 import { v } from "convex/values";
 
 async function digest(value: string): Promise<string> {
@@ -411,6 +412,10 @@ export const setGameStatus = mutation({
         for(const pass of await ctx.db.query("gpsAdmissions").collect())await ctx.db.delete(pass._id);
         const sharedLocations = await ctx.db.query("playerLocations").collect();
         for (const location of sharedLocations) await ctx.db.delete(location._id);
+      }
+      if(current.status==="setup"&&args.status==="live"){
+        const cutoff=finalMarketCutoff(current);
+        if(cutoff!==null)await ctx.scheduler.runAt(cutoff,internal.finish.unwindMarket,{gameId:current._id});
       }
       await ctx.db.patch(current._id, value);
     } else {
