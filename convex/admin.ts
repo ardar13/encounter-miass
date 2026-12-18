@@ -3,6 +3,7 @@ import { internalMutation, internalQuery, mutation, query } from "./_generated/s
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { TableNames } from "./_generated/dataModel";
 import schema from "./schema";
+import { captureCapital, issueFinish } from "./finish";
 import { v } from "convex/values";
 
 async function digest(value: string): Promise<string> {
@@ -106,11 +107,13 @@ export const finishOrganizerOverview = query({
     const teams=await ctx.db.query("teams").collect();
     return {
       cutoff:g?.endsAt??null, closes:g?.finishEndsAt??null, target:g?.finishTarget??null,
+      unifiedFinish:Boolean(g?.unifiedFinish), gpsWaived:g?.gpsFinishWaivedAt!==undefined,
       teams:await Promise.all(teams.filter(t=>t.active).map(async t=>{
         const players=await ctx.db.query("players").withIndex("by_team",q=>q.eq("teamId",t._id)).collect();
         const roster=g?await ctx.db.query("finishRosters").withIndex("by_game_team",q=>q.eq("gameId",g._id).eq("teamId",t._id)).unique():null;
         return {id:t._id,name:t.name,players:players.filter(p=>p.active).map(p=>({id:p._id,name:p.displayName})),
-          roster:roster?{players:roster.players,captainId:roster.captainId,issuedAt:roster.issuedAt,finishCapital:roster.finishCapital}:null};
+          roster:roster?{players:roster.players,captainId:roster.captainId,issuedAt:roster.issuedAt,finishCapital:roster.finishCapital,
+            finishMethod:roster.issuedAt===undefined?null:roster.finishMethod??"gps"}:null};
       })),
     };
   },
@@ -136,6 +139,42 @@ export const confirmEncounterFinish = mutation({
   },
 });
 
+// Organizer witnessed the entire saved team inside the finish zone.
+export const confirmManualFinish = mutation({
+  args:{adminToken:v.string(),teamId:v.id("teams"),arrivedAt:v.number()},
+  handler:async(ctx,a)=>{
+    await requireAdmin(ctx,a.adminToken);
+    const now=Date.now(), g=await ctx.db.query("gameConfig").unique();
+    if(!g?.unifiedFinish||!g.finishEndsAt||g.status==="setup"||!Number.isSafeInteger(a.arrivedAt)||
+      a.arrivedAt<g.endsAt||a.arrivedAt>=g.finishEndsAt||a.arrivedAt>now)
+      throw Error("Укажите фактическое время сбора в пределах окна финиша");
+    const roster=await ctx.db.query("finishRosters").withIndex("by_game_team",q=>q.eq("gameId",g._id).eq("teamId",a.teamId)).unique();
+    if(!roster)throw Error("У команды нет заранее заявленного состава");
+    if(roster.issuedAt!==undefined){
+      if(roster.finishMethod==="manual"&&roster.issuedAt===a.arrivedAt)return {ok:true};
+      throw Error("Финиш уже зафиксирован; время нельзя заменить");
+    }
+    if(!await issueFinish(ctx,g,roster,a.arrivedAt,now,"manual"))throw Error("Счёт на отсечке ещё не зафиксирован; повторите позже");
+    return {ok:true};
+  },
+});
+
+// Apply the same decision to every team, not just the teams that had weak reception.
+export const waiveGpsFinish = mutation({
+  args:{adminToken:v.string()},
+  handler:async(ctx,{adminToken})=>{
+    await requireAdmin(ctx,adminToken);
+    const now=Date.now(),g=await ctx.db.query("gameConfig").unique();
+    if(!g?.unifiedFinish||!g.finishEndsAt||g.status==="setup"||now<g.endsAt)
+      throw Error("Исключить GPS из зачёта можно только после начала финиша");
+    if(g.gpsFinishWaivedAt!==undefined)return {ok:true,waivedAt:g.gpsFinishWaivedAt};
+    if(!await captureCapital(ctx,g._id,now))throw Error("Счёт на отсечке ещё не зафиксирован; повторите позже");
+    await ctx.db.patch(g._id,{gpsFinishWaivedAt:now});
+    await ctx.db.insert("actionLog",{action:"finish_gps_waived",detail:"GPS и штраф за сбор исключены из зачёта для всех команд",createdAt:now});
+    return {ok:true,waivedAt:now};
+  },
+});
+
 import {finishPenalty} from "./finishPenalty";
 
 export const finishStandings = query({
@@ -150,11 +189,12 @@ export const finishStandings = query({
       const team=await ctx.db.get(score.teamId);
       const roster=await ctx.db.query("finishRosters").withIndex("by_game_team",q=>q.eq("gameId",g._id).eq("teamId",score.teamId)).unique();
       const dossier=await ctx.db.query("dossierAttempts").withIndex("by_game_team",q=>q.eq("gameId",g._id).eq("teamId",score.teamId)).unique();
-      const penalty=finishPenalty(scores.cutoff,g.finishEndsAt!,Date.now(),roster?.issuedAt??null);
+      const penalty=g.gpsFinishWaivedAt!==undefined?0:finishPenalty(scores.cutoff,g.finishEndsAt!,Date.now(),roster?.issuedAt??null);
       return {team:team?.name??"Команда",teamId:score.teamId,capital:score.capital-penalty,penalty,issuedAt:roster?.issuedAt??null,
         acceptedAt:roster?.encounterAcceptedAt??null, solvedAt:dossier?.solved?dossier.attemptedAt:null};
     }));
-    rows.sort((a,b)=>Number(b.acceptedAt!==null)-Number(a.acceptedAt!==null)||b.capital-a.capital||
+    const qualified=(r:typeof rows[number])=>g.gpsFinishWaivedAt!==undefined||(g.unifiedFinish?r.issuedAt!==null:r.acceptedAt!==null);
+    rows.sort((a,b)=>Number(qualified(b))-Number(qualified(a))||b.capital-a.capital||
       (a.solvedAt??Number.MAX_SAFE_INTEGER)-(b.solvedAt??Number.MAX_SAFE_INTEGER)||a.team.localeCompare(b.team));
     return {cutoff:scores.cutoff,closes:g.finishEndsAt,rows};
   },

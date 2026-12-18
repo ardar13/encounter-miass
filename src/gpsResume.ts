@@ -33,3 +33,15 @@ export function readLaunch(ticketHash:string,tokenHash:string){return matchesLau
 export function saveLaunch(ticketHash:string,tokenHash:string){
   if(hex(ticketHash,64)&&hex(tokenHash,64))save(launchKey,{ticketHash,tokenHash});
 }
+
+const finishKey="encounter_finish_consent_v1";
+export function readFinishConsent(scope:string,closes:number,now:number) {
+  const x=read(finishKey) as {scope?:string,closes?:number}|null;
+  return Boolean(hex(scope,64)&&x?.scope===scope&&x.closes===closes&&now<closes);
+}
+export function saveFinishConsent(scope:string,closes:number) {
+  if(hex(scope,64)&&Number.isSafeInteger(closes))save(finishKey,{scope,closes});
+}
+export function clearFinishConsent(scope:string) {
+  try{const x=read(finishKey) as {scope?:string}|null;if(x?.scope===scope)window.sessionStorage.removeItem(finishKey);}catch{}
+}

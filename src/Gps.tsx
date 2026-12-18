@@ -1,10 +1,10 @@
 import {useEffect,useRef,useState} from "react";
 import {useMutation} from "convex/react";
 import {anyApi} from "convex/server";
-import {clearLease,fingerprint,readLease,saveLease} from "./gpsResume";
+import {clearLease,fingerprint,readLease,saveLease,saveFinishConsent,clearFinishConsent} from "./gpsResume";
 
-type Props={onRun:(run:string)=>void,canStart:boolean,playerToken:string,teamToken:string,ready:boolean,shared:boolean,showSetup:boolean}
-export default function Gps({onRun,canStart,playerToken,teamToken,ready,shared,showSetup}:Props){
+type Props={onRun:(run:string)=>void,canStart:boolean,playerToken:string,teamToken:string,ready:boolean,shared:boolean,showSetup:boolean,finishCloses?:number}
+export default function Gps({onRun,canStart,playerToken,teamToken,ready,shared,showSetup,finishCloses}:Props){
   const begin=useMutation(anyApi.players.beginGps);
   const send=useMutation(anyApi.players.shareMyLocation);
   const stop=useMutation(anyApi.players.stopSharingLocation);
@@ -18,6 +18,7 @@ export default function Gps({onRun,canStart,playerToken,teamToken,ready,shared,s
   function finish(msg:string,force=false){
     const old=active.current;
     stopped.current=true;clearLease(scope.current);
+    if(msg!=="Время игры вышло.")clearFinishConsent(scope.current);
     active.current="";setRun("");onRun("");setDeadline(0);setStatus(msg);
     if((old||force)&&playerToken)void stop({playerToken,...(old?{run:old}:{})}).then(result=>{
       if(!result.ok){if(!active.current)setStatus("Сеанс сменился. Проверьте GPS на другой вкладке.");return;}
@@ -49,7 +50,7 @@ export default function Gps({onRun,canStart,playerToken,teamToken,ready,shared,s
       const until=Date.now()+data.endsAt-data.serverNow;
       setDeadline(until);setStatus("Ждём новую точку GPS.");
       const key=scope.current||await fingerprint("gps",teamToken,playerToken);
-      if(active.current===id){scope.current=key;saveLease({scope:key,run:id,until,shareTeam});}
+      if(active.current===id){scope.current=key;saveLease({scope:key,run:id,until,shareTeam});if(finishCloses)saveFinishConsent(key,finishCloses);}
     }catch{if(active.current===id)finish("Проверьте время игры, подключение и профиль.");}
   }
   useEffect(()=>{
@@ -92,7 +93,7 @@ export default function Gps({onRun,canStart,playerToken,teamToken,ready,shared,s
   return <section className="panel content" aria-label="Геопозиция">
     <strong>{run?(teamMode?"🟢 GPS · организатор и команда":"🟢 GPS · только организатор"):"GPS выключен"}</strong>
     <p role="status">{status}</p>
-    {showSetup&&!run&&<><p>По вашему согласию организатор будет получать последнюю точку примерно раз в 30 секунд, пока игра открыта на экране. История маршрута не ведётся. Через 10 минут без обновлений точка исчезнет с карты. После обновления страницы GPS запросит свежую точку автоматически, если браузер сохранил сеанс.</p>
+    {showSetup&&!run&&<><p>По вашему согласию организатор будет получать последнюю точку примерно раз в 30 секунд, пока игра открыта на экране. История маршрута не ведётся. Через 10 минут без обновлений точка исчезнет с карты. После обновления страницы GPS запросит свежую точку автоматически, если браузер сохранил сеанс. {finishCloses&&"В 02:00 GPS переключится на проверку финиша в этой же вкладке до сбора команды или до 02:30."}</p>
     <button className="primary" disabled={!ready||!canStart} onClick={()=>start(false)}>Включить GPS · только организатору</button>
     <p>Если выберете второй вариант, ваш позывной и точное положение будут также видны игрокам с доступом по ссылке вашей команды. Не пересылайте ссылку посторонним. Командная карта обновляется раз в 30 секунд и скрывает точки старше двух минут. Для смены режима сначала остановите GPS.</p>
     <button className="primary" disabled={!ready||!canStart} onClick={()=>start(true)}>Разрешаю GPS организатору и команде</button></>}

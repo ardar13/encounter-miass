@@ -75,7 +75,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
   const canStart=!gate?.required||(gate.active&&serverTime>=gate.openAt&&serverTime<gate.end);
   const verified=Boolean(gpsRun&&gate?.expires>serverTime);
   const locked=Boolean(!practice&&token&&(!gate||(gate.required&&(!verified||!canStart||serverTime<gate.start))));
-  const play=Boolean(token&&!locked);
+  const play=Boolean(token&&!locked&&!finishMode);
   const tab:Tab=locked&&requestedTab!=="admin"?"team":requestedTab;
   const countdown=(to:number)=>{const s=Math.max(0,Math.ceil((to-serverTime)/1000));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,"0")).join(":");};
   const objects = useQuery(api.game.listMapObjects, play ? { teamToken: token } : "skip") as any[] | undefined;
@@ -369,7 +369,7 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
     <section className="brief"><b>{teamName || "КОМАНДА НЕ АВТОРИЗОВАНА"}</b><span>{expeditionInventory?<>Места: {expeditionInventory.used}/{expeditionInventory.capacity}</>:<>Предметов: {inventory?.length ?? "—"} · Вес: {weight}/{capacity}</>} · Стат. очки захватов: {score}</span></section>
     {token&&mapDiagnostics?.authorized&&<div className="brief">
       <span>{mapDiagnostics.gameId ? "EN "+mapDiagnostics.gameId+" · команда "+mapDiagnostics.encounterTeamId : teamName} · Изучено {completed.size} из {objects?.length??"…"} · Версий {history.length===10?"10+":history.length}</span>
-      <b>{gate?.required?"До финиша "+countdown(gate.end):mapDiagnostics.gameStatus==="live"&&mapDiagnostics.endsAt>mapDiagnostics.serverNow?"До "+new Date(mapDiagnostics.endsAt).toLocaleTimeString("ru-RU",{timeZone:"Asia/Yekaterinburg",hour:"2-digit",minute:"2-digit"})+" по Миассу":"Захват закрыт"}</b>
+      <b>{gate?.required?"До конца сбора "+countdown(gate.end):mapDiagnostics.gameStatus==="live"&&mapDiagnostics.endsAt>mapDiagnostics.serverNow?"До "+new Date(mapDiagnostics.endsAt).toLocaleTimeString("ru-RU",{timeZone:"Asia/Yekaterinburg",hour:"2-digit",minute:"2-digit"})+" по Миассу":"Захват закрыт"}</b>
     </div>}
     {(!locked||!encounterMode)&&<nav>{([["map","Карта"],["inventory","Инвентарь"],["store","Магазин"],["auction","Аукцион"],["economy","Экономика"],["dossier","Досье"],...(!practice&&objects?.some(o=>o.expedition)?[["firstPart","Бонусы первой части"]]:[]),["ranking","Рейтинг"],["team","Команда"],...(!encounterMode?[["admin","Админ"]]:[])] as [Tab,string][]).map(([id,label])=><button disabled={locked&&id!=="admin"&&id!=="team"} className={tab===id?"active":""} key={id} onClick={()=>{setNotice("");setTab(id)}}>{label}</button>)}</nav>}
     {locked&&!finishMode&&<section className="panel content">
@@ -378,9 +378,9 @@ export default function App({ encounterMode = false, initialTeamToken = "", init
       {gate?.required&&serverTime<gate.end&&<p>Каждый игрок включает GPS на своём телефоне. Игровые действия откроются после старта и первой принятой позиции. Если остановить передачу или более двух минут нет свежих данных, доступ приостановится. Прогресс команды сохранится.</p>}
       {gate?.required&&<p>Держите игру открытой. После возвращения из навигатора дождитесь обновления. Показ позиции сокомандникам по желанию.</p>}
     </section>}
-    {finishMode&&<button type="button" className="primary" onClick={()=>document.getElementById("team-finish")?.scrollIntoView({block:"start"})}>Финиш</button>}
-    {!practice&&token&&<FinishPanel teamToken={token} playerToken={playerToken} onSetup={()=>setTab("team")}/>}
-    {!practice&&token&&!finishMode&&<Gps onRun={onRun} canStart={canStart} key={playerToken+":"+token} playerToken={playerToken} teamToken={token} ready={Boolean(playerProfile&&playerProfile.teamName===teamName)} shared={Boolean(playerLocationStatus?.sharing)} showSetup={tab==="team"}/>}
+
+    {!practice&&token&&<FinishPanel teamToken={token} playerToken={playerToken} onSetup={()=>setTab("team")} serverTime={serverTime}/>}
+    {!practice&&token&&!finishMode&&<Gps onRun={onRun} canStart={canStart} key={playerToken+":"+token} playerToken={playerToken} teamToken={token} ready={Boolean(playerProfile&&playerProfile.teamName===teamName)} shared={Boolean(playerLocationStatus?.sharing)} showSetup={tab==="team"} finishCloses={gate?.unifiedFinish?gate.finishEnd:undefined}/>}
     {practice&&playerToken&&tab==="team"&&<section className="panel content"><button onClick={()=>setMockGps(!mockGps)}>{mockGps?"Остановить учебный GPS":"Показать учебную метку GPS"}</button>{mockGps&&<p>● Учебная метка · ±15 м. Откройте «Карта» и нажмите на свой позывной. Координаты не собираются.</p>}</section>}
     {play&&!playerToken&&tab==="map"&&<button onClick={()=>setTab("team")}>Мой позывной и GPS</button>}
     {!token && tab !== "admin" ? <section className="panel content"><div className="eyebrow">ДОСТУП К ОПЕРАЦИИ</div><h2>Регистрация команды</h2><p>Введите название команды и код доступа, выданный организатором.</p><div className="questions"><label>Название команды<input value={registerName} onChange={e=>setRegisterName(e.target.value)} placeholder="Например, Остап Бендер"/></label><label>Код доступа<input value={accessCode} onChange={e=>setAccessCode(e.target.value)} type="password" placeholder="Код игры"/></label></div><button className="primary" disabled={!storageAvailable||registerName.trim().length<2||!accessCode} onClick={doRegister}>Зарегистрировать команду</button></section> :

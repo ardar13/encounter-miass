@@ -1,16 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { anyApi } from "convex/server";
 import FinishProtocol from "./FinishProtocol";
 
 type Team = { id: string; name: string; players: { id: string; name: string }[];
-  roster: null | { players: string[]; captainId: string; issuedAt?: number; finishCapital?: number } };
-type Overview = { cutoff: number | null; closes: number | null; target?: {latitude:number,longitude:number}|null; teams: Team[] };
+  roster: null | { players: string[]; captainId: string; issuedAt?: number; finishCapital?: number; finishMethod?:"gps"|"manual" } };
+type Overview = { cutoff: number | null; closes: number | null; target?: {latitude:number,longitude:number}|null; teams: Team[]; unifiedFinish?: boolean; gpsWaived?: boolean };
 const date = (n: number) => new Date(n).toLocaleString("ru-RU", {
   timeZone:"Asia/Yekaterinburg", day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit",
 });
 
-function Roster({ team, adminToken, disabled }: { team: Team; adminToken: string; disabled: boolean }) {
+function Roster({ team, adminToken, disabled, unified }: { team: Team; adminToken: string; disabled: boolean; unified:boolean }) {
   const update = useMutation(anyApi.admin.setFinishRoster);
   const [picked, setPicked] = useState(team.roster?.players ?? []);
   const [captainId, setCaptain] = useState(team.roster?.captainId ?? "");
@@ -64,11 +64,11 @@ function Roster({ team, adminToken, disabled }: { team: Team; adminToken: string
         onChange={e => { setCode(e.target.value.trim().toUpperCase());setNote(""); }}
         maxLength={17} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="F и 16 символов 0–9 / A–F" /></label>
       <div>
-        <button type="button" onClick={generate}>Создать код</button>{" "}
+        {!unified&&<><button type="button" onClick={generate}>Создать код</button>{" "}</>}
         <button type="button" onClick={() => setVisible(!visible)}>{visible ? "Скрыть код" : "Показать код"}</button>{" "}
         <button type="button" disabled={!valid || code !== saved} onClick={copy}>Скопировать сохранённый код</button>
       </div>
-      <p>При повторном сохранении новый код заменит прежний.</p>
+      <p>{unified?"Вставьте уже прописанный для этой команды ответ первого задания EN. Код второго задания сюда не вводите.":"При повторном сохранении новый код заменит прежний."}</p>
       <button type="button" className="primary" onClick={save} disabled={!valid || !available.some(p => p.id === captainId)}>Сохранить состав и код</button>
     </fieldset>
     {note && <p role="status">{note}</p>}
@@ -93,6 +93,40 @@ function FinishResults({adminToken}:{adminToken:string}){
  {note&&<p role="status">{note}</p>}</section>;
 }
 
+function ManualControls({adminToken,data,team}:{adminToken:string,data:Overview,team?:Team}) {
+ const manual=useMutation(anyApi.admin.confirmManualFinish), waive=useMutation(anyApi.admin.waiveGpsFinish);
+ const [arrived,setArrived]=useState(""),[busy,setBusy]=useState(false),[note,setNote]=useState("");
+ const [now,setNow]=useState(Date.now), enabled=data.cutoff!==null&&now>=data.cutoff;
+ useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(timer);},[]);
+ async function record(){
+  if(!team?.roster||!arrived||busy)return;
+  setBusy(true);setNote("");
+  try{
+   const arrivedAt=Date.parse(arrived+"+05:00");
+   if(!Number.isFinite(arrivedAt))throw Error("Укажите фактическое время.");
+   await manual({adminToken,teamId:team.id,arrivedAt});
+   setNote("Сбор команды подтверждён вручную.");
+  }catch(e){setNote(e instanceof Error&&e.message.includes("ConvexError")?e.message:"Не сохранено. Проверьте состав и фактическое время с 02:00 до 02:30.");}
+  finally{setBusy(false);}
+ }
+ async function cancelPenalty(){
+  if(!window.confirm("Исключить финишный штраф для ВСЕХ команд? Места будут по капиталу на 02:00."))return;
+  setBusy(true);setNote("");
+  try{await waive({adminToken});setNote("Финишный штраф отменён для всех команд.");}catch{setNote("Не удалось отменить штраф. Проверьте, что наступило 02:00 и капитал зафиксирован.");}
+  finally{setBusy(false);}
+ }
+ return <section aria-label="Резерв при сбое GPS">
+  <h3>Если GPS не работает</h3>
+  {team?.roster&&!team.roster.issuedAt&&<div>
+   <p>Подтверждайте только если лично видите весь заявленный состав команды «{team.name}» в точке сбора.</p>
+   <label>Когда собрался весь состав (время Миасса) <input type="datetime-local" step="1" value={arrived} onChange={e=>setArrived(e.target.value)}/></label>
+   <button type="button" onClick={()=>void record()} disabled={!enabled||!arrived||busy}>Подтвердить сбор вручную</button>
+  </div>}
+  {team?.roster?.issuedAt&&<p>Сбор уже зафиксирован: {team.roster.finishMethod==="manual"?"организатором":"по GPS"}.</p>}
+  {data.gpsWaived?<p><b>Финишный штраф отменён для всех команд.</b></p>:<button type="button" disabled={!data.closes||!enabled||busy} onClick={()=>void cancelPenalty()}>Отменить финишный штраф для всех</button>}
+  {note&&<p role="status">{note}</p>}
+ </section>;
+}
 export default function FinishAdminPanel({ adminToken }: { adminToken: string }) {
   const data = useQuery(anyApi.admin.finishOrganizerOverview, adminToken ? { adminToken } : "skip") as Overview | undefined;
   const configure = useMutation(anyApi.admin.configureFinish);
@@ -120,7 +154,7 @@ export default function FinishAdminPanel({ adminToken }: { adminToken: string })
     <h2>Геофиниш</h2>
     <p>Отсечка основного уровня: <strong>{cutoff === null ? "не настроена" : date(cutoff)}</strong>.</p>
     <p>Закрытие сбора: <strong>{proposed === null ? "—" : date(data.closes ?? proposed)}</strong> по Миассу. Окно: 30 минут.</p>
-    {locked && <p>Изменения доступны только до отсечки основного уровня.</p>}
+    {locked && <p>Координаты и составы после 02:00 закрыты для изменения.</p>}
     <p>Точка сбора: {data.target ? `${data.target.latitude}, ${data.target.longitude}` : "не задана"}. Радиус проверки: 30 м.</p>
     <div className="questions"><label>Широта <input inputMode="decimal" value={lat} placeholder={data.target?String(data.target.latitude):"Введите широту"} disabled={locked||busy} onChange={e=>setLat(e.target.value)}/></label><label>Долгота <input inputMode="decimal" value={lon} placeholder={data.target?String(data.target.longitude):"Введите долготу"} disabled={locked||busy} onChange={e=>setLon(e.target.value)}/></label></div>
     <button type="button" className="primary" onClick={enable} disabled={locked||busy||!valid}>{data.target?"Сохранить координаты":"Включить геофиниш"}</button>
@@ -130,7 +164,8 @@ export default function FinishAdminPanel({ adminToken }: { adminToken: string })
       {data.teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
     </select></label>
     {(!data.target || data.closes === null) && <p>Сначала задайте точку геофиниша, затем сохраните составы команд.</p>}
-    {team && <Roster key={team.id} team={team} adminToken={adminToken} disabled={locked || data.closes === null || !data.target} />}
+    {team && <Roster key={team.id} team={team} adminToken={adminToken} disabled={locked || data.closes === null || !data.target} unified={Boolean(data.unifiedFinish)} />}
+    {data.unifiedFinish&&<ManualControls key={team?.id??"no-team"} adminToken={adminToken} data={data} team={team}/> }
     <FinishProtocol key={adminToken} adminToken={adminToken} fallback={<FinishResults adminToken={adminToken}/>}/>
   </section>;
 }

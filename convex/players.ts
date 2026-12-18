@@ -341,7 +341,7 @@ export const admission=query({
    const games=await ctx.db.query("gameConfig").collect();
    if(!games.some(g=>g.mandatoryGps))return {required:false};
    const g=games[0],now=Date.now();
-   const base={required:true,now,start:g.startsAt,end:g.endsAt,finishEnd:g.finishEndsAt,active:games.length===1&&g.status==="live",openAt:g.startsAt-checkIn,expires:0};
+   const base={required:true,now,start:g.startsAt,end:g.endsAt,finishEnd:g.finishEndsAt,unifiedFinish:Boolean(g.unifiedFinish),active:games.length===1&&g.status==="live",openAt:g.startsAt-checkIn,expires:0};
    if(!a.playerToken||!a.run||!base.active)return base;
    try{
     const {player,session,team}=await requirePlayer(ctx,a.playerToken);

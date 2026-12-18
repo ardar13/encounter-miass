@@ -32,6 +32,7 @@ export const get=query({
    ctx.db.query("tradeOffers").withIndex("by_status",q=>q.eq("status","accepted")).collect(),
   ]);
   const official=Boolean(scores&&scores.cutoff===cutoff&&now>=closes);
+  const unifiedFinish=Boolean(g.unifiedFinish),gpsWaived=unifiedFinish&&g.gpsFinishWaivedAt!==undefined;
   const battleIds=links.filter(link=>link.status==="verified"&&link.encounterGameId==="83309").map(l=>l.teamId);
   const allTeams=await ctx.db.query("teams").collect();
   const teams=allTeams.filter(t=>g.mandatoryGps
@@ -52,8 +53,9 @@ export const get=query({
    const balance=scores?.cutoff===cutoff?scores.scores.find(r=>r.teamId===teamId):undefined;
    const issuedAt=roster?.issuedAt??null, acceptedAt=roster?.encounterAcceptedAt??null;
    const passed=issuedAt!==null&&issuedAt>=cutoff&&issuedAt<closes&&issuedAt<=now;
-   const penalty=balance&&now>=cutoff?finishPenalty(cutoff,closes,now,issuedAt):null;
-   const qualified=official&&balance!==undefined&&passed&&acceptedAt!==null&&acceptedAt>=issuedAt!&&acceptedAt<closes&&acceptedAt<=now;
+   const penalty=balance&&now>=cutoff?(gpsWaived?0:finishPenalty(cutoff,closes,now,issuedAt)):null;
+   const accepted=passed&&acceptedAt!==null&&acceptedAt>=issuedAt!&&acceptedAt<closes&&acceptedAt<=now;
+   const qualified=official&&balance!==undefined&&(gpsWaived||(unifiedFinish?passed:accepted));
    const byCategory=new Map<string,ReturnType<typeof blank>>();
    const totals=blank();
    const own=ledger.filter(l=>l.fromTeamId===teamId||l.toTeamId===teamId);
@@ -75,7 +77,7 @@ export const get=query({
    return {
     teamId,team:team.name,rank:null as number|null,qualified,capitalAtCutoff:balance?.capital??null,penalty,
     capital:balance&&penalty!==null?balance.capital-penalty:null,influence:balance?.influence??null,pass:balance?.pass??null,
-    gps:{expected:roster?.players.length??null,passed,issuedAt:passed?issuedAt:null,acceptedAt:passed&&acceptedAt!==null&&acceptedAt>=issuedAt!&&acceptedAt<closes&&acceptedAt<=now?acceptedAt:null},
+    gps:{expected:roster?.players.length??null,method:passed?roster?.finishMethod??"gps":null,passed,issuedAt:passed?issuedAt:null,acceptedAt:accepted?acceptedAt:null},
     claims:{words:marks.filter(p=>p?.type==="word").length,puzzles:marks.filter(p=>p?.type==="puzzle").length,
      story:marks.filter(p=>p?.fragment).length,storyTotal:rules?.points.filter(p=>p.fragment).length??0,dossierSolved:Boolean(dossier?.solved&&within(dossier.attemptedAt))},
     firstInfluence:own.filter(l=>l.resourceCode==="INFLUENCE"&&l.toTeamId===teamId&&l.idempotencyKey.startsWith("first-word:")).reduce((n,l)=>n+l.amount,0),
@@ -92,6 +94,6 @@ export const get=query({
     if(qualified){if(lastCapital!==r.capital)rank=index+1;lastCapital=r.capital;r.rank=rank;}
     return r;
   });
-  return {cutoff,closes,official,rows:result};
+  return {cutoff,closes,official,unifiedFinish,gpsWaived,rows:result};
  }
 });

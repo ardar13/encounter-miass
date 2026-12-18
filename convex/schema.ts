@@ -132,6 +132,8 @@ export default defineSchema({
     startsAt: v.number(),
     endsAt: v.number(),
     finishEndsAt: v.optional(v.number()),
+    unifiedFinish: v.optional(v.boolean()),
+    gpsFinishWaivedAt: v.optional(v.number()),
     finishTarget: v.optional(v.object({latitude:v.number(),longitude:v.number()})),
     inventoryLimit: v.number(),
   }),
@@ -165,6 +167,7 @@ export default defineSchema({
     gameId: v.id("gameConfig"), teamId: v.id("teams"), players: v.array(v.id("players")),
     captainId: v.id("players"), code: v.string(), issuedAt: v.optional(v.number()),
     radius: v.optional(v.number()), finishCapital: v.optional(v.number()),
+    finishMethod: v.optional(v.union(v.literal("gps"),v.literal("manual"))),
     encounterAcceptedAt:v.optional(v.number()),
   }).index("by_game_team", ["gameId", "teamId"]).index("by_code", ["code"]),
   finishScores: defineTable({
