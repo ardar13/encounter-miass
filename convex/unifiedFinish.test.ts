@@ -164,16 +164,35 @@ it("returns only unfinished market reserves at 01:59:59, then freezes restored b
  expect(await read()).toMatchObject({balances:[120,140,100],refunds:3});
 });
 
-it("uses the same refund before GPS code issuance even when the scheduled job has not run",async()=>{
+it.each([false,true])("reconciles delayed refunds in the finish protocol (offer-expiry job ran first: %s)",async(expiredFirst)=>{
  const f=await fixture(), {t,players}=f;
  const m=await openMarket(f);
  vi.setSystemTime(cutoff+75_000);
  // A late auction scheduler must not sell a lot after the deadline.
  expect(await t.mutation(internal.economy.closeAuction,{auctionId:m.auction})).toMatchObject({status:"cancelled"});
+ if(expiredFirst)expect(await t.mutation(internal.economy.expireTradeOffer,{offerId:m.pending})).toMatchObject({expired:true});
  const gps=(i:number)=>t.mutation(api.finish.checkIn,{teamToken:players[i].teamToken,playerToken:players[i].playerToken,...target,accuracy:6,measuredAt:Date.now()});
  await gps(0);
  expect(await gps(1)).toMatchObject({code,capitalAtCutoff:120,finishCapital:119});
- expect(await t.run(ctx=>ctx.db.get(m.pending))).toMatchObject({status:"cancelled"});
+ expect(await t.run(ctx=>ctx.db.get(m.pending))).toMatchObject({status:expiredFirst?"expired":"cancelled"});
+ // Late refunds must reconcile the snapshot, without admitting late unrelated transactions.
+ await t.run(async ctx=>{
+  await ctx.db.insert("economyLedger",{kind:"trade_release",resourceCode:"CAPITAL",amount:77,
+   toTeamId:f.teams[0].id,actor:"admin",reason:"Возврат лота: аукцион отменён организатором",
+   idempotencyKey:"unrelated:release:CAPITAL",createdAt:Date.now()});
+  await ctx.db.insert("economyLedger",{kind:"trade_release",resourceCode:"CAPITAL",amount:88,
+   toTeamId:f.teams[0].id,actor:"system",reason:"Возврат резерва: торги остановлены перед финишем",
+   idempotencyKey:"after-snapshot:release:CAPITAL",createdAt:Date.now()+1});
+ });
+ vi.setSystemTime(closes);
+ const rows=(await f.protocol())!.rows;
+ expect(rows.find(r=>r.teamId===f.teams[0].id)).toMatchObject({
+  rank:1,capitalAtCutoff:120,capital:119,capitalFlow:{released:25,categories:expect.arrayContaining([
+   expect.objectContaining({name:"Сделки и переводы",released:15}),
+   expect.objectContaining({name:"Аукцион",released:10}),
+  ])},operations:{settledTrades:1,auctionsSold:1},
+ });
+ expect(rows.find(r=>r.teamId===f.teams[1].id)).toMatchObject({capitalAtCutoff:140,capitalFlow:{released:8}});
 });
 
 it("rolls back the entire market refund and does not freeze invalid reserves",async()=>{

@@ -5,6 +5,14 @@ import {requireAdmin} from "./admin";
 import {finishPenalty} from "./finishPenalty";
 
 const blank=()=>({income:0,expense:0,reserved:0,released:0});
+// These are the only automated reserve releases that can be included by a late snapshot.
+// A delayed offer-expiry job may refund before the finish job gets to cancel the same offer.
+const automaticMarketReturns=new Set([
+ "Возврат резерва: торги остановлены перед финишем",
+ "Возврат лота: торги остановлены перед финишем",
+ "Возврат ставки: торги остановлены перед финишем",
+ "Возврат резерва по истечении срока сделки",
+]);
 function category(l:{kind:string;actor:string;idempotencyKey:string;reason:string}){
  const {kind,actor,idempotencyKey:key,reason}=l;
  if(kind==="exchange"||kind==="bank_deposit"||kind==="bank_withdraw")return "Банк";
@@ -31,6 +39,13 @@ export const get=query({
    ctx.db.query("auctions").withIndex("by_status_end",q=>q.eq("status","sold")).collect(),
    ctx.db.query("tradeOffers").withIndex("by_status",q=>q.eq("status","accepted")).collect(),
   ]);
+  // The actual ledger time is kept for audit. The frozen score already includes these
+  // returns, so show them in its breakdown even when the automatic jobs ran late.
+  const lateReturns=g.mandatoryGps&&g.unifiedFinish&&scores?.cutoff===cutoff&&scores.captAt>=cutoff
+   ? (await ctx.db.query("economyLedger").withIndex("by_created",q=>q.gte("createdAt",cutoff).lte("createdAt",scores.captAt)).collect())
+      .filter(l=>l.kind==="trade_release"&&l.actor==="system"&&automaticMarketReturns.has(l.reason))
+   : [];
+  const scoreLedger=[...ledger,...lateReturns];
   const official=Boolean(scores&&scores.cutoff===cutoff&&now>=closes);
   const unifiedFinish=Boolean(g.unifiedFinish),gpsWaived=unifiedFinish&&g.gpsFinishWaivedAt!==undefined;
   const battleIds=links.filter(link=>link.status==="verified"&&link.encounterGameId==="83309").map(l=>l.teamId);
@@ -58,7 +73,7 @@ export const get=query({
    const qualified=official&&balance!==undefined&&(gpsWaived||(unifiedFinish?passed:accepted));
    const byCategory=new Map<string,ReturnType<typeof blank>>();
    const totals=blank();
-   const own=ledger.filter(l=>l.fromTeamId===teamId||l.toTeamId===teamId);
+   const own=scoreLedger.filter(l=>l.fromTeamId===teamId||l.toTeamId===teamId);
    for(const l of own){
     if(l.resourceCode!=="CAPITAL")continue;
     const name=category(l),bucket=byCategory.get(name)??blank();
