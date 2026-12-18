@@ -1,3 +1,4 @@
+import {start343} from "./schedule343";
 import { internal } from "./_generated/api";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { v } from "convex/values";
@@ -159,7 +160,7 @@ export const enableUnified343=internalMutation({
   args:{},
   handler:async ctx=>{
     const game=await ctx.db.query("gameConfig").unique();
-    const start=Date.parse("2026-12-19T22:00:00+05:00"),cutoff=start+4*3_600_000,closes=cutoff+30*60_000;
+    const start=start343,cutoff=start+4*3_600_000,closes=cutoff+30*60_000;
     const validTeamIds=["12427","127458","152174","184450","194825","199752"];
     const links=(await ctx.db.query("encounterTeamLinks").collect()).filter(l=>l.status==="verified"&&l.encounterGameId==="83309");
     if(!game?.mandatoryGps||!game.finishTarget||game.status!=="setup"||Date.now()>=start||

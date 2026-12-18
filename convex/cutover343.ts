@@ -1,8 +1,9 @@
+import {start343} from "./schedule343";
 import { anyApi } from "convex/server";
 import { v } from "convex/values";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 const app=anyApi, gid="83309", approved=["152174","199752","127458","12427","194825","184450"].sort();
-const start=Date.parse("2026-12-19T22:00:00+05:00"), end=start+4*3600000, closes=end+1800000;
+const start=start343, end=start+4*3600000, closes=end+1800000;
 const budget:Record<string,number>={CAPITAL:100,INFLUENCE:5,PASS:1};
 
 // Only the Convex deployment operator can call these; neither is a public API.

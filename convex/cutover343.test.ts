@@ -7,7 +7,7 @@ const h=async(s:string)=>Array.from(new Uint8Array(await crypto.subtle.digest("S
 it("arms only the six named crews and keeps all 60 expedition points hidden until the scheduled start",async()=>{
  vi.useFakeTimers();
  try{
-  const startsAt=Date.parse("2026-12-19T22:00:00+05:00"), endsAt=startsAt+4*3600000, now=startsAt-3600000;
+  const startsAt=Date.parse("2027-01-09T22:00:00+05:00"), endsAt=startsAt+4*3600000, now=startsAt-3600000;
   vi.setSystemTime(now);
   const t=convexTest(schema,modules),adminToken="3".repeat(64),token="1".repeat(64);
   const gameId=await t.run(async ctx=>{

@@ -1,3 +1,4 @@
+import {start343,cutoff343} from "./schedule343";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -415,7 +416,10 @@ export const setGameStatus = mutation({
       }
       if(current.status==="setup"&&args.status==="live"){
         const cutoff=finalMarketCutoff(current);
-        if(cutoff!==null)await ctx.scheduler.runAt(cutoff,internal.finish.unwindMarket,{gameId:current._id});
+        if(cutoff!==null){
+          await ctx.scheduler.runAt(cutoff,internal.finish.unwindMarket,{gameId:current._id});
+          await ctx.scheduler.runAt(current.endsAt,internal.finish.freezeCapital,{gameId:current._id});
+        }
       }
       await ctx.db.patch(current._id, value);
     } else {
@@ -1323,8 +1327,8 @@ import {moscow} from "./moscow";
 const moscowConfig = {
  title: "Двенадцать стульев • В Москве",
  mandatoryGps: true,
- startsAt: Date.parse("2026-12-19T22:00:00+05:00"),
- endsAt: Date.parse("2026-12-20T02:00:00+05:00"),
+ startsAt: start343,
+ endsAt: cutoff343,
  inventoryLimit: 12,
  status: "setup" as const,
 };

@@ -40,7 +40,7 @@ try {
  function read(){
    const value=JSON.parse(run("Production setup readback failed","run","--inline-query",probe));
    assert(value.count===1&&value.status==="setup"&&value.mandatory&&value.foreign===0&&
-     value.start===Date.parse("2026-12-19T22:00:00+05:00")&&value.end===Date.parse("2026-12-20T02:00:00+05:00"),
+     value.start===Date.parse("2027-01-09T22:00:00+05:00")&&value.end===Date.parse("2027-01-10T02:00:00+05:00"),
      "Existing deployment is not the unchanged, scheduled 343 setup");
    return value;
  }

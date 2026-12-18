@@ -5,7 +5,7 @@ import {api,internal} from "./_generated/api";
 import schema from "./schema";
 
 const modules=import.meta.glob("./**/*.ts");
-const start=Date.parse("2026-12-19T22:00:00+05:00"),cutoff=start+4*3_600_000,closes=cutoff+30*60_000;
+const start=Date.parse("2027-01-09T22:00:00+05:00"),cutoff=start+4*3_600_000,closes=cutoff+30*60_000;
 const target={latitude:55.01,longitude:60.01};
 const adminToken="af".repeat(32);
 const code="FA1234567890BCDEF";

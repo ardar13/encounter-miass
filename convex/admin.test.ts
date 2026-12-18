@@ -425,7 +425,7 @@ it("prepares 343 before route delivery but refuses to start until all checked po
  await t.run(async ctx=>{
   await ctx.db.insert("adminSessions",{tokenHash:await hash(adminToken),createdAt:now,lastUsedAt:now,expiresAt:now+3600000});
  });
- const startsAt=Date.parse("2026-12-19T22:00:00+05:00"),endsAt=Date.parse("2026-12-20T02:00:00+05:00");
+ const startsAt=Date.parse("2027-01-09T22:00:00+05:00"),endsAt=Date.parse("2027-01-10T02:00:00+05:00");
  expect(await t.mutation(api.admin.prepareMoscow343,{adminToken})).toEqual({created:true});
  expect(await t.mutation(api.admin.prepareMoscow343,{adminToken})).toEqual({created:false});
  const slots=Array.from({length:8},(_,i)=>({slot:i+1,name:i<6?"Crew "+i:"",tid:i<6?String(i+1):""}));
@@ -457,7 +457,7 @@ describe("private release staging", () => {
       expect(await t.query(internal.admin.verifyStaged343,input)).toBe("SETUP_343_6_PLUS_2_NO_ACCESS");
       await t.run(async ctx=>{
         const cfg=await ctx.db.query("gameConfig").unique();
-        expect(cfg).toMatchObject({status:"setup",mandatoryGps:true,startsAt:Date.parse("2026-12-19T22:00:00+05:00"), endsAt:Date.parse("2026-12-20T02:00:00+05:00")});
+        expect(cfg).toMatchObject({status:"setup",mandatoryGps:true,startsAt:Date.parse("2027-01-09T22:00:00+05:00"), endsAt:Date.parse("2027-01-10T02:00:00+05:00")});
         expect(await ctx.db.query("moscowRosters").unique()).toMatchObject(input);
         for (const k of ["teams","players","encounterLaunchTickets","encounterTeamLinks","mapObjects","adminSessions"] as const) {
           expect(await ctx.db.query(k).first()).toBeNull();
